@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { StoredTrip, Thread, Turn } from "@itinerary/schema";
-import { sameTrip } from "@/lib/merge-trip";
+import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
@@ -47,11 +47,18 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     setUndo(null);
     setConflict(false);
     setError("");
-    if (!sameTrip(toTrip(doc), latest.trip)) {
-      if (panel?.key) setDraft("");
-      setPanel(current => current && { mode: current.mode });
-      apply(fromTrip(latest.trip));
+    const current = toTrip(doc);
+    if (sameTrip(current, latest.trip)) return;
+    if (sameDays(current.days, latest.trip.days)) {
+      // Title and photo updates do not invalidate a question about a stop.
+      apply({ ...latest.trip, days: doc.days });
+      return;
     }
+    // A reordered day may now have a different stop at the same position.
+    // Detach the old target but keep the traveller’s unsent question.
+    if (panel?.key && draft.trim()) setError("The itinerary changed. Your draft is now about the whole trip.");
+    setPanel(previous => previous && { mode: previous.mode });
+    apply(fromTrip(latest.trip));
   });
   const subscribe = shared?.subscribe;
   useEffect(() => subscribe?.(snapshot => receive(snapshot)), [subscribe]);
@@ -126,7 +133,6 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
         setUndo(null);
         setPanel({ mode });
         if (selectedKey) {
-          setDraft("");
           setError("This trip changed. Choose the stop again to use the latest version.");
         }
         apply(fromTrip(latest.trip));

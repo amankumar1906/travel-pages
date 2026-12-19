@@ -40,7 +40,7 @@ export function DraftBoard({ stored, finish }: Props) {
       else update.current(latest);
     }).catch(() => { if (!request.signal.aborted) setStale(true); });
     return () => request.abort();
-  }, [stored.id, room.version, snapshot.updatedAt, status, refresh]);
+  }, [stored.id, room.version, room.connection, snapshot.updatedAt, status, refresh]);
 
   async function run(initial: StoredTrip, keep = false) {
     if (active.current) return;

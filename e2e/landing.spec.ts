@@ -73,8 +73,8 @@ test.describe("landing page", () => {
     });
     await page.getByRole("button", { name: "Create itinerary", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Create itinerary" });
-    const bot = dialog.getByRole("button", { name: "Plan with Travelbot", exact: true });
-    const manual = dialog.getByRole("button", { name: "Start from scratch", exact: true });
+    const bot = dialog.getByRole("button", { name: /^Plan with Travelbot\b/ });
+    const manual = dialog.getByRole("button", { name: /^Start from scratch\b/ });
     await expectTapTargets(bot, manual);
     await expect(bot).toBeFocused();
     await page.keyboard.press("Enter");

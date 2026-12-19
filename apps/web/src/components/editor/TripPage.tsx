@@ -92,14 +92,20 @@ function SaveFailure({
   );
 }
 
-function Participants({ room }: { room: ReturnType<typeof useLiveRoom>["room"] }) {
+function Participants({ room, revision }: { room: ReturnType<typeof useLiveRoom>["room"]; revision?: string }) {
   const snapshot = useRoomSnapshot(room);
-  return <People room={snapshot} />;
+  // Pointer coordinates refer to positions in a particular saved board.
+  // Keep people visible while hiding markers from an out-of-date layout.
+  const peers = snapshot.peers.map(peer => revision && peer.revision === revision
+    ? peer : { ...peer, cursor: null, editing: null });
+  return <People room={{ ...snapshot, peers }} />;
 }
 
 function SavedEditor({ stored }: { stored: StoredTrip }) {
-  const { room, version, remoteTitle, blocked } = useLiveRoom(stored.id);
-  const { state, queue, retry, shared, conflict, resolve, syncError, retrySync } = useAutosave(stored, version, blocked);
+  const { room, version, remoteTitle, blocked, connection } = useLiveRoom(stored.id);
+  const { state, displayedVersion, queue, retry, shared, conflict, resolve, syncError, retrySync } =
+    useAutosave(stored, version, blocked, connection);
+  useEffect(() => room.setRevision(displayedVersion), [room, displayedVersion]);
   return (
     <TripEditor
       initialTrip={stored.trip}
@@ -107,7 +113,7 @@ function SavedEditor({ stored }: { stored: StoredTrip }) {
       remoteTitle={blocked || state.status !== "saved" ? undefined : remoteTitle}
       busy={!!conflict}
       onChange={queue}
-      status={<><Participants room={room} /><SaveStatus state={state} /></>}
+      status={<><Participants room={room} revision={state.status === "saved" ? displayedVersion : undefined} /><SaveStatus state={state} /></>}
       notice={
         conflict ? <div className={styles.conflict} role="alert">
           <div><strong>Conflicting edits</strong><p>{conflict.labels.join(", ")} changed while you were editing. Choose which version to keep.</p></div>

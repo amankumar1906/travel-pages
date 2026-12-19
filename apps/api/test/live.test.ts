@@ -14,7 +14,7 @@ const store = new PostgresTripStore(pool);
 const trip = { title: "Kyoto", days: [{ date: "2027-04-02", activities: [] }] };
 const servers = [pool, testPool()].map(db => {
   const app = buildApp({ store: new PostgresTripStore(db) });
-  attachLive(app, db);
+  attachLive(app, db, { heartbeatMs: 250 });
   return { db, app, url: "" };
 });
 const clients = new Set<WebSocket>();
@@ -59,7 +59,8 @@ async function connect(id: string, replica = 0, origin = servers[replica].url) {
   return { ws, welcome, inbox, next, send: (event: object) => ws.send(JSON.stringify(event)) };
 }
 
-const state = { type: "presence", name: "Sam", editing: "title", title: "Three days in Kyoto", cursor: { anchor: "stop-0-2", x: 0.1, y: 0.6 } };
+const state = { type: "presence", name: "Sam", editing: "title", title: "Three days in Kyoto",
+  revision: "2027-01-01T00:00:00.123Z", cursor: { anchor: "stop-0-2", x: 0.1, y: 0.6 } };
 
 it("accepts only an existing room and a matching origin", async () => {
   const { id } = await store.create(trip);
@@ -76,7 +77,7 @@ it("relays presence, joins, editing and departures across replicas and isolates 
   const elsewhere = await connect(b.id, 1);
   sam.send(state);
   const joe = await connect(a.id, 1);
-  expect((await joe.next("presence"))).toMatchObject({ peer: { id: sam.welcome.id, name: "Sam", title: state.title, cursor: state.cursor } });
+  expect((await joe.next("presence"))).toMatchObject({ peer: { id: sam.welcome.id, name: "Sam", title: state.title, cursor: state.cursor, revision: state.revision } });
   for (let n = 1; n <= 12; n++) joe.send({ ...state, name: "Joe", title: "Title " + n });
   expect(await sam.next("presence")).toMatchObject({ peer: { id: joe.welcome.id, name: "Joe", title: "Title 12" } });
   const saved = await store.save(a.id, { trip: { ...trip, title: "Changed" }, expected: a.updatedAt });
@@ -86,6 +87,28 @@ it("relays presence, joins, editing and departures across replicas and isolates 
   joe.ws.close();
   expect(await sam.next("leave")).toEqual({ type: "leave", id: joe.welcome.id });
   expect(elsewhere.inbox).toEqual([]);
+});
+
+it("expires a crashed replica's peers without removing idle peers on healthy replicas", async () => {
+  const { id } = await store.create(trip);
+  const observer = await connect(id);
+  const healthy = await connect(id, 1);
+  healthy.send({ type: "presence", name: "Lee", editing: null, cursor: null });
+  expect(await observer.next("presence")).toMatchObject({ peer: { id: healthy.welcome.id } });
+
+  // A replica killed without a shutdown hook publishes neither a leave nor
+  // another heartbeat. Simulate its final presence at the notification boundary.
+  const abandoned = randomUUID();
+  const peer = { id: abandoned, name: "Pat", cursor: null, editing: "planning" };
+  await pool.query("SELECT pg_notify('travel_pages_live', $1)", [
+    JSON.stringify({ replica: randomUUID(), trip: id, event: { type: "presence", peer } }),
+  ]);
+  expect(await observer.next("presence")).toMatchObject({ peer });
+  expect(await observer.next("leave")).toEqual({ type: "leave", id: abandoned });
+  expect(await healthy.next("leave")).toEqual({ type: "leave", id: abandoned });
+  expect(observer.inbox.filter(packet => packet.type === "leave")).toEqual([]);
+  healthy.ws.close();
+  expect(await observer.next("leave")).toEqual({ type: "leave", id: healthy.welcome.id });
 });
 
 it("delivers an acknowledged chat message and the last 50 on reconnect without editing the itinerary", async () => {
@@ -114,7 +137,7 @@ it("rejects invalid anchors, title leaks, identity overrides and oversized messa
   const { id } = await store.create(trip);
   const sender = await connect(id);
   for (const event of [
-    { ...state, id: randomUUID() }, { ...state, cursor: { ...state.cursor, x: 9 } },
+    { ...state, id: randomUUID() }, { ...state, revision: "oops" }, { ...state, cursor: { ...state.cursor, x: 9 } },
     { ...state, editing: "stop-2-1" }, { ...state, cursor: { ...state.cursor, anchor: "invalid" } },
     { type: "message", name: "Someone else", text: "Hi" }, { type: "message", text: " " },
     { type: "message", text: "a".repeat(1001) },

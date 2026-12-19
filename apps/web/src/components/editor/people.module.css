@@ -179,6 +179,8 @@
   max-height: 14dvh;
 }
 .panel footer button { background: var(--ink); color: white; }
+.spin { animation: rotate 1s linear infinite; }
+@keyframes rotate { to { transform: rotate(360deg); } }
 .panel footer button:not(:disabled):hover { background: var(--ink-soft); }
 .panel footer p:last-child { font-size: .74rem; text-align: center; color: var(--muted); margin-top: .52rem; text-wrap: balance; }
 .panel footer p[role="alert"] { margin-bottom: .4rem; }

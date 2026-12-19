@@ -88,7 +88,7 @@ async function start(page: Page, respond: (route: Route, from: number) => Promis
   await openLanding(page);
   await page.getByRole("button", { name: "Create itinerary", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create itinerary" });
-  await dialog.getByRole("button", { name: "Plan with Travelbot", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Plan with Travelbot\b/ }).click();
   const input = dialog.getByRole("textbox", { name: "Describe your trip" });
   const build = dialog.getByRole("button", { name: "Build itinerary" });
   const send = async (text: string) => {

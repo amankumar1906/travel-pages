@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Check, Link2, MessageCircle, MessagesSquare, Pencil, X } from "lucide-react";
+import { ArrowUp, Check, Link2, LoaderCircle, MessageCircle, MessagesSquare, Pencil, X } from "lucide-react";
 import type { Cursor, Peer, RoomMessage } from "@itinerary/schema";
 import type { LiveRoom } from "./useLiveRoom";
 import styles from "./people.module.css";
@@ -131,7 +131,7 @@ function Profile({ room }: { room: LiveRoom }) {
             <button type="button" aria-label="Cancel name change" onClick={finish}><X size={16} /></button>
           </form>
         ) : (
-          <button type="button" ref={edit} aria-label="Edit name" className={styles.rename}
+          <button type="button" ref={edit} aria-label={"Edit name, " + room.name + " (you)"} className={styles.rename}
             title="Edit name" onClick={() => setDraft(room.name)}>
             <span>{room.name} <small>(you)</small></span> <Pencil size={15} />
           </button>
@@ -190,10 +190,11 @@ export function People({ room }: { room: LiveRoom }) {
   const stick = useRef(true);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const [seen, setSeen] = useState<string>();
   const last = room.messages.at(-1);
   const count = room.connected ? room.peers.length + 1 : 0;
-  const unread = !open && last && last.sender !== room.id && last.id !== seen;
+  const unread = !open && last && !room.isMine(last.sender) && last.id !== seen;
   const presence = count ? count + " here" : "Connecting";
 
   useLayoutEffect(() => {
@@ -245,12 +246,19 @@ export function People({ room }: { room: LiveRoom }) {
     };
   }, [open, id, last?.id]);
 
-  function submit() {
+  async function submit() {
     const message = draft.trim();
-    if (!message || !room.connected || !room.send(message)) return;
-    setDraft("");
+    if (sending || !message || !room.connected) return;
+    setSending(true);
     stick.current = true;
     input.current?.focus();
+    // The echo confirms persistence. Leave the draft in place on a rejection
+    // or a lost connection so the sender can review it before retrying.
+    try {
+      if (await room.send(message)) setDraft("");
+    } finally {
+      setSending(false);
+    }
   }
 
   return <>
@@ -299,20 +307,22 @@ export function People({ room }: { room: LiveRoom }) {
             <h3>{count > 1 ? "Start the conversation" : "Bring your group along"}</h3>
             <p>{count > 1 ? "Share an idea or settle on a meeting place." : "Copy the invite link to plan and chat together."}</p>
           </div>}
-          {room.messages.map(item => <Message item={item} mine={item.sender === room.id} key={item.id} />)}
+          {room.messages.map(item => <Message item={item} mine={room.isMine(item.sender)} key={item.id} />)}
         </div>
         <footer>
           {room.error && <p className="error" role="alert">{room.error}</p>}
-          <form onSubmit={event => { event.preventDefault(); submit(); }}>
+          <form aria-busy={sending} onSubmit={event => { event.preventDefault(); void submit(); }}>
             <textarea ref={input} aria-label="Message your group" placeholder="Message your group…" rows={1}
-              value={draft} maxLength={1000} onChange={event => setDraft(event.target.value)}
+              value={draft} readOnly={sending} maxLength={1000} onChange={event => setDraft(event.target.value)}
               onKeyDown={event => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  submit();
+                  void submit();
                 }
               }} />
-            <button type="submit" aria-label="Send to trip" disabled={!room.connected || !draft.trim()}><ArrowUp size={18} /></button>
+            <button type="submit" aria-label="Send to trip" disabled={sending || !room.connected || !draft.trim()}>
+              {sending ? <LoaderCircle size={18} className={styles.spin} /> : <ArrowUp size={18} />}
+            </button>
           </form>
           <p>Anyone with the link can edit this trip and read the chat.</p>
         </footer>

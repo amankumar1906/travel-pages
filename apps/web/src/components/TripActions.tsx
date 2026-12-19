@@ -18,12 +18,12 @@ function CreationChoices({ select }: { select: (screen: Screen) => void }) {
     <section className={planning.choices}>
       <AirMail className={planning.mail} />
       <h2>Create <em>itinerary</em></h2>
-      <button type="button" aria-label="Plan with Travelbot" data-choice="plan" onClick={() => select("plan")}>
+      <button type="button" data-choice="plan" onClick={() => select("plan")}>
         <BotMark className={planning.mark} />
         <span><strong>Plan with Travelbot</strong>Describe your trip and get a day-by-day plan.</span>
         <ArrowRight size={18} />
       </button>
-      <button type="button" aria-label="Start from scratch" data-choice="blank" onClick={() => select("blank")}>
+      <button type="button" data-choice="blank" onClick={() => select("blank")}>
         <span className={planning.manual}><NotebookPen size={21} /></span>
         <span><strong>Start from scratch</strong>Pick your dates and add the stops yourself.</span>
         <ArrowRight size={18} />

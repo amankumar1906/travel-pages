@@ -18,7 +18,7 @@ function sameList(a: Activity[], b: Activity[], equal = sameStop) {
 
 const sameOrder = (a: Activity[], b: Activity[]) => sameList(a, b, (left, right) => left.name === right.name);
 
-function sameDays(a: Trip["days"], b: Trip["days"]) {
+export function sameDays(a: Trip["days"], b: Trip["days"]) {
   return a.length === b.length && a.every((day, i) => day.date === b[i].date &&
     day.cover === b[i].cover && sameList(day.activities, b[i].activities));
 }

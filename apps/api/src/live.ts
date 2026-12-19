@@ -16,14 +16,17 @@ const input = z.discriminatedUnion("type", [
     type: z.literal("presence"), name: z.string().trim().min(1).max(32),
     cursor: z.strictObject({ anchor, x: fraction, y: fraction }).nullable(),
     editing: z.union([anchor, z.literal("planning")]).nullable(), title: z.string().max(120).optional(),
+    revision: z.iso.datetime({ precision: 3 }).optional(),
   }).refine(p => p.title === undefined || p.editing === "title"),
   z.strictObject({ type: z.literal("message"), text: z.string().trim().min(1).max(1000) }),
 ]);
 
 type Committed = { type: "version"; version: string } | { type: "message"; message: RoomMessage };
 type Event = Committed | { type: "presence"; peer: Peer } | { type: "leave"; id: string };
-type Broadcast = { trip: string; event: Event | { type: "join"; id: string }; target?: string };
+type Broadcast = { trip: string; event: Event | { type: "join"; id: string }; target?: string; replica?: string }
+  | { pulse: string };
 type Member = { ws: WebSocket; peer: Peer; alive: boolean; introduced: boolean };
+type Room = { members: Set<Member>; remote: Map<string, string> };
 type MessageRow = { id: string; sender: string; name: string; body: string; created_at: Date };
 
 function message(row: MessageRow): RoomMessage {
@@ -77,9 +80,11 @@ function reject(socket: Duplex, reason: string) {
 }
 
 /** One dedicated LISTEN connection per API replica, independent of the request pool. */
-export function attachLive(app: FastifyInstance, pool: Pool) {
+export function attachLive(app: FastifyInstance, pool: Pool, { heartbeatMs = 25_000 } = {}) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
-  const rooms = new Map<string, Set<Member>>();
+  const replica = randomUUID();
+  const leases = new Map<string, number>();
+  const rooms = new Map<string, Room>();
   const joining = new Map<string, Set<Committed[]>>();
   let listening: Promise<pg.Client> | undefined;
   let closing = false;
@@ -91,16 +96,28 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
     });
   }
 
-  function deliver({ trip, event, target }: Broadcast) {
+  function deliver(broadcast: Broadcast) {
+    if ("pulse" in broadcast) {
+      if (leases.has(broadcast.pulse)) leases.set(broadcast.pulse, performance.now());
+      return;
+    }
+    const { trip, event, target, replica: owner } = broadcast;
     // Queue updates that race the initial snapshot, never before welcome.
     if (event.type === "message" || event.type === "version") {
       joining.get(trip)?.forEach(pending => pending.push(event));
     }
-    rooms.get(trip)?.forEach(({ ws, peer, introduced }) => {
+    const room = rooms.get(trip);
+    if (!room) return;
+    if (event.type === "leave") room.remote.delete(event.id);
+    room.members.forEach(({ ws, peer, introduced }) => {
       if (target && target !== peer.id) return;
       if (event.type === "join") {
-        if (introduced && event.id !== peer.id) void announce({ trip, event: { type: "presence", peer }, target: event.id });
+        if (introduced && event.id !== peer.id) void announce({ trip, replica, event: { type: "presence", peer }, target: event.id });
       } else if (event.type !== "presence" || event.peer.id !== peer.id) {
+        if (event.type === "presence" && owner && owner !== replica) {
+          room.remote.set(event.peer.id, owner);
+          leases.set(owner, performance.now());
+        }
         send(ws, event);
       }
     });
@@ -135,8 +152,8 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
   function join(ws: WebSocket, trip: string, version: string, messages: RoomMessage[], pending: Committed[]) {
     const id = randomUUID();
     const member: Member = { ws, alive: true, introduced: false, peer: { id, name: "Guest", cursor: null, editing: null } };
-    const room = rooms.get(trip) ?? new Set<Member>();
-    room.add(member);
+    const room: Room = rooms.get(trip) ?? { members: new Set(), remote: new Map() };
+    room.members.add(member);
     rooms.set(trip, room);
     send(ws, { type: "welcome", id, version, messages });
     for (const event of pending) {
@@ -154,7 +171,7 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
       if (scheduled) return;
       scheduled = setTimeout(async () => {
         const peer = member.peer;
-        presence = announce({ trip, event: { type: "presence", peer } }).then(() => {});
+        presence = announce({ trip, replica, event: { type: "presence", peer } }).then(() => {});
         await presence;
         scheduled = undefined;
         if (peer !== member.peer && ws.readyState === WebSocket.OPEN) schedulePresence();
@@ -172,9 +189,9 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
       if (!parsed.success) return send(ws, { type: "error", message: "Check the name, cursor or message." });
       const incoming = parsed.data;
       if (incoming.type === "presence") {
-        const { name, cursor, editing, title } = incoming;
+        const { name, cursor, editing, title, revision } = incoming;
         member.introduced = true;
-        member.peer = { id, name, cursor, editing, title };
+        member.peer = { id, name, cursor, editing, title, revision };
         schedulePresence();
         return;
       }
@@ -188,8 +205,8 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
     });
     ws.once("close", () => {
       clearTimeout(scheduled);
-      room.delete(member);
-      if (!room.size) rooms.delete(trip);
+      room.members.delete(member);
+      if (!room.members.size) rooms.delete(trip);
       if (member.introduced) void presence.then(() => announce({ trip, event: { type: "leave", id } }));
     });
   }
@@ -200,7 +217,7 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
     if (req.method !== "GET" || !isTripId(trip)) return reject(socket, "404 Not Found");
     if (!sameOrigin(req)) return reject(socket, "403 Forbidden");
     if (closing || opening + sockets.clients.size >= 256 ||
-        (rooms.get(trip)?.size ?? 0) + (joining.get(trip)?.size ?? 0) >= 32) {
+        (rooms.get(trip)?.members.size ?? 0) + (joining.get(trip)?.size ?? 0) >= 32) {
       return reject(socket, "503 Service Unavailable");
     }
     opening++;
@@ -230,15 +247,32 @@ export function attachLive(app: FastifyInstance, pool: Pool) {
     }
   }
 
+  // A hard exit skips socket close handlers. Renew one lease for the whole
+  // replica on the existing ping interval, with no database reads. Other
+  // replicas retire its peers after two missed renewals, including planners.
+  let renewing = false;
   const heartbeat = setInterval(() => {
-    for (const room of rooms.values()) {
-      for (const member of room) {
+    if (rooms.size && !renewing) {
+      renewing = true;
+      void announce({ pulse: replica }).finally(() => { renewing = false; });
+    }
+    const now = performance.now();
+    for (const [owner, seen] of leases) {
+      if (now - seen >= heartbeatMs * 2) leases.delete(owner);
+    }
+    for (const { members, remote } of rooms.values()) {
+      for (const [id, owner] of remote) {
+        if (leases.has(owner)) continue;
+        remote.delete(id);
+        for (const { ws } of members) send(ws, { type: "leave", id });
+      }
+      for (const member of members) {
         if (!member.alive) { member.ws.terminate(); continue; }
         member.alive = false;
         member.ws.ping();
       }
     }
-  }, 25_000);
+  }, heartbeatMs);
   heartbeat.unref();
   app.server.on("upgrade", upgrade);
   app.addHook("preClose", async () => {

@@ -10,7 +10,8 @@ export type LiveRoom = {
   peers: Peer[];
   messages: RoomMessage[];
   setName: (name: string) => void;
-  send: (text: string) => boolean;
+  send: (text: string) => Promise<boolean>;
+  isMine: (sender: string) => boolean;
   error: string;
 };
 
@@ -32,6 +33,9 @@ class Room {
   private listeners = new Set<() => void>();
   private socket?: WebSocket;
   private version = "";
+  private revision?: string;
+  private senderIds = new Set<string>();
+  private pending?: { text: string; resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> };
   private cursor: Cursor | null = null;
   private editing: string | null = null;
   private title?: string;
@@ -47,12 +51,23 @@ class Room {
       this.publish({ name });
       this.presence();
     },
-    send: value => {
+    isMine: sender => this.senderIds.has(sender),
+    send: async value => {
       const text = value.trim();
-      if (!text || text.length > 1000 || this.socket?.readyState !== WebSocket.OPEN || !this.state.connected) return false;
-      this.socket.send(JSON.stringify({ type: "message", text }));
+      const ws = this.socket;
+      if (this.pending || !text || text.length > 1000 || ws?.readyState !== WebSocket.OPEN || !this.state.connected) return false;
       this.publish({ error: "" });
-      return true;
+      // One outstanding message per tab. Only a committed echo from this
+      // connection can acknowledge it. Never replay an uncertain send.
+      return new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => {
+          this.delivery("Couldn’t confirm delivery. Check the chat before resending.");
+          ws.close();
+        }, 15_000);
+        this.pending = { text, resolve, timer };
+        try { ws.send(JSON.stringify({ type: "message", text })); }
+        catch { this.delivery("Couldn’t send that message. Please retry."); }
+      });
     },
   };
 
@@ -62,6 +77,35 @@ class Room {
   };
   snapshot = () => this.state;
   getVersion = () => this.version;
+  getConnection = () => this.state.id;
+  setRevision(revision: string) {
+    if (this.revision === revision) return;
+    this.revision = revision;
+    this.cursor = null;
+    this.presence();
+  }
+
+  private delivery(error = "") {
+    if (this.pending) {
+      clearTimeout(this.pending.timer);
+      this.pending.resolve(!error);
+      this.pending = undefined;
+    }
+    this.publish({ error });
+  }
+
+  private rememberSender(trip: string, id: string, history: RoomMessage[]) {
+    // Keep only identities still represented in the last 50 messages.
+    // IDs are assigned by the server and are only used for the “You” label.
+    const key = "travelpages.senders." + trip;
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(key) || "[]");
+      if (Array.isArray(saved)) for (const value of saved) this.senderIds.add(value);
+    } catch { /* Session storage may be unavailable. */ }
+    this.senderIds = new Set(history.map(m => m.sender).filter(sender => this.senderIds.has(sender)));
+    this.senderIds.add(id);
+    try { sessionStorage.setItem(key, JSON.stringify([...this.senderIds])); } catch { /* In-memory only. */ }
+  }
   getTitle = () => this.state.peers.find(p => p.editing === "title" && p.title)?.title;
   isBlocked = () => this.blocked;
   hasPlanner = () => this.state.peers.some(p => p.editing === "planning");
@@ -76,11 +120,12 @@ class Room {
     this.listeners.forEach(fn => fn());
   }
 
-  private receive(event: Event) {
+  private receive(event: Event, trip: string) {
     if ("version" in event && event.version > this.version) this.version = event.version;
     switch (event.type) {
       case "welcome":
-        this.publish({ id: event.id, connected: true, messages: event.messages, error: "" });
+        this.rememberSender(trip, event.id, event.messages);
+        this.publish({ id: event.id, connected: true, messages: event.messages, peers: [] });
         this.presence();
         break;
       case "version":
@@ -100,11 +145,12 @@ class Room {
         this.publish({ peers: this.state.peers.filter(p => p.id !== event.id) });
         break;
       case "message":
+        if (event.message.sender === this.state.id && event.message.text === this.pending?.text) this.delivery();
         if (!this.state.messages.some(m => m.id === event.message.id)) {
           this.publish({ messages: [...this.state.messages, event.message].slice(-50) });
         }
         break;
-      case "error": this.publish({ error: event.message }); break;
+      case "error": this.delivery(event.message); break;
     }
   }
 
@@ -112,7 +158,7 @@ class Room {
     const ws = this.socket;
     if (ws?.readyState !== WebSocket.OPEN || !this.state.connected || ws.bufferedAmount > 32_768) return;
     ws.send(JSON.stringify({
-      type: "presence", name: this.state.name, cursor: this.cursor, editing: this.planning ? "planning" : this.editing,
+      type: "presence", name: this.state.name, revision: this.revision, cursor: this.cursor, editing: this.planning ? "planning" : this.editing,
       ...(!this.planning && this.editing === "title" && this.title && { title: this.title }),
     }));
   }
@@ -120,7 +166,7 @@ class Room {
   connect(id: string) {
     let name = this.state.name || guest();
     try { name = localStorage.getItem(nameKey)?.trim().slice(0, 32) || name; } catch { /* Use a guest name. */ }
-    this.publish({ name });
+    this.publish({ name, connected: false, peers: [] });
     let closed = false;
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -138,11 +184,12 @@ class Room {
         let event: Event;
         try { event = JSON.parse(e.data); } catch { return; }
         if (event.type === "welcome") attempt = 0;
-        this.receive(event);
+        this.receive(event, id);
       };
       ws.onclose = ({ code }) => {
         if (ws !== this.socket || closed) return;
         this.socket = undefined;
+        if (this.pending) this.delivery("Connection lost. Check the chat before resending.");
         this.publish({ connected: false, peers: [] });
         if (code === 1008 || code === 4404 || !navigator.onLine) return;
         // Reconnect only a broken socket. A welcome carries the latest revision.
@@ -222,6 +269,7 @@ class Room {
       document.removeEventListener("pointermove", pointer);
       document.removeEventListener("pointerleave", leave);
       document.removeEventListener("visibilitychange", visible);
+      if (this.pending) this.delivery("Check the chat before resending.");
       this.socket?.close();
       this.socket = undefined;
     };
@@ -235,6 +283,7 @@ export function useLiveRoom(id: string, planning = false) {
   return {
     room,
     hasPlanner: useSyncExternalStore(room.subscribe, room.hasPlanner, room.hasPlanner),
+    connection: useSyncExternalStore(room.subscribe, room.getConnection, room.getConnection),
     version: useSyncExternalStore(room.subscribe, room.getVersion, room.getVersion),
     remoteTitle: useSyncExternalStore(room.subscribe, room.getTitle, room.getTitle),
     blocked: useSyncExternalStore(room.subscribe, room.isBlocked, room.isBlocked),

@@ -224,3 +224,89 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   await expect(chat.getByText(message, { exact: true })).toBeVisible();
   await expect(chat.getByText("Other trip only", { exact: true })).toHaveCount(0);
 });
+
+test("a fresh socket retries a failed catch-up even if the revision did not change again", async ({ page, peer }) => {
+  let disconnect!: () => Promise<unknown>;
+  await peer.routeWebSocket(/\/live\//, socket => {
+    const server = socket.connectToServer();
+    disconnect = () => Promise.all([socket.close(), server.close()]);
+  });
+  await peer.reload();
+  await expect(group(peer)).toHaveAttribute("data-peer-count", "2");
+  const requests = apiCalls(peer);
+  await peer.route("**/api/trips/" + tripId(peer), route => route.abort("connectionreset"), { times: 1 });
+  const edit = await editStop(coffee(page));
+  await edit.getByLabel(/^Time/).fill("08:25");
+  await andSaved(page, () => submit(edit));
+  const failure = peer.getByText(/Couldn’t load changes from your group/);
+  await expect(failure).toBeVisible();
+  await disconnect();
+  await expect(group(peer)).toHaveAttribute("data-peer-count", "0");
+  await expect(group(peer)).toHaveAttribute("data-peer-count", "2");
+  await expect(toggle(coffee(peer))).toContainText("08:25");
+  await expect(failure).toBeHidden();
+  expect(requests).toEqual(Array(2).fill("GET /api/trips/" + tripId(page)));
+});
+
+test("saving my conflicting time retires a Travelbot proposal made on the other version", async ({ page, peer }) => {
+  const [first, second] = await Promise.all([editStop(coffee(page)), editStop(coffee(peer))]);
+  await first.getByLabel(/^Time/).fill("09:15");
+  await second.getByLabel(/^Time/).fill("09:45");
+  await andSaved(page, () => submit(first));
+  const { id, updatedAt } = await stored(page);
+  const pending = {
+    question: "Move coffee earlier?", answer: "Try 8am.",
+    change: { kind: "update", day: 0, stop: 0, time: "08:00", toDay: null, to: null,
+      name: null, address: null, notes: null },
+  };
+  const response = await page.request.post("/api/trips/" + id + "/review", { data: {
+    expected: updatedAt, thread: { turns: [], reviewed: false, dismissed: [], suggestions: [], pending },
+  } });
+  expect(response.ok()).toBe(true);
+  await submit(second);
+  await andSaved(peer, () => peer.getByRole("button", { name: "Save mine", exact: true }).click());
+  const saved = await stored(peer);
+  expect(saved.trip.days[0].activities[0].time).toBe("09:45");
+  expect(saved.thread.pending).toBeNull();
+  const fetched = peer.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith(id));
+  await peer.getByRole("button", { name: "Travelbot", exact: true }).click();
+  await fetched;
+  const chat = peer.getByRole("dialog", { name: "Travelbot" });
+  await expect(chat.getByRole("textbox")).toBeEnabled();
+  await expect(chat.getByRole("button", { name: "Approve" })).toHaveCount(0);
+});
+
+test("navigating back to a cached itinerary discards editors who left", async ({ page, peer }) => {
+  const url = page.url();
+  await page.getByRole("link", { name: "Travel Pages", exact: true }).click();
+  await expect(group(peer)).toHaveAttribute("data-peer-count", "1");
+  await peer.close();
+  await page.goBack();
+  await page.waitForURL(url);
+  await expect(group(page)).toHaveAttribute("data-peer-count", "1");
+});
+
+test("unsent card question survives a collaborator changing the title", async ({ page, peer }) => {
+  await day(peer, 1).getByRole("button", { name: "More options for Coffee", exact: true }).click();
+  await peer.getByRole("menuitem", { name: "Ask Travelbot" }).click();
+  const input = peer.getByRole("textbox", { name: "Ask about your trip" });
+  await input.fill("Do they have food for a vegetarian group?");
+  await andSaved(page, async () => {
+    await titleField(page).fill("Lisbon this spring");
+    await titleField(page).blur();
+  });
+  await expect(peer).toHaveTitle(/Lisbon this spring/);
+  await expect(input).toHaveValue("Do they have food for a vegetarian group?");
+  await expect(peer.getByRole("dialog", { name: "Travelbot" })).toContainText("Day 1 · Coffee");
+});
+
+test("an editing marker never points at the wrong card when an earlier stop moves", async ({ page, peer }) => {
+  await editStop(stop(day(peer, 1), "Lunch"));
+  await expect(page.locator('[data-peer-editing="stop-0-1"]')).toBeVisible();
+  const handle = page.getByRole("button", { name: "Drag Coffee", exact: true });
+  await handle.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await andSaved(page, () => page.keyboard.press("Enter"));
+  await expect(day(page, 1).getByRole("listitem").nth(1)).toContainText("Coffee");
+  await expect(page.locator('[data-peer-editing="stop-0-1"]')).toBeHidden();
+});

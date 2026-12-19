@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StoredTrip, Thread, Trip } from "@itinerary/schema";
-import { mergeTrip, sameTrip } from "@/lib/merge-trip";
+import { withoutProposals } from "@/lib/conversation";
+import { mergeTrip, sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError, loadTrip, saveReview, saveTrip } from "@/lib/api";
 import { Autosaver } from "@/lib/autosave";
 
@@ -18,7 +19,8 @@ export type SharedPlan = {
  * approve a proposal against cards it hasn't seen. */
 type Conflict = { latest: StoredTrip; mine: Trip; theirs: Trip; labels: string[] };
 
-export function useAutosave(stored: StoredTrip, revision: string, blocked: boolean) {
+export function useAutosave(stored: StoredTrip, revision: string, blocked: boolean, connection: string) {
+  const [displayedVersion, setDisplayedVersion] = useState(stored.updatedAt);
   const [conflict, setConflict] = useState<Conflict>();
   const [syncError, setSyncError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -52,6 +54,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
           base = saved;
           displayed = isRemote ? trip : saved.trip;
           if (isRemote) deferred = saved;
+          else setDisplayedVersion(saved.updatedAt);
           return;
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 409) throw error;
@@ -75,7 +78,12 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
         displayed = base.trip;
         deferred = undefined;
         const selected = mine ? c.mine : c.theirs;
-        listener?.({ ...base, trip: selected });
+        // Mirror the API's proposal invalidation for the chosen days. The
+        // previous thread may describe a different card at this position.
+        const thread = base.thread && !sameDays(base.trip.days, selected.days)
+          ? withoutProposals(base.thread) : base.thread;
+        listener?.({ ...base, trip: selected, thread });
+        setDisplayedVersion(base.updatedAt);
         if (!sameTrip(selected, base.trip)) {
           saver.queue(selected);
           void saver.flush();
@@ -93,6 +101,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
         }
         if (!deferred) return null;
         base = deferred;
+        setDisplayedVersion(base.updatedAt);
         displayed = base.trip;
         deferred = undefined;
         // Apply a live snapshot in the same turn that advances its revision.
@@ -105,6 +114,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
         writing = true;
         try {
           base = await saveReview(id, base.updatedAt, thread, trip);
+          setDisplayedVersion(base.updatedAt);
           displayed = base.trip;
         } finally {
           writing = false;
@@ -128,7 +138,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
       if (!request.signal.aborted) setSyncError(false);
     }).catch(() => { if (!request.signal.aborted) setSyncError(true); });
     return () => request.abort();
-  }, [session, blocked, state, revision, attempt]);
+  }, [session, blocked, state, revision, connection, attempt]);
 
   useEffect(() => {
     // Send pending edits as the tab is hidden or closed.
@@ -159,7 +169,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
   }, [saver, session]);
 
   return {
-    state, queue: saver.queue, retry: () => void saver.flush(),
+    state, displayedVersion, queue: saver.queue, retry: () => void saver.flush(),
     conflict, resolve: (mine: boolean) => conflict && session.resolve(conflict, mine),
     syncError, retrySync: () => setAttempt(n => n + 1),
     shared: { subscribe: session.subscribe, initial: stored.thread, ready: state.status === "saved", refresh: session.refresh, write: session.write },
