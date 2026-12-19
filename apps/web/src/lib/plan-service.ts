@@ -11,18 +11,25 @@ const stop = location.extend({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   travel: travelSchema.optional(),
 });
-const review = z.strictObject({
-  task: z.literal("review"),
-  days: z.array(z.strictObject({
-    date: z.string().refine(isIsoDate),
-    stops: z.array(stop).max(60),
-  })).min(1).max(31),
-}).refine(({ days }) => {
-  const count = days.reduce((total, day) => total + day.stops.length, 0);
-  return count > 0 && count <= 60;
-});
+const days = z.array(z.strictObject({
+  date: z.string().refine(isIsoDate),
+  stops: z.array(stop).max(60),
+})).min(1).max(31).refine(list => list.reduce((count, day) => count + day.stops.length, 0) <= 60);
+const review = z.strictObject({ task: z.literal("review"), days })
+  .refine(input => input.days.some(day => day.stops.length > 0));
+const chat = z.strictObject({
+  task: z.literal("chat"),
+  days,
+  message: z.string().trim().min(1).max(1600),
+  history: z.array(z.strictObject({
+    role: z.enum(["user", "assistant"]),
+    text: z.string().trim().min(1).max(2400),
+  })).max(12),
+  context: z.strictObject({ day: z.int().nonnegative(), stop: z.int().nonnegative() }).optional(),
+}).refine(input => !input.context || !!input.days[input.context.day]?.stops[input.context.stop]);
 export const planRequest = z.discriminatedUnion("task", [
   review,
+  chat,
   z.strictObject({ task: z.literal("estimate"), from: location, to: location, mode: z.enum(TRAVEL_MODES), ai: z.boolean().optional() }),
 ]);
 
@@ -46,23 +53,28 @@ Use zero-based day and stop indexes in the supplied arrays. Use the original ord
 - Include one "place" when you can confidently suggest a specific nearby sight that is missing from this trip. Anchor to a relevant stop. Include the real place name and area/city in name and address. Explain how it fits, without inventing hours.
 Use to=0 except on moves. Use empty name and address except for places. Keep title under 50 characters and reason under 200. Don't claim live traffic, opening hours, prices or schedules. Do not discuss forecasts. Users see these separately. If the location is unclear, request a clearer address as a tip. Never guess the city.`;
 
-type PlanInput = z.infer<typeof planRequest>;
+type PlanInput = Exclude<z.infer<typeof planRequest>, { task: "chat" }>;
 export class PlanningError extends Error {}
 
-async function generate<T extends z.ZodType>(input: object, instructions: string, output: T, tokens: number, signal: AbortSignal): Promise<z.infer<T>> {
+export async function requestAzure(payload: object, signal: AbortSignal) {
   const { AZURE_OPENAI_ENDPOINT: endpoint, AZURE_OPENAI_API_KEY: key, AZURE_OPENAI_DEPLOYMENT: model } = process.env;
   if (!endpoint || !key || !model) throw new PlanningError("AI planning is unavailable right now. You can still edit your trip.");
   const response = await fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
     method: "POST", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "api-key": key },
-    body: JSON.stringify({
-      model, store: false, instructions: safety + "\n" + instructions, input: JSON.stringify(input),
-      reasoning: { effort: "low" }, max_output_tokens: tokens,
-      text: { format: { type: "json_schema", name: "itinerary", strict: true, schema: z.toJSONSchema(output) } },
-    }),
+    redirect: "error",
+    body: JSON.stringify({ ...payload, model, store: false, reasoning: { effort: "low" } }),
   });
   if (response.status === 429) throw new PlanningError("The planner is busy. Try again in a minute.");
   if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");
+  return response;
+}
+
+async function generate<T extends z.ZodType>(input: object, instructions: string, output: T, tokens: number, signal: AbortSignal): Promise<z.infer<T>> {
+  const response = await requestAzure({
+    instructions: safety + "\n" + instructions, input: JSON.stringify(input), max_output_tokens: tokens,
+    text: { format: { type: "json_schema", name: "itinerary", strict: true, schema: z.toJSONSchema(output) } },
+  }, signal);
   const result = await response.json();
   const message = result.output?.find((part: { type: string }) => part.type === "message");
   const text = message?.content?.find((part: { type: string }) => part.type === "output_text")?.text;

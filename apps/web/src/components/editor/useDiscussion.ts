@@ -1,0 +1,226 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { Thread, Turn } from "@itinerary/schema";
+import { ApiError } from "@/lib/api";
+import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
+import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
+import { previewChange } from "@/lib/change-preview";
+import {
+  activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
+  record, withoutProposals, type Reference,
+} from "@/lib/conversation";
+import type { SharedPlan } from "./useAutosave";
+
+type Undo = { before: Doc; thread: Thread; key?: string };
+type Session = { key?: string };
+type Extras = { weather?: Forecast[]; reference?: Reference; at?: number };
+type Apply = (next: Doc, key?: string) => void;
+
+export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: Apply) {
+  const [thread, setThread] = useState(() => shared?.initial ?? emptyThread());
+  const [panel, setPanel] = useState<Session | null>(null);
+  const [draft, setDraft] = useState("");
+  const [stream, setStream] = useState<{ question: string; answer: string } | null>(null);
+  const [task, setTask] = useState<"refresh" | "review" | "chat" | "save" | null>(null);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [undo, setUndo] = useState<Undo | null>(null);
+  const [extras, setExtras] = useState<Extras>({});
+  const controller = useRef<AbortController | null>(null);
+  const writing = useRef(false);
+  const ready = !shared || shared.ready;
+  const findings = activeFindings(doc, thread);
+  const selected = panel?.key ? findStop(doc, panel.key) : null;
+  const locked = task !== null || !ready || conflict;
+  const key = selected?.stop.key;
+
+  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (!extras.reference && !extras.weather) return;
+    const timer = setTimeout(() => setExtras({}), 10 * 60_000);
+    return () => clearTimeout(timer);
+  }, [extras]);
+
+  function cancel() {
+    if (writing.current) return;
+    controller.current?.abort();
+    controller.current = null;
+    setStream(null);
+    setTask(null);
+  }
+
+  function close() {
+    cancel();
+    setPanel(null);
+  }
+
+  // Any manual board change while the drawer is open cancels an in-flight
+  // proposal. The API also invalidates pending proposals on document saves.
+  function edited(daysChanged: boolean) {
+    cancel();
+    setUndo(null);
+    if (!daysChanged) return;
+    setThread(withoutProposals);
+    setExtras({});
+    setPanel(current => current && {});
+  }
+
+  function report(error: unknown) {
+    if (error instanceof ApiError && error.status === 409) {
+      setConflict(true);
+      setError("Someone changed this trip. Load the latest version before continuing.");
+    } else {
+      setError(error instanceof Error ? error.message : "Couldn’t finish. Please try again.");
+    }
+  }
+
+  async function open(selectedKey?: string) {
+    setPanel({ key: selectedKey });
+    if (task || !ready || !shared) return;
+    const request = new AbortController();
+    controller.current = request;
+    setError("");
+    setTask("refresh");
+    try {
+      const latest = await shared.refresh(request.signal);
+      if (request.signal.aborted) return;
+      if (latest) {
+        setThread(latest.thread ?? emptyThread());
+        setExtras({});
+        setUndo(null);
+        setPanel({});
+        apply(fromTrip(latest.trip));
+      }
+      setConflict(false);
+    } catch (cause) {
+      if (!request.signal.aborted) report(cause);
+    } finally {
+      if (controller.current === request) cancel();
+    }
+  }
+
+  async function save(input: Thread, next?: Doc, highlight?: string) {
+    if (writing.current || controller.current?.signal.aborted) return false;
+    writing.current = true;
+    setTask("save");
+    setError("");
+    try {
+      const updated = boundedThread(input);
+      await shared?.write(updated, next && toTrip(next));
+      setThread(updated);
+      if (next) {
+        setExtras({});
+        setPanel(current => current && {});
+        apply(next, highlight);
+      }
+      return true;
+    } catch (cause) {
+      report(cause);
+      return false;
+    } finally {
+      writing.current = false;
+      setTask(null);
+    }
+  }
+
+  async function review() {
+    if (locked) return;
+    const request = new AbortController();
+    controller.current = request;
+    setTask("review");
+    setError("");
+    try {
+      const result = await reviewTrip(doc, request.signal);
+      if (request.signal.aborted) return;
+      const ok = await save({ ...thread, reviewed: true, suggestions: result.suggestions });
+      if (ok) {
+        setExtras({ weather: result.weather });
+        setPanel({});
+        setUndo(null);
+      }
+    } catch (cause) {
+      if (!request.signal.aborted) report(cause);
+    } finally {
+      if (controller.current === request) cancel();
+    }
+  }
+
+  async function send() {
+    const question = draft.trim();
+    if (!question || locked) return;
+    const request = new AbortController();
+    controller.current = request;
+    setTask("chat");
+    setError("");
+    setStream({ question, answer: "" });
+    setDraft("");
+    try {
+      const reply = await chatReply(chatInput(doc, thread, question, key), request.signal, answer => {
+        if (!request.signal.aborted) setStream({ question, answer });
+      });
+      if (request.signal.aborted) return;
+      if (reply.change && !previewChange(doc, reply.change)) {
+        throw new Error("That change doesn’t fit this plan. Try naming one stop and the change you want.");
+      }
+      const turn = {
+        question,
+        // Free text may disagree with the structured proposal. Only use the
+        // validated fields to describe a pending edit, even after a reload.
+        answer: reply.change ? "Here’s the proposed change." : reply.answer || "I checked this for you.",
+        ...(selected && { focus: "Day " + (selected.day + 1) + " · " + selected.stop.name }),
+      };
+      const next = reply.change ? { ...thread, pending: { ...turn, change: reply.change } }
+        : record(thread, turn);
+      if (await save(next)) {
+        setPanel(current => current && {});
+        setExtras({ reference: reply.reference, at: next.turns.length - 1 });
+        setUndo(null);
+      } else setDraft(question);
+    } catch (cause) {
+      if (!request.signal.aborted) {
+        report(cause);
+        setDraft(question);
+      }
+    } finally {
+      if (controller.current === request) cancel();
+    }
+  }
+
+  async function discard(item?: Finding) {
+    if (locked) return;
+    const next = item ? discardFinding(thread, item) : { ...thread, pending: null };
+    if (await save(next)) {
+      setUndo(null);
+      if (item) setPanel({});
+    }
+  }
+
+  async function approve(next: Doc, highlight: string | undefined, turn: Turn, issue?: Finding) {
+    if (locked || next === doc) return;
+    const changes = doc.days.map((day, index) => day !== next.days[index]);
+    const updated = record({
+      ...thread, dismissed: [],
+      suggestions: thread.suggestions.filter(s => s !== issue && !changes[s.day]),
+    }, { ...turn, outcome: "applied" });
+    if (await save(updated, next, highlight)) {
+      setUndo({ before: doc, thread: { ...thread, pending: null }, key: highlight });
+    }
+  }
+
+  async function revert() {
+    if (!undo || locked) return;
+    const last = thread.turns.at(-1);
+    const restored = last ? record(undo.thread, { ...last, outcome: "undone" }) : undo.thread;
+    if (await save(restored, undo.before, undo.key)) setUndo(null);
+  }
+
+  return {
+    thread, panel, draft, stream, task, error, conflict, extras, findings, selected,
+    canUndo: Boolean(undo), locked, shared: Boolean(shared), ready,
+    open, close, edited, review, send, discard, approve, revert, cancel, setDraft,
+    focus: (key?: string) => setPanel({ key }),
+  };
+}
+
+export type Discussion = ReturnType<typeof useDiscussion>;

@@ -28,17 +28,20 @@ async function forward(request: Request, ctx: RouteContext<"/api/trips/[[...path
   const target = [base, "api", "trips", ...path.map(encodeURIComponent)].join("/");
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  if (hasBody && Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+  const maxBytes = path[1] === "review" ? MAX_BODY_BYTES + 170_000 : MAX_BODY_BYTES;
+  if (hasBody && Number(request.headers.get("content-length") ?? 0) > maxBytes) {
     return Response.json(
       {
         error: "too_large",
-        message: `The itinerary is larger than ${MAX_BODY_BYTES / 1000} kB.`,
+        message: `The itinerary is larger than ${maxBytes / 1000} kB.`,
       },
       { status: 413, headers: NO_STORE },
     );
   }
 
   const headers = new Headers({ Accept: "application/json" });
+  const version = request.headers.get("x-trip-version");
+  if (version) headers.set("X-Trip-Version", version);
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("Content-Type", contentType);
   // One id follows the request through both services' logs.

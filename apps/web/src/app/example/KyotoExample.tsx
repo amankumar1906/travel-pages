@@ -3,13 +3,15 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Copy } from "lucide-react";
-import { createTrip } from "@/lib/api";
+import type { Thread } from "@itinerary/schema";
+import { createTrip, saveReview } from "@/lib/api";
 import { kyoto } from "@/lib/kyoto";
 import { TripEditor } from "@/components/editor/TripEditor";
 import styles from "@/components/editor/editor.module.css";
 
 export function KyotoExample() {
   const router = useRouter();
+  const [thread, setThread] = useState<Thread>();
   const [trip, setTrip] = useState(kyoto);
   const [busy, startTransition] = useTransition();
   const [error, setError] = useState(false);
@@ -19,6 +21,9 @@ export function KyotoExample() {
     startTransition(async () => {
       try {
         const saved = await createTrip(trip);
+        if (thread && (thread.reviewed || thread.turns.length || thread.dismissed.length)) {
+          await saveReview(saved.id, saved.updatedAt, thread);
+        }
         router.push("/i/" + saved.id);
       } catch {
         setError(true);
@@ -30,6 +35,7 @@ export function KyotoExample() {
     <TripEditor
       initialTrip={kyoto}
       onChange={setTrip}
+      onThreadChange={setThread}
       busy={busy}
       status={
         <div className={styles.actions}>

@@ -8,6 +8,7 @@ import {
   MAX_BODY_BYTES,
   pluralDays,
   type Trip,
+  type Thread,
 } from "@itinerary/schema";
 import {
   type Action,
@@ -24,7 +25,9 @@ import { CalendarDays, Image as ImageIcon } from "lucide-react";
 import { Postmark } from "@/components/Postmark";
 import { EditorTools } from "./EditorTools";
 import { TravelLeg } from "./TravelLeg";
-import { timingChecks, type Review } from "@/lib/planner";
+import type { SharedPlan } from "./useAutosave";
+import { useDiscussion } from "./useDiscussion";
+import { ReviewDock } from "./ReviewDock";
 import { CircleAlert } from "lucide-react";
 import { Board } from "./Board";
 import { CoverPhoto } from "./CoverPhoto";
@@ -37,6 +40,8 @@ import styles from "./editor.module.css";
 
 type Props = {
   initialTrip: Trip;
+  shared?: SharedPlan;
+  onThreadChange?: (thread: Thread) => void;
   busy?: boolean;
   /** Called with the full trip after every change. */
   onChange: (trip: Trip) => void;
@@ -52,25 +57,14 @@ type Undo = {
   stop: Stop;
   // Deletions have no destination.
   movedTo?: number;
-  added?: boolean;
 };
 
-export function TripEditor({ initialTrip, onChange, status, notice, busy }: Props) {
+export function TripEditor({ initialTrip, onChange, status, notice, busy, shared, onThreadChange }: Props) {
   const uid = useId();
   const [doc, setDoc] = useState(() => fromTrip(initialTrip));
-  const [review, setReview] = useState<{ days: Doc["days"]; result: Review } | null>(null);
-  // Keep fetched forecasts short-lived even if the tab is left open.
-  useEffect(() => {
-    if (!review?.result.weather.length) return;
-    const timeout = setTimeout(() => setReview(null), 10 * 60_000);
-    return () => clearTimeout(timeout);
-  }, [review]);
-  const [panel, setPanel] = useState<{ key?: string } | null>(null);
-  const local = timingChecks(doc);
-  const advice = review?.days === doc.days ? review.result : null;
-  const findings = [...local, ...(advice?.suggestions ?? [])];
-  const flags = new Set(findings.filter(item => item.kind !== "place").map(item => doc.days[item.day].stops[item.stop].key));
+  const [highlight, setHighlight] = useState<string>();
   function dispatch(action: Action) {
+    discussion.edited(action.type !== "title" && action.type !== "cover");
     setDoc(current => reduce(current, action));
   }
   const [picking, setPicking] = useState(false);
@@ -84,6 +78,28 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
 
   // Report each new version of the document once, however often this renders.
   const reported = useRef(doc);
+  const discussion = useDiscussion(doc, shared, (next, key) => {
+    // A combined review/document write already persisted this exact snapshot.
+    if (shared) reported.current = next;
+    setDoc(next);
+    setUndo(null);
+    setHighlight(key);
+    if (key) setAnnouncement("Itinerary updated. Undo is available in the review.");
+  });
+  const flags = new Set(discussion.findings.filter(item => item.kind !== "place")
+    .map(item => doc.days[item.day].stops[item.stop].key));
+  useEffect(() => {
+    onThreadChange?.(discussion.thread);
+  }, [discussion.thread, onThreadChange]);
+  useEffect(() => {
+    if (!highlight) return;
+    const row = document.querySelector<HTMLElement>("[data-changed]");
+    if (!document.querySelector("dialog:modal")) {
+      row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    const timer = setTimeout(() => setHighlight(undefined), 2600);
+    return () => clearTimeout(timer);
+  }, [highlight]);
   useEffect(() => {
     if (reported.current === doc) return;
     reported.current = doc;
@@ -166,46 +182,17 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
   function undoChange() {
     if (!undo) return;
     const { day, stop } = undo;
+    discussion.edited(true);
     setDoc(undo.before);
     setUndo(null);
-    if (undo.added) {
-      setAnnouncement("Removed " + stop.name + ".");
-      setFocus({ kind: "add", day });
-      return;
-    }
     setFocus({ kind: "stop", key: stop.key, target: "toggle" });
     setAnnouncement("Restored " + stop.name + " to " + dayLabels[day] + ".");
   }
 
   return (
     <EditorFrame status={
-      <EditorTools
-        doc={doc}
-        busy={busy}
-        findings={findings}
-        review={advice}
-        panel={panel}
-        setPanel={setPanel}
-        onReview={result => setReview({ days: doc.days, result })}
-        onAdd={issue => {
-          const stop = { name: issue.name, address: issue.address, key: newKey() };
-          const day = issue.day;
-          setUndo({ before: doc, stop, day, added: true, movedTo: day });
-          dispatch({ type: "add", day, key: stop.key, fields: { name: stop.name, address: stop.address, time: "", notes: "" } });
-          setAnnouncement("Added " + issue.name + " to Day " + (day + 1) + ". Undo is available.");
-          setFocus({ kind: "stop", key: stop.key, target: "handle" });
-          setPanel(null);
-        }}
-        onApply={(issue, next) => {
-          const stop = doc.days[issue.day].stops[issue.stop];
-          setUndo({ day: issue.day, stop, before: doc, movedTo: issue.day });
-          setDoc(next);
-          setAnnouncement("Reordered Day " + (issue.day + 1) + ". Undo is available.");
-          setFocus({ kind: "stop", key: stop.key, target: "handle" });
-          setPanel(null);
-        }}
-      >{status}</EditorTools>
-    } notice={notice} busy={busy}>
+      <EditorTools doc={doc} busy={busy}>{status}</EditorTools>
+    } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
       <header className={styles.cover} data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
         {cover === "kiyomizu" && <Postmark className={styles.stamp} />}
@@ -256,12 +243,13 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
             key={index}
             day={day}
             index={index}
+            highlight={highlight}
             renderExtras={(stop, next) => (
               <>
                 {flags.has(stop.key) && (
                   <button type="button" className={styles.flag} aria-haspopup="dialog"
                     aria-label={"Review " + stop.name} title="See trip feedback"
-                    onClick={() => setPanel({ key: stop.key })}>
+                    onClick={() => void discussion.open(stop.key)}>
                     <CircleAlert size={17} />
                   </button>
                 )}
@@ -277,6 +265,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
           />
         ))}
       </Board>
+      <ReviewDock doc={doc} chat={discussion} />
       {picking && (
         <CoverPicker
           selected={cover}
@@ -292,7 +281,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
       {undo && (
         <div className={styles.undo}>
           <span className={styles.undoText}>
-            {undo.added ? "Added “" + undo.stop.name + "”" : undo.movedTo === undefined
+            {undo.movedTo === undefined
               ? "Deleted “" + undo.stop.name.trim() + "”"
               : undo.movedTo === undo.day
                 ? "Reordered Day " + (undo.day + 1)

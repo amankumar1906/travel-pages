@@ -13,6 +13,7 @@ type Props = {
   stop: Stop;
   index: number;
   lifted: boolean;
+  changed: boolean;
   insertBefore: boolean;
   indicator?: React.ReactNode;
   /** Set by the editor after a move or restore, so focus follows the stop. */
@@ -25,6 +26,7 @@ type Props = {
 export function StopItem({
   stop,
   index,
+  changed,
   lifted,
   insertBefore,
   indicator,
@@ -52,6 +54,7 @@ export function StopItem({
     <li
       className={styles.stop}
       data-row={index}
+      data-changed={changed || undefined}
       data-lifted={lifted || undefined}
       data-before={insertBefore || undefined}
     >

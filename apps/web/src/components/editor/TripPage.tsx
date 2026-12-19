@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Link2, Check } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Trip } from "@itinerary/schema";
+import type { StoredTrip } from "@itinerary/schema";
 import { ApiError, loadTrip } from "@/lib/api";
 import type { SaveState } from "@/lib/autosave";
 import { EditorFrame, EditorLoading } from "./EditorFrame";
@@ -13,7 +13,7 @@ import styles from "./editor.module.css";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; trip: Trip }
+  | { status: "ready"; stored: StoredTrip }
   | { status: "missing" }
   | { status: "failed"; message: string };
 
@@ -52,7 +52,7 @@ function SaveStatus({ state }: { state: SaveState }) {
       </button>
       {result && (
         <span role="status" className={styles.tip}>
-          {result === "failed" ? "Copy the address from your browser." : "Anyone with the link can edit this trip."}
+          {result === "failed" ? "Copy the address from your browser." : "Anyone with the link can edit this trip and see its chat."}
         </span>
       )}
     </div>
@@ -88,11 +88,12 @@ function SaveFailure({
   );
 }
 
-function SavedEditor({ id, trip }: { id: string; trip: Trip }) {
-  const { state, queue, retry } = useAutosave(id);
+function SavedEditor({ stored }: { stored: StoredTrip }) {
+  const { state, queue, retry, shared } = useAutosave(stored);
   return (
     <TripEditor
-      initialTrip={trip}
+      initialTrip={stored.trip}
+      shared={shared}
       onChange={queue}
       status={<SaveStatus state={state} />}
       notice={
@@ -113,7 +114,7 @@ export function TripPage({ id }: { id: string }) {
     if (loaded) return;
     const controller = new AbortController();
     loadTrip(id, controller.signal).then(
-      (stored) => setLoad({ status: "ready", trip: stored.trip }),
+      (stored) => setLoad({ status: "ready", stored }),
       (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 404) {
@@ -128,7 +129,7 @@ export function TripPage({ id }: { id: string }) {
     return () => controller.abort();
   }, [id, attempt, loaded]);
 
-  if (load.status === "ready") return <SavedEditor id={id} trip={load.trip} />;
+  if (load.status === "ready") return <SavedEditor key={id} stored={load.stored} />;
   if (load.status === "loading") return <EditorLoading />;
 
   if (load.status === "missing") {

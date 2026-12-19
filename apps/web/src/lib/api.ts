@@ -1,5 +1,5 @@
 /** Browser-side calls to the trips API. */
-import type { StoredTrip, Trip, TripIssue } from "@itinerary/schema";
+import type { StoredTrip, Trip, TripIssue, Thread } from "@itinerary/schema";
 
 export class ApiError extends Error {
   /** HTTP status, or 0 when the server could not be reached at all. */
@@ -24,7 +24,7 @@ async function request(path: string, init: RequestInit = {}): Promise<StoredTrip
   try {
     response = await fetch(path, {
       ...init,
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: { Accept: "application/json", "Content-Type": "application/json", ...init.headers },
     });
   } catch (error) {
     if (init.signal?.aborted) throw error;
@@ -71,7 +71,7 @@ export async function loadTrip(id: string, signal?: AbortSignal): Promise<Stored
 export async function saveTrip(
   id: string,
   trip: Trip,
-  options: { keepalive?: boolean } = {},
+  options: { keepalive?: boolean; version?: string } = {},
 ): Promise<StoredTrip> {
   const body = JSON.stringify(trip);
   // `keepalive` lets a save finish while the tab closes, but browsers cap
@@ -81,5 +81,16 @@ export async function saveTrip(
     method: "PUT",
     body,
     keepalive,
+    headers: options.version ? { "X-Trip-Version": options.version } : {},
   });
+}
+
+export async function saveReview(id: string, expected: string, thread: Thread, trip?: Trip): Promise<StoredTrip> {
+  const saved = await request("/api/trips/" + encodeURIComponent(id) + "/review", {
+    method: trip ? "PUT" : "POST",
+    signal: AbortSignal.timeout(18_000),
+    body: JSON.stringify({ expected, thread, trip }),
+  });
+  if (justCreated.has(id)) justCreated.set(id, saved);
+  return saved;
 }

@@ -1,3 +1,4 @@
+import { streamChat } from "@/lib/chat-service";
 import { buildPlan, PlanningError, planRequest } from "@/lib/plan-service";
 
 const maxBytes = 28_000;
@@ -53,10 +54,11 @@ export async function POST(request: Request) {
   }
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail("Send JSON.", 415);
   const data = planRequest.safeParse(await readBody(request).catch(() => null));
-  if (!data.success) return fail("Check the stops and addresses. Reviews support 1–60 stops across up to 31 days.", 400);
+  if (!data.success) return fail("Check the message and itinerary. Planning supports up to 60 stops across 31 days.", 400);
   if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
+    if (data.data.task === "chat") return await streamChat(data.data, signal);
     return Response.json(await buildPlan(data.data, signal), { headers: noStore });
   } catch (error) {
     if (error instanceof PlanningError) return fail(error.message, 422);

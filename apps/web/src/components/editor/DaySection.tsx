@@ -14,6 +14,7 @@ export type FocusRequest =
 
 type Props = {
   day: DayDoc;
+  highlight?: string;
   index: number;
   renderExtras: (stop: Stop, next?: Stop) => React.ReactNode;
   focus: FocusRequest | null;
@@ -26,6 +27,7 @@ type Props = {
 export function DaySection({
   day,
   index,
+  highlight,
   renderExtras,
   focus,
   onFocused,
@@ -67,6 +69,7 @@ export function DaySection({
                 key={stop.key}
                 stop={stop}
                 index={stopIndex}
+                changed={highlight === stop.key}
                 lifted={drag?.key === stop.key}
                 insertBefore={before?.key === stop.key}
                 indicator={!drag && renderExtras(stop, day.stops[stopIndex + 1])}

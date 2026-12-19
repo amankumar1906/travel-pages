@@ -24,7 +24,7 @@ const questions = [
   ["Do I need an account?", "No. Create a trip or open a plan and start editing. Each itinerary has its own link. Bookmark it to come back on this device, or open it on another one."],
   ["Can I bring in a plan from any AI chat?", "Yes. Select Open itinerary, then Copy prompt. Paste it into the chat where you’re planning your trip. Answer any follow-up questions, then paste the JSON reply into Travel Pages. You can fix any errors before saving."],
   ["Can I change the order of my stops?", "Yes. Drag a stop by its handle to reorder it or move it to another day. With a keyboard, focus the handle, press Space, use the arrow keys, then press Enter to drop."],
-  ["Where is my trip saved?", "Your edits save automatically at the trip’s web address. Wait for Saved before closing the page. Keep your link private because anyone with it can edit that trip."],
+  ["Where is my trip saved?", "Your edits save automatically at the trip’s web address. Wait for Saved before closing the page. Anyone with the link can edit the itinerary and read its trip chat. Share it only with your group."],
 ];
 
 function Postcards() {

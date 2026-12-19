@@ -103,6 +103,8 @@ export function isTripId(value: string): boolean {
 
 /** A trip as the API returns it. */
 export type StoredTrip = {
+  /** Shared review and discussion, if anyone has started one. */
+  thread?: import("./thread.ts").Thread;
   id: string;
   trip: Trip;
   /** ISO timestamp of the last save. */

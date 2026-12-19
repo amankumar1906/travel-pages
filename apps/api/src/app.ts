@@ -1,12 +1,15 @@
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
-import { isTripId, MAX_BODY_BYTES, parseTrip, type TripIssue } from "@itinerary/schema";
-import { StorageError, type TripStore } from "./store.ts";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import { z } from "zod";
+import { formatPath, isTripId, MAX_BODY_BYTES, parseTrip, threadSchema, type TripIssue } from "@itinerary/schema";
+import { StorageError, type SaveResult, type TripStore } from "./store.ts";
 
 /** Every error response has this shape. */
 export type ErrorBody = {
   error:
     | "invalid_json"
     | "invalid_trip"
+    | "invalid_review"
+    | "version_conflict"
     | "too_large"
     | "unsupported_media_type"
     | "not_found"
@@ -25,6 +28,20 @@ export type AppOptions = {
 
 const NOT_FOUND: ErrorBody = { error: "not_found", message: "No itinerary has this id." };
 const NOT_JSON = "The request body is not valid JSON.";
+const CONFLICT: ErrorBody = {
+  error: "version_conflict",
+  message: "This itinerary changed elsewhere. Reload it before saving more changes.",
+};
+const MAX_THREAD_BYTES = 160_000;
+const REVIEW_BODY_BYTES = MAX_THREAD_BYTES + 10_000;
+const version = z.iso.datetime({ precision: 3 }).refine(value => !value.startsWith("0000-"));
+const saveThread = z.strictObject({ expected: version, thread: threadSchema });
+const saveBoth = saveThread.extend({ trip: z.unknown() });
+
+function respondToSave(reply: FastifyReply, result: SaveResult) {
+  if (result === "conflict") return reply.code(409).send(CONFLICT);
+  return result ?? reply.code(404).send(NOT_FOUND);
+}
 
 const invalidTrip = (issues: TripIssue[]): ErrorBody => ({
   error: "invalid_trip",
@@ -66,7 +83,7 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
       body = { error: "invalid_json", message: NOT_JSON, issues: [{ path: "", message: NOT_JSON }] };
     } else if (error.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
       status = 413;
-      body = { error: "too_large", message: `The itinerary is larger than ${MAX_BODY_BYTES / 1000} kB.` };
+      body = { error: "too_large", message: `The request is larger than ${request.routeOptions.bodyLimit / 1000} kB.` };
     } else if (error.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
       status = 415;
       body = { error: "unsupported_media_type", message: "Send the itinerary as application/json." };
@@ -111,9 +128,46 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     const result = parseTrip(request.body);
     if (!result.ok) return reply.code(422).send(invalidTrip(result.issues));
 
-    const stored = await store.update(id, result.trip);
-    return stored ?? reply.code(404).send(NOT_FOUND);
+    const expected = version.optional().safeParse(request.headers["x-trip-version"]);
+    if (!expected.success) {
+      return reply.code(422).send({ error: "bad_request", message: "Use the saved updatedAt value as x-trip-version." });
+    }
+    return respondToSave(reply, await store.save(id, { trip: result.trip, expected: expected.data }));
   });
+
+  async function review(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
+    const { id } = request.params;
+    if (!isTripId(id)) return reply.code(404).send(NOT_FOUND);
+
+    const schema = request.method === "PUT" ? saveBoth : saveThread;
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) {
+      const error: ErrorBody = {
+        error: "invalid_review",
+        message: "The review needs a valid conversation and saved version.",
+        issues: parsed.error.issues.map(issue => ({ path: formatPath(issue.path), message: issue.message })),
+      };
+      return reply.code(422).send(error);
+    }
+
+    const { expected, thread } = parsed.data;
+    if (Buffer.byteLength(JSON.stringify(thread)) > MAX_THREAD_BYTES) {
+      return reply.code(413).send({ error: "too_large", message: "The conversation is larger than 160 kB." });
+    }
+    if (request.method === "POST") {
+      return respondToSave(reply, await store.save(id, { expected, thread }));
+    }
+
+    const result = parseTrip("trip" in parsed.data ? parsed.data.trip : undefined);
+    if (!result.ok) return reply.code(422).send(invalidTrip(result.issues));
+    if (Buffer.byteLength(JSON.stringify(result.trip)) > MAX_BODY_BYTES) {
+      return reply.code(413).send({ error: "too_large", message: `The itinerary is larger than ${MAX_BODY_BYTES / 1000} kB.` });
+    }
+    return respondToSave(reply, await store.save(id, { expected, trip: result.trip, thread }));
+  }
+
+  app.post("/api/trips/:id/review", { bodyLimit: REVIEW_BODY_BYTES }, review);
+  app.put("/api/trips/:id/review", { bodyLimit: MAX_BODY_BYTES + REVIEW_BODY_BYTES }, review);
 
   return app;
 }

@@ -1,19 +1,45 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { Trip } from "@itinerary/schema";
-import { saveTrip } from "@/lib/api";
-import { Autosaver, type SaveState } from "@/lib/autosave";
+import type { StoredTrip, Thread, Trip } from "@itinerary/schema";
+import { loadTrip, saveReview, saveTrip } from "@/lib/api";
+import { Autosaver } from "@/lib/autosave";
 
-/** Autosave for one trip: hand `queue` each new version and render `state`. */
-export function useAutosave(id: string): {
-  state: SaveState;
-  queue: (trip: Trip) => void;
-  retry: () => void;
-} {
-  const [saver] = useState(
-    () => new Autosaver((trip, options) => saveTrip(id, trip, options)),
-  );
+export type SharedPlan = {
+  initial?: Thread;
+  ready: boolean;
+  refresh: (signal: AbortSignal) => Promise<StoredTrip | null>;
+  write: (thread: Thread, trip?: Trip) => Promise<void>;
+};
+
+/** Autosave and shared chat use the same revision. A stale browser must never
+ * approve a proposal against cards it hasn't seen. */
+export function useAutosave(stored: StoredTrip) {
+  const [session] = useState(() => {
+    const { id } = stored;
+    let version = stored.updatedAt;
+    const saver = new Autosaver(async (trip, options) => {
+      const saved = await saveTrip(id, trip, { ...options, version });
+      version = saved.updatedAt;
+    });
+    return {
+      saver,
+      async refresh(signal: AbortSignal) {
+        const start = version;
+        if (saver.hasUnsaved) return null;
+        const latest = await loadTrip(id, signal);
+        if (signal.aborted || start !== version || saver.hasUnsaved || latest.updatedAt === version) return null;
+        version = latest.updatedAt;
+        return latest;
+      },
+      async write(thread: Thread, trip?: Trip) {
+        if (saver.hasUnsaved) throw new Error("Wait for the itinerary to save, then try again.");
+        const saved = await saveReview(id, version, thread, trip);
+        version = saved.updatedAt;
+      },
+    };
+  });
+  const { saver } = session;
   const state = useSyncExternalStore(saver.subscribe, saver.getState, saver.getState);
 
   useEffect(() => {
@@ -39,5 +65,8 @@ export function useAutosave(id: string): {
     };
   }, [saver]);
 
-  return { state, queue: saver.queue, retry: () => void saver.flush() };
+  return {
+    state, queue: saver.queue, retry: () => void saver.flush(),
+    shared: { initial: stored.thread, ready: state.status === "saved", refresh: session.refresh, write: session.write },
+  };
 }

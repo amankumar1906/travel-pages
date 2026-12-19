@@ -1,16 +1,7 @@
-import type { Travel, TravelMode } from "@itinerary/schema";
+import type { Travel, TravelMode, Suggestion } from "@itinerary/schema";
 import { reduce, type Doc, type Stop } from "./editor";
 
-export type Suggestion = {
-  kind: "tip" | "move" | "place";
-  day: number; // All indexes are zero-based.
-  stop: number;
-  to: number;
-  title: string;
-  reason: string;
-  name: string;
-  address: string;
-};
+export type { Suggestion } from "@itinerary/schema";
 export type Finding = Suggestion & { local?: boolean };
 
 function minuteOfDay(time: string) {

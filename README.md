@@ -2,7 +2,7 @@
 
 A standalone itinerary editor. A traveller creates a trip, or pastes JSON produced by an external agent, edits the day-by-day plan and reopens it later at the same URL.
 
-Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can edit the trip and view its cover.
+Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can read the conversation, edit the trip and approve or discard suggestions. Share the link only with your group.
 
 The workspace shows up to four days side by side. Drag a stop to reorder it or move it to another day. On a phone, swipe between days or drag a handle onto a day tab. With the keyboard, focus the handle, press Space, move with the arrow keys and press Enter. Escape cancels. The app saves the final position and keeps the stop’s time and notes.
 
@@ -10,12 +10,20 @@ The trip has one panoramic cover. Older documents use their first saved day phot
 
 Click a stop to edit its name, time, address and notes in a dialog. Save commits the draft. Escape or Cancel discards it. Each connector between two stops opens travel options. Dragging, deleting or changing a location clears travel details only for broken connections. Undo restores the original stops and travel details. **Export PDF** downloads the current plan as an A4 document in the browser.
 
+## Review and chat
+
+Choose **Review trip** below the day columns. Timing warnings appear as you edit. Select **Run AI review** for suggestions and a forecast. The same panel becomes **Trip chat**. Try “Move lunch on day 1 to 13:30” or select **Discuss** on a suggestion to ask about that stop.
+
+**Review change** opens the pending proposal. Check the fields, position and affected travel connections before choosing **Approve** or **Discard**. Approval saves the card change and its receipt together. Discard removes the proposal from the shared conversation and leaves the plan alone. **Undo** in the thread restores the previous plan until another action or reload. A new message replaces a pending proposal. Manual changes to the days clear outdated suggestions while preserving the conversation.
+
+Each saved itinerary has one shared thread. Open the drawer again or reload to see another traveller’s changes. The public example keeps each visitor’s edits and conversation separate until they save a copy.
+
 ## Architecture
 
 ```
 browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶  PostgreSQL 16
-            apps/web, :3000         apps/api, :4000             one JSONB document
-            UI + /api/trips proxy   validation + storage        per trip
+            apps/web, :3000         apps/api, :4000             one row containing
+            UI + /api/trips proxy   validation + storage        plan and thread
                      └──────── packages/schema ────────┘
                        one zod schema, used by both
 ```
@@ -94,8 +102,8 @@ What the suites cover:
 | Suite | Where | What it proves |
 | --- | --- | --- |
 | Unit | `packages/schema/src`, `apps/web/src/lib` | The schema accepts the handoff example and points to each faulty field. Date ranges, the editor's add, edit, move and delete, and autosave's debounce and retry behave as specified. |
-| API | `apps/api/test` | Create, load and replace against PostgreSQL. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`, not a crash. |
-| Browser | `e2e` | Both ways in, at a desktop and a phone size. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
+| API | `apps/api/test` | Create, load and replace against PostgreSQL. Concurrent approvals allow only one writer to save the plan and thread. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`, not a crash. |
+| Browser | `e2e` | Both ways in, at a desktop and a phone size. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [chat.spec.ts](e2e/chat.spec.ts) checks shared previews, discard, approval, undo and stale writes across browsers. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
 
 ## Configuration
 
@@ -113,9 +121,13 @@ What the suites cover:
 | Request | Result |
 | --- | --- |
 | `POST /api/trips` | Validates the document and stores it under a UUID the database generates. `201` with `{ id, trip, updatedAt }`. |
-| `GET /api/trips/:id` | `200` with the stored trip, or `404`. |
-| `PUT /api/trips/:id` | Replaces the document. This is what autosave calls. `200`, `404`, or `422`. |
+| `GET /api/trips/:id` | `200` with the stored trip and optional `thread`, or `404`. |
+| `PUT /api/trips/:id` | Replaces the document. Autosave sends the last `updatedAt` as `X-Trip-Version`. Clients that omit the header can overwrite a newer plan. |
+| `POST /api/trips/:id/review` | Saves `{ expected, thread }` without changing the itinerary. |
+| `PUT /api/trips/:id/review` | Saves `{ expected, thread, trip }` in a single database update on approval or undo. |
 | `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. API service only. |
+
+Use the last saved `updatedAt` as `expected`. If someone else has saved in the meantime, a versioned write returns `409` and changes nothing. Read the latest trip before retrying. The web app keeps up to 40 recent exchanges and drops the oldest to fit a 158 kB budget. The API enforces a 160 kB thread limit.
 
 Invalid input is answered with `422` and an `issues` list, each naming the faulty field, for example `days[0].activities[1].name`. Nothing is stored.
 
@@ -140,7 +152,9 @@ Invalid input stays in the field. Text that is not JSON gets a line and column, 
 
 ## Optional planning services
 
-Start times and saved travel durations are checked locally. A warning on a card opens the relevant finding. Review trip shows a summary. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. It excludes notes, title, photos and trip ID. **Estimate with AI** sends only two places and a travel mode. Check AI estimates against actual schedules. The model has no tool access or write access to the database. Suggestions reference existing stops by index. One proposed move per review can shift a stop by up to three places within a day. The user sees the proposed order and time slots before applying it.
+Timing checks run locally. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. Chat adds your message, recent conversation and the selected stop, if any. Card notes, title, photos and the trip ID are excluded from the itinerary sent to the model. Anything you type into chat goes to the model and can be read by anyone with the trip link. **Estimate with AI** sends only two places and a travel mode.
+
+The chat streams replies as newline-delimited JSON. Five tools can propose a single update, replacement, addition, move or removal. Two more request a route or forecast from Azure Maps. No tool can write to the database. The editor validates the proposed change against the current trip and builds the preview from the same fields that approval applies. A review can also offer a short move within a day. Verify suggested places and estimates independently.
 
 **Calculate route** asks Azure Maps for a walking or driving preview. During a review, Azure Maps checks a representative location per eligible day, up to five days. Forecasts use the destination’s local calendar date and appear separately from AI suggestions. Direct Maps results stay transient. Enter a personal allowance or explicitly use AI to save an estimate. Unresolved addresses, missing forecasts and unavailable services leave editing, imports and exports usable.
 
@@ -153,6 +167,6 @@ Set these server-only environment variables on the web process. The trip API and
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI key, supplied as a Container Apps secret reference |
 | `AZURE_MAPS_KEY` | Azure Maps key, supplied as a Container Apps secret reference |
 
-The web endpoint `POST /api/plan` accepts only validated review or estimate requests up to 28,000 bytes. Reviews handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
+The web endpoint `POST /api/plan` accepts only validated review, chat or estimate requests up to 28,000 bytes. Reviews and chat handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
 
-Live collaboration is outside the current release. Anyone with a saved trip link can still edit the trip. Concurrent saves can overwrite each other.
+Live updates between open browsers are outside this release. A stale approval or discard prompts the traveller to load the latest version.
