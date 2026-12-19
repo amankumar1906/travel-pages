@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import {
   addStop,
+  andSaved,
   createTrip,
   day,
   dayHeadings,
+  editStop,
   EXAMPLE_JSON,
   importTrip,
   stop,
@@ -42,7 +44,7 @@ test.describe("day editor", () => {
     }
   });
 
-  test("shows time, name and address, and opens details for notes", async ({ page }) => {
+  test("opens card details without shifting the board and discards drafts on Escape", async ({ page }) => {
     await importTrip(page, EXAMPLE_JSON);
 
     const lunch = stop(day(page, 1), "Lunch");
@@ -51,12 +53,24 @@ test.describe("day editor", () => {
     await expect(toggle(lunch)).toContainText("Market Hall");
     await expect(lunch.getByLabel(/^Notes/)).toHaveCount(0);
 
-    await toggle(lunch).click();
-    await expect(toggle(lunch)).toHaveAttribute("aria-expanded", "true");
-    await expect(lunch.getByLabel(/^Notes/)).toHaveValue("Meet outside");
-
-    await toggle(lunch).click();
-    await expect(lunch.getByLabel(/^Notes/)).toHaveCount(0);
+    await toggle(lunch).focus();
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Edit stop" });
+    await expect(dialog.and(page.locator("dialog:modal"))).toBeVisible();
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await expect(dialog.getByLabel(/^Notes/)).toHaveValue("Meet outside");
+    await dialog.getByLabel(/^Notes/).fill("A draft");
+    await dialog.getByLabel("Name").fill("Dinner");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(toggle(lunch)).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    await editStop(lunch);
+    await expect(dialog.getByLabel(/^Notes/)).toHaveValue("Meet outside");
+    await dialog.getByLabel(/^Time/).fill("16:00");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(toggle(lunch)).toContainText("13:00");
     await expect(day(page, 2).getByText("Nothing planned yet.")).toBeVisible();
   });
 
@@ -64,13 +78,19 @@ test.describe("day editor", () => {
     await createTrip(page, "Porto", "2027-06-01", "2027-06-01");
     const first = day(page, 1);
 
-    await first.getByRole("button", { name: /^Add stop to/ }).click();
-    const form = first.getByRole("form", { name: /^Add stop to/ });
+    const opener = first.getByRole("button", { name: /^Add stop to/ });
+    await opener.click();
+    const form = page.getByRole("dialog", { name: "Add stop" });
     await expect(form.getByLabel("Name")).toBeFocused();
     await form.getByRole("button", { name: "Add stop" }).click();
     await expect(form.getByText("Give the stop a name.")).toBeVisible();
+    await form.getByLabel("Name").fill("Unfinished");
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await expect(stops(first)).toHaveCount(0);
 
-    await addStop(first, { name: "Dinner", time: "20:00", address: "Ribeira" });
+    await addStop(first, { name: "Dinner", time: "20:00", address: "Ribeira", notes: "Outside" });
+    await expect(opener).toBeFocused();
     await addStop(first, { name: "Wander" });
     await addStop(first, { name: "Coffee", time: "09:00" });
 
@@ -81,32 +101,37 @@ test.describe("day editor", () => {
     await expect(toggle(stop(first, "Dinner"))).toContainText("Ribeira");
     await expect(first.getByText("3 stops")).toBeVisible();
 
-    await form.getByRole("button", { name: "Done" }).click();
-    await expect(form).toHaveCount(0);
+    const details = await editStop(stop(first, "Dinner"));
+    await expect(details.getByLabel(/^Notes/)).toHaveValue("Outside");
   });
 
-  test("edits a stop in place, including clearing its time", async ({ page }) => {
+  test("saves a complete edit only on submit, including clearing its time", async ({ page }) => {
     await importTrip(page, EXAMPLE_JSON);
     const lunch = stop(day(page, 1), "lunch");
-    await toggle(stop(day(page, 1), "Lunch")).click();
+    const details = await editStop(lunch);
+    const save = details.getByRole("button", { name: "Save changes" });
 
-    const details = day(page, 1).getByRole("group", { name: /details$/ });
+    await details.getByLabel("Name").fill("  ");
+    await save.click();
+    await expect(details.getByText("A stop needs a name.")).toBeVisible();
+    await expect(details.getByLabel("Name")).toBeFocused();
     await details.getByLabel("Name").fill("Long lunch");
     await details.getByLabel(/^Time/).fill("13:30");
     await details.getByLabel(/^Address/).fill("Time Out Market");
     await details.getByLabel(/^Notes/).fill("Table for two");
 
+    await andSaved(page, () => save.click());
+    await expect(toggle(lunch)).toBeFocused();
     await expect(toggle(lunch)).toContainText("13:30");
     await expect(toggle(lunch)).toContainText("Long lunch");
     await expect(toggle(lunch)).toContainText("Time Out Market");
 
+    await editStop(lunch);
+    await expect(details.getByLabel(/^Notes/)).toHaveValue("Table for two");
     await details.getByRole("button", { name: "Clear time" }).click();
-    await expect(toggle(lunch)).toContainText("Anytime");
     await expect(details.getByLabel(/^Time/)).toHaveValue("");
-
-    // A stop cannot lose its name: the row keeps the last good one.
-    await details.getByLabel("Name").fill("");
-    await expect(details.getByText(/A stop needs a name/)).toBeVisible();
+    await andSaved(page, () => save.click());
+    await expect(toggle(lunch)).toContainText("Anytime");
     await expect(toggle(lunch)).toContainText("Long lunch");
   });
 
@@ -116,40 +141,38 @@ test.describe("day editor", () => {
     const second = day(page, 2);
     await expect(stops(first)).toHaveText([/Coffee/, /Lunch/, /Wander/]);
 
-    // The stop without a time moves like any other.
-    await toggle(stop(first, "Wander")).click();
-    const down = first.getByRole("button", { name: "Move Wander down" });
-    const up = first.getByRole("button", { name: "Move Wander up" });
-    await expect(down).toBeDisabled();
-
-    await up.click();
+    const grip = first.getByRole("button", { name: "Drag Wander" });
+    await grip.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
     await expect(stops(first)).toHaveText([/Coffee/, /Wander/, /Lunch/]);
-    await expect(up).toBeFocused();
-
-    await up.click();
+    await expect(grip).toBeFocused();
+    await grip.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
     await expect(stops(first)).toHaveText([/Wander/, /Coffee/, /Lunch/]);
-    await expect(up).toBeDisabled();
-    await expect(toggle(stop(first, "Wander"))).toBeFocused();
-
-    await down.click();
+    await expect(grip).toBeFocused();
+    await grip.press("Space");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
     await expect(stops(first)).toHaveText([/Coffee/, /Wander/, /Lunch/]);
 
-    await first
-      .getByRole("combobox", { name: "Move Wander to another day" })
-      .selectOption({ label: "Day 2 · Sun 16 May" });
+    await grip.press("Space");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
     await expect(stops(first)).toHaveText([/Coffee/, /Lunch/]);
     await expect(stops(second)).toHaveText([/Wander/]);
-    // It arrives still open, with focus on its row.
-    await expect(toggle(stop(second, "Wander"))).toHaveAttribute("aria-expanded", "true");
-    await expect(toggle(stop(second, "Wander"))).toBeFocused();
+    await expect(second.getByRole("button", { name: "Drag Wander" })).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("deletes a stop and can undo it", async ({ page }) => {
     await importTrip(page, THREE_STOPS);
     const first = day(page, 1);
 
-    await toggle(stop(first, "Lunch")).click();
-    await first.getByRole("button", { name: "Delete Lunch" }).click();
+    const lunch = await editStop(stop(first, "Lunch"));
+    await lunch.getByRole("button", { name: "Delete" }).click();
     await expect(stops(first)).toHaveText([/Coffee/, /Wander/]);
     await expect(toggle(stop(first, "Wander"))).toBeFocused();
     await expect(page.getByText("Deleted “Lunch”")).toBeVisible();
@@ -162,9 +185,8 @@ test.describe("day editor", () => {
     // Deleting the only stop leaves the day empty, with focus on Add stop.
     const second = day(page, 2);
     await addStop(second, { name: "Tram 28" });
-    await second.getByRole("button", { name: "Done" }).click();
-    await toggle(stop(second, "Tram 28")).click();
-    await second.getByRole("button", { name: "Delete Tram 28" }).click();
+    const tram = await editStop(stop(second, "Tram 28"));
+    await tram.getByRole("button", { name: "Delete" }).click();
     await expect(second.getByText("Nothing planned yet.")).toBeVisible();
     await expect(second.getByRole("button", { name: /^Add stop to/ })).toBeFocused();
   });
@@ -184,7 +206,9 @@ test.describe("day editor", () => {
 
   test("fits a phone screen with a stop open", async ({ page }) => {
     await importTrip(page, THREE_STOPS);
-    await toggle(stop(day(page, 1), "Lunch")).click();
+    const dialog = await editStop(stop(day(page, 1), "Lunch"));
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 
     const sidewaysOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

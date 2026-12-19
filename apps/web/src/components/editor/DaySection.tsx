@@ -2,7 +2,7 @@
 
 import { useContext, useId } from "react";
 import { formatDay } from "@itinerary/schema";
-import type { DayDoc, StopFields } from "@/lib/editor";
+import type { DayDoc, Stop, StopFields } from "@/lib/editor";
 import { DragContext } from "./Board";
 import { AddStop } from "./AddStop";
 import { type FocusTarget, StopItem } from "./StopItem";
@@ -15,30 +15,22 @@ export type FocusRequest =
 type Props = {
   day: DayDoc;
   index: number;
-  otherDays: ReadonlyArray<{ index: number; label: string }>;
-  openKeys: ReadonlySet<string>;
+  renderExtras: (stop: Stop, next?: Stop) => React.ReactNode;
   focus: FocusRequest | null;
   onFocused: () => void;
-  onToggle: (key: string) => void;
   onAdd: (fields: StopFields) => void;
   onUpdate: (key: string, patch: Partial<StopFields>) => void;
-  onMove: (key: string, by: -1 | 1) => void;
-  onMoveToDay: (key: string, day: number) => void;
   onDelete: (key: string) => void;
 };
 
 export function DaySection({
   day,
   index,
-  otherDays,
-  openKeys,
+  renderExtras,
   focus,
   onFocused,
-  onToggle,
   onAdd,
   onUpdate,
-  onMove,
-  onMoveToDay,
   onDelete,
 }: Props) {
   const headingId = useId();
@@ -77,18 +69,12 @@ export function DaySection({
                 index={stopIndex}
                 lifted={drag?.key === stop.key}
                 insertBefore={before?.key === stop.key}
-                isFirst={stopIndex === 0}
-                isLast={stopIndex === count - 1}
-                otherDays={otherDays}
-                open={openKeys.has(stop.key)}
+                indicator={!drag && renderExtras(stop, day.stops[stopIndex + 1])}
                 focusTarget={
                   focus?.kind === "stop" && focus.key === stop.key ? focus.target : null
                 }
                 onFocused={onFocused}
-                onToggle={() => onToggle(stop.key)}
                 onUpdate={(patch) => onUpdate(stop.key, patch)}
-                onMove={(by) => onMove(stop.key, by)}
-                onMoveToDay={(target) => onMoveToDay(stop.key, target)}
                 onDelete={() => onDelete(stop.key)}
               />
             ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrip, COVER_IDS, LIMITS, normalizeTime, parseTrip, parseTripJson } from "./trip.ts";
+import { buildTrip, COVER_IDS, LIMITS, normalizeTime, parseTrip, parseTripJson, TRAVEL_MODES } from "./trip.ts";
 
 const EXAMPLE = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
   {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
@@ -179,7 +179,7 @@ describe("parseTrip", () => {
         days: [{ date: "2027-05-15", stops: [], activities: [{ name: "Lunch", location: "Market Hall" }] }],
       }),
     ).toEqual([
-      { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address and notes.' },
+      { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address, notes and travel.' },
       { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover and activities.' },
       { path: "currency", message: '"currency" is not a field here. The fields are title, cover and days.' },
     ]);
@@ -233,6 +233,53 @@ describe("parseTrip", () => {
     expect(issuesOf({ title: "x".repeat(LIMITS.title + 1), days: [{ date: "2027-05-15", activities: [] }] })).toEqual([
       { path: "title", message: `The title is longer than ${LIMITS.title} characters.` },
     ]);
+  });
+});
+
+describe("travel between stops", () => {
+  const tripWithLeg = (travel: unknown) => ({
+    title: "Lisbon",
+    days: [{ date: "2027-05-15", activities: [{ name: "Lunch" }, { name: "Alfama", travel }] }],
+  });
+
+  it("preserves a mode alone or with time, distance and provenance", () => {
+    for (const travel of [
+      ...TRAVEL_MODES.map((mode) => ({ mode })),
+      { mode: "walk", minutes: 12, km: 0.8, source: "estimate" },
+      { mode: "drive", km: 4.1, source: "route" },
+      { mode: "train", minutes: 20, source: "manual" },
+    ]) {
+      const trip = tripWithLeg(travel);
+      expect(parseTripJson(JSON.stringify(trip))).toEqual({ ok: true, trip });
+    }
+  });
+
+  it("starts each day without travel and leaves the input untouched", () => {
+    const travel = { mode: "bike" };
+    const { title, days } = tripWithLeg(travel);
+    const trip = { title, days: days.concat({ date: "2027-05-16", activities: [{ name: "Breakfast", travel }] }) };
+    const result = parseTrip(trip);
+    expect(result.ok && result.trip.days[1].activities[0]).toStrictEqual({ name: "Breakfast" });
+    expect(trip.days[1].activities[0]).toHaveProperty("travel", travel);
+  });
+
+  it("identifies unsupported fields and malformed values on the travel object", () => {
+    const path = "days[0].activities[1].travel";
+    const issues = issuesOf(tripWithLeg({
+      mode: "bus", minutes: -1, km: -0.5, source: "guessed", cost: 5,
+    }));
+    expect(issues.map((issue) => issue.path)).toEqual(
+      ["mode", "minutes", "km", "source", "cost"].map((key) => path + "." + key),
+    );
+    expect(issues.at(-1)?.message).toBe('"cost" is not a field here. The fields are mode, minutes, km and source.');
+    expect(issuesOf(tripWithLeg("walk"))[0].path).toBe(path);
+    expect(issuesOf(tripWithLeg({}))[0].path).toBe(path + ".mode");
+    for (const minutes of ["10", 1.5, Infinity]) {
+      expect(issuesOf(tripWithLeg({ mode: "walk", minutes }))[0].path).toBe(path + ".minutes");
+    }
+    for (const km of ["1 km", NaN, Infinity]) {
+      expect(issuesOf(tripWithLeg({ mode: "walk", km }))[0].path).toBe(path + ".km");
+    }
   });
 });
 

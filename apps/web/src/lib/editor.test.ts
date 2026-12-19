@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type Doc, findStop, fromTrip, insertIndex, reduce, toTrip } from "./editor";
 import { LIMITS, parseTrip, type Trip } from "@itinerary/schema";
+import { kyoto } from "./kyoto";
 
 const TRIP: Trip = {
   title: "Lisbon",
@@ -61,8 +62,8 @@ describe("trip covers", () => {
       cover: photo,
       days: [{ ...TRIP.days[0], cover: "street" }, { ...TRIP.days[1], cover: "river" }],
     });
-    doc = reduce(doc, { type: "move", key: keyOf(doc, "Wander"), by: -1 });
-    doc = reduce(doc, { type: "moveToDay", key: keyOf(doc, "Lunch"), day: 1 });
+    doc = reduce(doc, { type: "drop", key: keyOf(doc, "Wander"), day: 0, index: 1 });
+    doc = reduce(doc, { type: "drop", key: keyOf(doc, "Lunch"), day: 1, index: 0 });
     expect(toTrip(doc).cover).toBe(photo);
     for (const cover of ["grove", undefined]) {
       doc = reduce(doc, { type: "cover", cover });
@@ -141,28 +142,84 @@ describe("adding stops", () => {
   });
 });
 
-describe("moving stops", () => {
-  it("moves up and down within a day, timed or not", () => {
-    let doc = fromTrip(TRIP);
-    doc = reduce(doc, { type: "move", key: keyOf(doc, "Wander"), by: -1 });
-    expect(names(doc, 0)).toEqual(["Coffee", "Wander", "Lunch"]);
-    doc = reduce(doc, { type: "move", key: keyOf(doc, "Coffee"), by: 1 });
-    expect(names(doc, 0)).toEqual(["Wander", "Coffee", "Lunch"]);
+describe("travel between stops", () => {
+  const trip: Trip = {
+    title: "Two days",
+    days: [
+      {
+        date: "2027-05-15",
+        activities: [
+          { name: "A", time: "08:00" },
+          { name: "B", time: "09:00", travel: { mode: "bike", minutes: 10, source: "route" } },
+          { name: "C", time: "10:00", travel: { mode: "drive", minutes: 20, source: "manual" } },
+          { name: "D", travel: { mode: "walk", minutes: 30, km: 2, source: "estimate" } },
+          { name: "E", travel: { mode: "train", minutes: 40 } },
+        ],
+      },
+      {
+        date: "2027-05-16",
+        activities: [
+          { name: "F" },
+          { name: "G", travel: { mode: "transit", minutes: 50 } },
+          { name: "H", travel: { mode: "flight", minutes: 60 } },
+        ],
+      },
+    ],
+  };
+  const minutes = (doc: Doc, day = 0) => doc.days[day].stops.map((stop) => stop.travel?.minutes);
+
+  it("round-trips all travel metadata and marks the Kyoto sample as estimates", () => {
+    expect(toTrip(fromTrip(trip))).toStrictEqual(trip);
+    expect(parseTrip(kyoto)).toEqual({ ok: true, trip: kyoto });
+    for (const day of kyoto.days) {
+      expect(day.activities[0]).not.toHaveProperty("travel");
+      for (const stop of day.activities.slice(1)) expect(stop.travel?.source).toBe("estimate");
+    }
   });
 
-  it("stops at the ends of the day", () => {
+  it("sets and removes an inbound leg and ignores invalid legs and first stops", () => {
     const doc = fromTrip(TRIP);
-    expect(reduce(doc, { type: "move", key: keyOf(doc, "Coffee"), by: -1 })).toBe(doc);
-    expect(reduce(doc, { type: "move", key: keyOf(doc, "Wander"), by: 1 })).toBe(doc);
+    const key = keyOf(doc, "Lunch");
+    const travel = { mode: "ferry", minutes: 20, source: "manual" } as const;
+    expect(reduce(doc, { type: "travel", key: keyOf(doc, "Coffee"), travel })).toBe(doc);
+    expect(reduce(doc, { type: "travel", key, travel: { mode: "walk", minutes: -1 } })).toBe(doc);
+    const updated = reduce(doc, { type: "travel", key, travel });
+    expect(toTrip(updated).days[0].activities[1].travel).toEqual(travel);
+    expect(toTrip(reduce(updated, { type: "travel", key }))).toStrictEqual(TRIP);
   });
 
-  it("moves a stop to the end of another day and keeps its key", () => {
-    let doc = fromTrip(TRIP);
-    const key = keyOf(doc, "Wander");
-    doc = reduce(doc, { type: "moveToDay", key, day: 1 });
-    expect(names(doc, 0)).toEqual(["Coffee", "Lunch"]);
-    expect(names(doc, 1)).toEqual(["Wander"]);
-    expect(findStop(doc, key)).toMatchObject({ day: 1, index: 0 });
+  it("drops just the incoming and outgoing legs of a renamed or relocated stop", () => {
+    const doc = fromTrip(trip);
+    const key = keyOf(doc, "C");
+    for (const patch of [{ name: "New place" }, { address: "New street" }]) {
+      const updated = reduce(doc, { type: "update", key, patch });
+      expect(minutes(updated)).toEqual([undefined, 10, undefined, undefined, 40]);
+    }
+    const patch = { name: " C ", address: " ", notes: "Meet here", time: "10:30" };
+    expect(minutes(reduce(doc, { type: "update", key, patch }))).toEqual(minutes(doc));
+    expect(toTrip(doc)).toStrictEqual(trip);
+  });
+
+  it("clears only the affected connections when adding or removing a stop", () => {
+    const doc = fromTrip(trip);
+    const added = reduce(doc, { type: "add", day: 0, key: "new", fields: fields("Park", "09:30") });
+    expect(minutes(added)).toEqual([undefined, 10, undefined, undefined, 30, 40]);
+    const removed = reduce(doc, { type: "delete", key: keyOf(doc, "C") });
+    expect(minutes(removed)).toEqual([undefined, 10, undefined, 40]);
+    expect(minutes(reduce(doc, { type: "delete", key: keyOf(doc, "A") }))).toEqual([undefined, 20, 30, 40]);
+  });
+
+  it("keeps unchanged pairs when moving stops within a day and between days", () => {
+    const doc = fromTrip(trip);
+    const key = keyOf(doc, "C");
+    const same = reduce(doc, { type: "drop", key, day: 0, index: 0 });
+    expect(names(same, 0)).toEqual(["C", "A", "B", "D", "E"]);
+    expect(minutes(same)).toEqual([undefined, undefined, 10, undefined, 40]);
+    expect(same.days[0].stops[0]).not.toHaveProperty("travel");
+    const across = reduce(doc, { type: "drop", key, day: 1, index: 1 });
+    expect(minutes(across)).toEqual([undefined, 10, undefined, 40]);
+    expect(minutes(across, 1)).toEqual([undefined, undefined, undefined, 60]);
+    expect(toTrip(doc)).toStrictEqual(trip);
   });
 });
 

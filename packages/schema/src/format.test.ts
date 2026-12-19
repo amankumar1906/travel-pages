@@ -11,12 +11,19 @@ describe("the copied format", () => {
       expect(result.trip.cover).toBe("coast");
       expect(result.trip.days.every((day) => day.cover === undefined)).toBe(true);
       expect(result.trip.days).toHaveLength(2);
-      expect(result.trip.days[0].activities[1]).toEqual({ name: "Walk through Alfama" });
+      expect(result.trip.days[0].activities[0]).not.toHaveProperty("travel");
+      expect(result.trip.days[0].activities[1]).toMatchObject({
+        name: "Walk through Alfama",
+        travel: { mode: "walk", minutes: 20, km: 1.2, source: "estimate" },
+      });
     }
   });
 
   it("names every field and the formats that matter", () => {
-    for (const word of ['"title"', '"days"', '"date"', '"cover"', '"activities"', '"name"', '"time"', '"address"', '"notes"', "YYYY-MM-DD", "HH:MM"]) {
+    for (const word of [
+      '"title"', '"days"', '"date"', '"cover"', '"activities"', '"name"', '"time"', '"address"', '"notes"',
+      '"travel"', '"mode"', '"minutes"', '"km"', '"source"', "YYYY-MM-DD", "HH:MM",
+    ]) {
       expect(TRIP_FORMAT, word).toContain(word);
     }
   });

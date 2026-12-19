@@ -10,6 +10,7 @@ import {
   stops,
   titleField,
   toggle,
+  tripId,
 } from "./helpers";
 
 /** A title no other test uses, so database counts belong to this test alone. */
@@ -42,11 +43,11 @@ test.describe("JSON import", () => {
     await showItineraryForm(page, "Open itinerary");
   });
 
-  test("Copy format sits beside the input and copies a format that imports", async ({ page, context }) => {
+  test("Copy prompt sits beside the input and copies an example that imports", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const { form, input, submit } = openForm(page);
 
-    const copy = form.getByRole("button", { name: "Copy format" });
+    const copy = form.getByRole("button", { name: "Copy prompt" });
     const [copyBox, inputBox] = [await copy.boundingBox(), await input.boundingBox()];
     // Directly above the field, on the label's row.
     expect(copyBox!.y + copyBox!.height).toBeLessThanOrEqual(inputBox!.y + 1);
@@ -58,6 +59,8 @@ test.describe("JSON import", () => {
     expect(copied).toContain('"title"');
     expect(copied).toContain("YYYY-MM-DD");
     expect(copied).toContain("HH:MM");
+    expect(copied).toContain('"travel"');
+    expect(copied).toContain('"estimate"');
 
     // An agent that follows the copied text produces JSON the form accepts.
     const example = copied.slice(copied.indexOf("{"), copied.lastIndexOf("}") + 1);
@@ -66,6 +69,10 @@ test.describe("JSON import", () => {
     await editorReady(page);
     await expect(titleField(page)).toHaveValue("Lisbon");
     await expect(stops(day(page, 1))).toHaveText([/Lunch/, /Walk through Alfama/]);
+    const response = await page.request.get(`/api/trips/${tripId(page)}`);
+    expect((await response.json()).trip.days[0].activities[1].travel).toEqual({
+      mode: "walk", minutes: 20, km: 1.2, source: "estimate",
+    });
   });
 
   test("creates exactly one trip and opens it in the editor", async ({ page }) => {

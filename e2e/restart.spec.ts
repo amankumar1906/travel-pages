@@ -12,6 +12,7 @@ import { E2E_DATABASE_URL } from "./env";
 import {
   andSaved,
   day,
+  editStop,
   EXAMPLE_JSON,
   importTrip,
   saveFailure,
@@ -89,8 +90,9 @@ test("edits survive the API and the web server restarting", async ({ page, conte
   await importTrip(page, EXAMPLE_JSON);
   const url = page.url();
 
-  await toggle(stop(day(page, 1), "Lunch")).click();
-  await andSaved(page, () => day(page, 1).getByLabel(/^Time/).fill("13:30"));
+  const draft = await editStop(stop(day(page, 1), "Lunch"));
+  await draft.getByLabel(/^Time/).fill("13:30");
+  await andSaved(page, () => draft.getByRole("button", { name: "Save changes" }).click());
 
   // The API goes down mid-session. The next edit cannot be saved, and says so.
   await crash(api);

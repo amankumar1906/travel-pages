@@ -11,6 +11,7 @@ import {
   createTrip,
   day,
   dayHeadings,
+  editStop,
   importTrip,
   openLanding,
   showItineraryForm,
@@ -46,9 +47,10 @@ test("an agent's itinerary is imported, edited, reopened and kept apart from a h
   await expect(day(page, 2).getByText("Nothing planned yet.")).toBeVisible();
 
   // 2. Move lunch to 13:30.
-  await toggle(lunch).click();
-  await expect(lunch.getByLabel(/^Notes/)).toHaveValue("Meet outside");
-  await andSaved(page, () => lunch.getByLabel(/^Time/).fill("13:30"));
+  const draft = await editStop(lunch);
+  await expect(draft.getByLabel(/^Notes/)).toHaveValue("Meet outside");
+  await draft.getByLabel(/^Time/).fill("13:30");
+  await andSaved(page, () => draft.getByRole("button", { name: "Save changes" }).click());
   await expect(toggle(lunch)).toContainText("13:30");
 
   // 3. Reopen the URL in a browser that has never seen this trip.
@@ -66,8 +68,9 @@ test("an agent's itinerary is imported, edited, reopened and kept apart from a h
   await expect(toggle(reopenedLunch)).toContainText("13:30");
   await expect(toggle(reopenedLunch)).not.toContainText("13:00");
   await expect(toggle(reopenedLunch)).toContainText("Market Hall");
-  await toggle(reopenedLunch).click();
-  await expect(reopenedLunch.getByLabel(/^Notes/)).toHaveValue("Meet outside");
+  const details = await editStop(reopenedLunch);
+  await expect(details.getByLabel(/^Notes/)).toHaveValue("Meet outside");
+  await details.getByRole("button", { name: "Cancel" }).click();
   await expect(day(reopened, 2).getByText("Nothing planned yet.")).toBeVisible();
   await visitor.close();
 

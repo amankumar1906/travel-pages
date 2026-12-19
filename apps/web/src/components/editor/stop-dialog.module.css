@@ -1,0 +1,83 @@
+.dialog {
+  width: min(32rem, calc(100% - 1.5rem));
+  max-width: none;
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+}
+
+.dialog::backdrop { background: #17171660; backdrop-filter: blur(5px); }
+.dialog[open] { animation: appear .15s ease-out; }
+@keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+
+.form {
+  --pad: clamp(1rem, 5vw, 1.65rem);
+  padding: var(--pad);
+  display: grid;
+  gap: 1rem;
+}
+
+.header, .timeLabel, .actions { display: flex; align-items: center; }
+.header { gap: .8rem; margin-top: -.3rem; }
+.header h2 { font-size: 1.65rem; line-height: 1.1; font-weight: 600; letter-spacing: -.05em; }
+.header span { color: var(--muted); font-size: .9rem; }
+.close {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 0;
+  cursor: pointer;
+}
+.close:hover { background: var(--rule); }
+
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem; gap: .85rem; }
+.timeLabel { justify-content: space-between; }
+.timeLabel button {
+  border: 0;
+  padding: .2rem .3rem;
+  margin: -.2rem -.3rem;
+  background: transparent;
+  border-radius: 6px;
+  font-size: .85rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.timeLabel button:hover { color: var(--ink); text-decoration: underline; }
+.form input[type="time"] { padding-inline: .55rem; }
+.form textarea { min-height: 4.5rem; max-height: 36dvh; }
+.actions {
+  margin-top: .15rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  justify-content: flex-end;
+  gap: .5rem;
+}
+.actions button { padding-inline: 1rem; font-size: .935rem; }
+.actions .remove {
+  margin-right: auto;
+  margin-left: -.5rem;
+  padding-inline: .5rem;
+  background: transparent;
+  color: var(--danger);
+}
+.remove:hover { background: var(--danger-soft); }
+
+@media (max-width: 26rem) {
+  .actions button { padding-inline: .8rem; font-size: .9rem; }
+}
+@media (max-width: 23rem) {
+  .row { grid-template-columns: 1fr; }
+  .actions { gap: .3rem; }
+  .actions .remove { min-width: 44px; padding: 0; }
+  .remove span { display: none; }
+}

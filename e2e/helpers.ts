@@ -115,23 +115,31 @@ export function stop(dayRegion: Locator, name: string): Locator {
   return stops(dayRegion).filter({ hasText: name });
 }
 
-/** The button that opens and closes a stop's details. */
+/** The stop summary opens its editor. Other card buttons can have their own popups. */
 export function toggle(stopRow: Locator): Locator {
-  return stopRow.locator("button[aria-expanded]");
+  return stopRow.locator('button[data-summary][aria-haspopup="dialog"]');
 }
 
-/** Add a stop through a day's form, leaving the form open. */
+/** Open a stop's local draft in its modal editor. */
+export async function editStop(row: Locator) {
+  await toggle(row).click();
+  const dialog = row.page().getByRole("dialog", { name: "Edit stop" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Add a stop through a day's dialog, then wait for the new card. */
 export async function addStop(
   dayRegion: Locator,
-  fields: { name: string; time?: string; address?: string },
+  fields: { name: string; time?: string; address?: string; notes?: string },
 ) {
-  const form = dayRegion.getByRole("form", { name: /^Add stop to/ });
-  if (!(await form.isVisible())) {
-    await dayRegion.getByRole("button", { name: /^Add stop to/ }).click();
-  }
+  await dayRegion.getByRole("button", { name: /^Add stop to/ }).click();
+  const form = dayRegion.page().getByRole("dialog", { name: "Add stop" });
   await form.getByLabel("Name").fill(fields.name);
   if (fields.time) await form.getByLabel(/^Time/).fill(fields.time);
   if (fields.address) await form.getByLabel(/^Address/).fill(fields.address);
+  if (fields.notes) await form.getByLabel(/^Notes/).fill(fields.notes);
   await form.getByRole("button", { name: "Add stop" }).click();
+  await expect(form).toBeHidden();
   await expect(stop(dayRegion, fields.name)).toBeVisible();
 }

@@ -141,7 +141,8 @@
   --columns: 4;
   --gap: clamp(1rem, 1.55vw, 1.6rem);
   --pad: 6px;
-  --space: .75rem;
+  --leg-gap: 32px;
+  --space: var(--leg-gap);
   --offset: 5rem;
   margin-top: clamp(1.6rem, 3.8svh, 2.6rem);
 }
@@ -239,7 +240,7 @@
 }
 .dayFooter button svg { width: 16px; }
 .stops { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space); position: relative; }
-.stop, .ghost, .addForm {
+.stop, .ghost {
   position: relative;
   min-width: 0;
   background: var(--paper);
@@ -251,7 +252,7 @@
   transition: border-color .18s, box-shadow .18s;
   scroll-margin-top: calc(var(--offset) - 4rem);
 }
-.stop:is(:hover, [data-open]) { border-color: #bcbcb5; box-shadow: 0 3px 12px #211f120c; }
+.stop:hover { border-color: #bcbcb5; box-shadow: 0 3px 12px #211f120c; }
 .summary {
   border: none;
   background: none;
@@ -259,13 +260,13 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 1rem 1.1rem 1.08rem;
+  padding: .8rem 1rem .85rem;
   border-radius: inherit;
   text-align: left;
   cursor: pointer;
   user-select: none;
   position: relative;
-  min-height: 6.95rem;
+  min-height: 6.1rem;
   line-height: 1.35;
 }
 .time, .address {
@@ -280,7 +281,7 @@
 }
 .time { font-variant-numeric: tabular-nums; font-weight: 575; color: var(--ink-soft); }
 .name {
-  margin-top: .6rem;
+  margin-top: .38rem;
   font-size: clamp(1rem, 1.17vw, 1.12rem);
   font-weight: 610;
   letter-spacing: -.031em;
@@ -291,21 +292,21 @@
 .address svg { margin-top: .14rem; }
 .hasNotes {
   position: absolute;
-  top: 1.12rem;
+  top: .94rem;
   right: 3.1rem;
   color: #797973;
   display: flex;
   opacity: 0;
   transition: opacity .16s;
 }
-.stop:is(:hover,:focus-within,[data-open]) .hasNotes { opacity: 1; }
+.stop:is(:hover,:focus-within) .hasNotes { opacity: 1; }
 .grip {
   position: absolute;
   display: grid;
   place-items: center;
   width: 2.55rem;
   height: 2.65rem;
-  top: .24rem;
+  top: .05rem;
   right: .14rem;
   color: #969690;
   background: transparent;
@@ -347,41 +348,10 @@
   background: var(--red);
   z-index: 3;
 }
-.stops[data-append]::after { top: calc(100% + var(--space) * .5 - 1px); }
-.details, .addForm {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: .8rem;
-  padding: 1rem;
-  animation: expand .2s ease-out;
-}
-.details { border-top: 1px solid var(--rule); padding-bottom: .35rem; }
-.closeDetails {
-  background: transparent;
-  color: var(--muted);
-  font-size: .9rem;
-  font-weight: 530;
-  display: flex;
-  gap: .35rem;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  min-height: 42px;
-  border: 0;
-  border-top: 1px solid var(--rule);
-}
-.closeDetails:hover { color: var(--ink); }
-.addForm { margin-top: var(--space); }
-@keyframes expand { from { opacity: 0; transform: translateY(-5px); } }
-.detailGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; }
-.stopActions > button { flex: auto; }
-.stopActions .danger { min-width: 2.5rem; min-height: 2.5rem; padding: .5rem; }
-.stopActions .danger { flex: none; }
-.stopActions .selectWrap { min-width: min(9rem, 100%); }
-.stopActions select { text-overflow: ellipsis; }
+.stops[data-append]::after { top: calc(100% + .28rem); }
 .day :is(button, textarea, input, select) { scroll-margin-top: calc(var(--offset) - 4rem); }
 @media (min-width: 981px) {
-  /* In a four-day view the other columns stay visible while a tall stop is open. */
+  /* Keep each column in view while scrolling through longer days. */
   .board:not([data-count="5"]) .days { overflow: visible; }
   .board:not([data-count="5"]) .day > section {
     min-height: 0;
@@ -399,7 +369,6 @@
   .board:not([data-count="5"]) :is(.stop, .day button, .day textarea, .day input, .day select) {
     scroll-margin-top: 4.1rem;
   }
-  .board:is([data-count="1"],[data-count="2"]) .detailGrid { grid-template-columns: minmax(0, 1fr) 9.5rem; }
   .board[data-count="1"] .summary {
     display: grid;
     grid-template-columns: 6.7rem minmax(0,1fr);
@@ -419,7 +388,7 @@
   .change { top: .9rem; right: 1rem; }
   .titleBlock { gap: .4rem; }
   .title { font-size: clamp(2.45rem, 3.7vw, 3.4rem); }
-  .board { margin-top: 1.25rem; --space: .64rem; }
+  .board { margin-top: 1.25rem; }
   .summary { min-height: 6rem; padding-block: .79rem .83rem; }
   .name { margin-top: .4rem; }
   .address { margin-top: .18rem; }
@@ -436,8 +405,6 @@
   .dayHeading { gap: .4rem; }
   .dayTitle, .dayCount { font-size: .81rem; }
   .summary { padding-inline: .78rem; }
-  .details, .addForm { padding: .7rem; }
-  .stopActions button { padding-inline: .5rem; }
 }
 @media (max-width: 980px) {
   .board:is([data-count="3"],[data-count="4"],[data-count="5"]) { --columns: 2; --offset: 8.6rem; margin-top: .45rem; }
@@ -456,6 +423,7 @@
   .meta svg { width: 15px; }
   .change { top: .75rem; right: .75rem; min-height: 36px; min-width: 36px; padding: 0; }
   .change span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .board { --leg-gap: 36px; }
   .board:not([data-count="1"]) { --columns: 1; --offset: 8.5rem; margin-top: .3rem; }
   .board:not([data-count="1"]) .nav { display: flex; margin-bottom: .3rem; }
   .nav a { padding-inline: .94rem; flex: 1; }
@@ -477,77 +445,6 @@
   .actions button svg { display: none; }
   .nav a { padding-inline: .73rem; }
 }
-.fieldHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.linkButton {
-  padding: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-  background: none;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-textarea.notes {
-  min-height: 4.25rem;
-  resize: none;
-  overflow: hidden;
-}
-
-.stopActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.selectWrap {
-  position: relative;
-  display: inline-flex;
-  flex: 1 1 8rem;
-  min-width: 0;
-}
-
-.select {
-  min-height: 2.5rem;
-  padding: 0 2.25rem 0 0.75rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--ink-soft);
-  background: transparent;
-  cursor: pointer;
-}
-
-.selectArrow {
-  position: absolute;
-  top: 50%;
-  right: 0.625rem;
-  transform: translateY(-50%);
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.danger {
-  margin-left: auto;
-  color: var(--danger);
-  background: transparent;
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
-}
-
-.danger:hover {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-}
-
 /* Undo: floats above the page bottom after a delete. */
 
 .undo {
@@ -608,7 +505,6 @@ textarea.notes {
 
 /* Touch screens get full-size tap targets for the small buttons. */
 @media (pointer: coarse) {
-  .stopActions :global(.btn-small),
   .dayFooter :global(.btn-small),
   .select {
     min-height: 2.75rem;
@@ -724,4 +620,41 @@ textarea.notes {
   .failure {
     padding-inline: 1rem;
   }
+}
+
+.flag {
+  position: absolute;
+  top: .22rem;
+  right: 2.7rem;
+  display: grid;
+  place-items: center;
+  color: #a24516;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.flag:hover { background: #fff0dc; }
+.stop:has(.flag) .hasNotes { display: none; }
+@media (min-width: 981px) {
+  .board[data-count="1"] .flag { top: .85rem; }
+  .board[data-count="1"] .summary { padding-right: 5.5rem; }
+}
+@media (max-width: 800px) {
+  .example { display: none; }
+  .actions { gap: .6rem; }
+}
+@media (max-width: 540px) {
+  .topbarInner > a { font-size: 0; }
+  .topbarInner > a svg { width: 30px; }
+  .topbarInner { gap: .15rem; }
+  .actions { gap: .35rem; }
+  .actions button { padding-inline: .7rem; }
+}
+@media (max-width: 385px) {
+  .actions button { padding-inline: .55rem; }
+  .actions button svg { display: none; }
+  .actions .status { max-width: 3.6rem; }
 }

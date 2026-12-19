@@ -8,12 +8,37 @@ import { z } from "zod";
 import { eachDate, isIsoDate, MAX_DAYS } from "./dates.ts";
 import { lineAndColumn, locateJsonError } from "./json-error.ts";
 
+export const TRAVEL_MODES = ["walk", "drive", "transit", "bike", "flight", "train", "ferry"] as const;
+
+export const travelSchema = z.strictObject(
+  {
+    mode: z.enum(TRAVEL_MODES, { error: `Choose a travel mode from ${TRAVEL_MODES.join(", ")}.` }),
+    minutes: z
+      .int({ error: "Use a whole number of minutes." })
+      .nonnegative("Travel time cannot be negative.")
+      .optional(),
+    km: z
+      .number({ error: "Use a number for the distance in kilometres." })
+      .nonnegative("Travel distance cannot be negative.")
+      .optional(),
+    source: z.enum(["manual", "route", "estimate"], {
+      error: 'Use "manual", "route" or "estimate" for the travel source.',
+    }).optional(),
+  },
+  { error: 'Travel must be an object with a "mode".' },
+);
+
+export type Travel = z.infer<typeof travelSchema>;
+export type TravelMode = Travel["mode"];
+
 export type Activity = {
   name: string;
   /** 24-hour `HH:MM`. Absent for a stop with no set time. */
   time?: string;
   address?: string;
   notes?: string;
+  /** How to get here from the previous activity on this day. */
+  travel?: Travel;
 };
 
 export type Day = {
@@ -134,6 +159,7 @@ const activitySchema = z
       time: optionalTime,
       address: optionalText("address", LIMITS.address),
       notes: optionalText("notes", LIMITS.notes),
+      travel: travelSchema.optional(),
     },
     { error: "Each activity must be an object with a name." },
   )
@@ -142,6 +168,7 @@ const activitySchema = z
     if (activity.time) clean.time = activity.time;
     if (activity.address) clean.address = activity.address;
     if (activity.notes) clean.notes = activity.notes;
+    if (activity.travel) clean.travel = activity.travel;
     return clean;
   });
 
@@ -174,7 +201,12 @@ const daySchema = z.strictObject(
       .max(
         LIMITS.activitiesPerDay,
         `A day can hold up to ${LIMITS.activitiesPerDay} activities.`,
-      ),
+      )
+      .transform((activities) => {
+        // Activity parsing created fresh objects. The day starts without an inbound leg.
+        if (activities[0]) delete activities[0].travel;
+        return activities;
+      }),
   },
   { error: 'Each day must be an object with "date" and "activities".' },
 );
@@ -230,17 +262,22 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 const ALLOWED_KEYS: Record<string, string> = {
   trip: "title, cover and days",
   day: "date, cover and activities",
-  activity: "name, time, address and notes",
+  activity: "name, time, address, notes and travel",
+  travel: "mode, minutes, km and source",
 };
 
 function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
   if (path.length === 0) return "trip";
+  if (path.at(-1) === "travel") return "travel";
   return path.length === 2 ? "day" : "activity";
 }
 
 // The order fields are written in, so problems can be listed the way the
 // document reads. Fields the schema does not know sort after the ones it does.
-const FIELD_ORDER = ["title", "date", "cover", "days", "activities", "name", "time", "address", "notes"];
+const FIELD_ORDER = [
+  "title", "date", "cover", "days", "activities", "name", "time", "address", "notes",
+  "travel", "mode", "minutes", "km", "source",
+];
 
 function rank(part: PropertyKey): number {
   if (typeof part === "number") return part;

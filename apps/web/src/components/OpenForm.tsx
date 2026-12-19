@@ -134,20 +134,20 @@ export function OpenForm({ onCreated }: { onCreated: () => void }) {
               disabled={!hydrated}
               onClick={handleCopy}
             >
-              {copyState === "copied" ? "Copied" : "Copy format"}
+              {copyState === "copied" ? "Copied" : "Copy prompt"}
             </button>
           </div>
           <p className="visually-hidden" role="status">
-            {copyState === "copied" ? "Format copied to the clipboard." : ""}
+            {copyState === "copied" ? "Prompt copied to the clipboard." : ""}
           </p>
           {copyState === "blocked" && (
             <div className="field">
               <p className="hint" id={`${uid}-format-hint`}>
-                This browser blocked copying. Select the format below instead.
+                This browser blocked copying. Select and copy the prompt below.
               </p>
               <textarea
                 className={`input ${styles.json}`}
-                aria-label="Itinerary format"
+                aria-label="Itinerary prompt"
                 aria-describedby={`${uid}-format-hint`}
                 rows={8}
                 readOnly
@@ -195,7 +195,7 @@ export function OpenForm({ onCreated }: { onCreated: () => void }) {
             </div>
           )}
           <p id={`${uid}-json-hint`} className="hint">
-            Paste a plan in JSON. Use Copy format to give your AI assistant a template.
+            Paste the prompt into any AI chat, then bring its JSON reply back here.
           </p>
         </div>
 

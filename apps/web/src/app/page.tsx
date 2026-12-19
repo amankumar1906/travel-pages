@@ -22,8 +22,8 @@ const prints = [
 
 const questions = [
   ["Do I need an account?", "No. Create a trip or open a plan and start editing. Each itinerary has its own link. Bookmark it to come back on this device, or open it on another one."],
-  ["How do I bring in a plan from ChatGPT or Claude?", "Select Open itinerary, then Copy format. Paste that format into your chat and ask your assistant to return your trip as matching JSON. Paste its answer back into Travel Pages. You can fix any errors before saving."],
-  ["Can I change the order of my stops?", "Yes. Open a stop and use Up or Down, or move it to a different day. A stop can have a time, but you can also leave it open."],
+  ["Can I bring in a plan from any AI chat?", "Yes. Select Open itinerary, then Copy prompt. Paste it into the chat where you’re planning your trip. Answer any follow-up questions, then paste the JSON reply into Travel Pages. You can fix any errors before saving."],
+  ["Can I change the order of my stops?", "Yes. Drag a stop by its handle to reorder it or move it to another day. With a keyboard, focus the handle, press Space, use the arrow keys, then press Enter to drop."],
   ["Where is my trip saved?", "Your edits save automatically at the trip’s web address. Wait for Saved before closing the page. Keep your link private because anyone with it can edit that trip."],
 ];
 
@@ -66,7 +66,7 @@ export default function Home() {
         <section className={styles.hero} aria-labelledby="headline">
           <div className={styles.pitch}>
             <h1 id="headline">Your trip, <em>day by day.</em></h1>
-            <p>Create an itinerary or bring one from ChatGPT or Claude.{" "}
+            <p>Create an itinerary or bring one from any AI chat.{" "}
               <span>Keep every stop, time, and note on one page.</span></p>
             <TripActions />
           </div>
@@ -80,7 +80,7 @@ export default function Home() {
             <div className={styles.guide}>
               <h2>How it <em>works.</em></h2>
               <ol>
-                <li><h3>Start with a trip.</h3><p>Pick your dates for a blank itinerary, or paste a plan in JSON using our template.</p></li>
+                <li><h3>Start with a trip.</h3><p>Pick your dates for a blank itinerary, or use our prompt to bring in a plan from any AI chat.</p></li>
                 <li><h3>Make each day yours.</h3><p>Add places, move a stop to tomorrow, or tuck a note under a reservation.</p></li>
                 <li><h3>Take it with you.</h3><p>Your edits save as you go. Bookmark your personal link and open it on your phone.</p></li>
               </ol>

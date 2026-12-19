@@ -4,6 +4,7 @@ import {
   andSaved,
   createTrip,
   day,
+  editStop,
   EXAMPLE_JSON,
   importTrip,
   saveFailure,
@@ -39,31 +40,34 @@ test.describe("persistence", () => {
     await andSaved(page, () => titleField(page).fill("Lisbon in May"));
     await andSaved(page, () => addStop(first, { name: "Coffee", time: "09:00", address: "Chiado" }));
     await andSaved(page, () => addStop(second, { name: "Tram 28" }));
-    await toggle(stop(first, "Lunch")).click();
-    await andSaved(page, () => first.getByLabel(/^Notes/).fill("Meet at the north door"));
-    await andSaved(page, () => first.getByRole("button", { name: "Move Lunch up" }).click());
+    const details = await editStop(stop(first, "Lunch"));
+    await details.getByLabel(/^Notes/).fill("Meet at the north door");
+    await andSaved(page, () => details.getByRole("button", { name: "Save changes" }).click());
+    await first.getByRole("button", { name: "Drag Lunch" }).press("Space");
+    await page.keyboard.press("ArrowUp");
+    await andSaved(page, () => page.keyboard.press("Enter"));
 
     await page.reload();
     await expect(titleField(page)).toHaveValue("Lisbon in May");
     await expect(stops(day(page, 1))).toHaveText([/Lunch/, /Coffee/]);
     await expect(toggle(stop(day(page, 1), "Coffee"))).toContainText("Chiado");
     await expect(stops(day(page, 2))).toHaveText([/Tram 28/]);
-    await toggle(stop(day(page, 1), "Lunch")).click();
-    await expect(day(page, 1).getByLabel(/^Notes/)).toHaveValue("Meet at the north door");
+    const reopened = await editStop(stop(day(page, 1), "Lunch"));
+    await expect(reopened.getByLabel(/^Notes/)).toHaveValue("Meet at the north door");
   });
 
   test("saves a deletion, and its undo", async ({ page }) => {
     await importTrip(page, EXAMPLE_JSON);
     const first = day(page, 1);
 
-    await toggle(stop(first, "Lunch")).click();
-    await andSaved(page, () => first.getByRole("button", { name: "Delete Lunch" }).click());
+    const lunch = await editStop(stop(first, "Lunch"));
+    await andSaved(page, () => lunch.getByRole("button", { name: "Delete" }).click());
     await page.reload();
     await expect(day(page, 1).getByText("Nothing planned yet.")).toBeVisible();
 
-    await addStop(day(page, 1), { name: "Dinner", time: "20:00" });
-    await toggle(stop(day(page, 1), "Dinner")).click();
-    await day(page, 1).getByRole("button", { name: "Delete Dinner" }).click();
+    await andSaved(page, () => addStop(first, { name: "Dinner", time: "20:00" }));
+    const dinner = await editStop(stop(first, "Dinner"));
+    await andSaved(page, () => dinner.getByRole("button", { name: "Delete" }).click());
     await andSaved(page, () => page.getByRole("button", { name: "Undo" }).click());
     await page.reload();
     await expect(stops(day(page, 1))).toHaveText([/Dinner/]);

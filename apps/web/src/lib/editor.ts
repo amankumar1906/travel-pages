@@ -4,7 +4,15 @@
  * Each stop carries a `key` that exists only in the browser. It keeps React
  * rows stable while stops move, and it never reaches the saved document.
  */
-import { isDayCover, LIMITS, type Activity, type Day, type Trip } from "@itinerary/schema";
+import {
+  isDayCover,
+  LIMITS,
+  travelSchema,
+  type Activity,
+  type Day,
+  type Travel,
+  type Trip,
+} from "@itinerary/schema";
 
 export type Stop = Activity & { key: string };
 export type DayDoc = Omit<Day, "activities"> & { stops: Stop[] };
@@ -22,8 +30,7 @@ export type Action =
   | { type: "cover"; cover?: string }
   | { type: "add"; day: number; key: string; fields: StopFields }
   | { type: "update"; key: string; patch: Partial<StopFields> }
-  | { type: "move"; key: string; by: -1 | 1 }
-  | { type: "moveToDay"; key: string; day: number }
+  | { type: "travel"; key: string; travel?: Travel }
   /** Destination index after removing the dragged stop from its original day. */
   | { type: "drop"; key: string; day: number; index: number }
   | { type: "delete"; key: string }
@@ -43,7 +50,11 @@ export function fromTrip(trip: Trip): Doc {
     ...(trip.cover !== undefined && { cover: trip.cover }),
     days: trip.days.map(({ activities, ...day }) => ({
       ...day,
-      stops: activities.map((activity) => ({ ...activity, key: newKey() })),
+      stops: activities.map((activity, index) => {
+        const stop = { ...activity, key: newKey() };
+        if (index === 0) delete stop.travel;
+        return stop;
+      }),
     })),
   };
 }
@@ -55,13 +66,14 @@ export function toTrip(doc: Doc): Trip {
     ...(doc.cover !== undefined && { cover: doc.cover }),
     days: doc.days.map(({ stops, ...day }) => ({
       ...day,
-      activities: stops.map((stop) => {
+      activities: stops.map((stop, index) => {
         const activity: Activity = { name: stop.name.trim() };
         if (stop.time) activity.time = stop.time;
         const address = stop.address?.trim();
         if (address) activity.address = address;
         const notes = stop.notes?.trim();
         if (notes) activity.notes = notes;
+        if (index > 0 && stop.travel) activity.travel = stop.travel;
         return activity;
       }),
     })),
@@ -103,13 +115,31 @@ function withFields(stop: Stop, patch: Partial<StopFields>): Stop {
   return next;
 }
 
+function samePlace(before: Stop, after: Stop): boolean {
+  return before.key === after.key
+    && before.name.trim() === after.name.trim()
+    && (before.address ?? "").trim() === (after.address ?? "").trim();
+}
+
+/** A travel leg is valid only while both endpoints stay together, in the same order. */
 function replaceDay(doc: Doc, day: number, stops: Stop[]): Doc {
-  return {
-    ...doc,
-    days: doc.days.map((current, index) =>
-      index === day ? { ...current, stops } : current,
-    ),
-  };
+  const previous = doc.days[day].stops;
+  const positions = new Map(previous.map((stop, index) => [stop.key, index]));
+  const updated = stops.map((stop, index) => {
+    if (!stop.travel) return stop;
+    const old = positions.get(stop.key);
+    if (
+      index > 0 && old !== undefined && old > 0
+      && samePlace(previous[old], stop)
+      && samePlace(previous[old - 1], stops[index - 1])
+    ) return stop;
+    const clean = { ...stop };
+    delete clean.travel;
+    return clean;
+  });
+  const days = [...doc.days];
+  days[day] = { ...days[day], stops: updated };
+  return { ...doc, days };
 }
 
 export function reduce(doc: Doc, action: Action): Doc {
@@ -143,28 +173,21 @@ export function reduce(doc: Doc, action: Action): Doc {
       return replaceDay(doc, found.day, stops);
     }
 
-    case "move": {
+    case "travel": {
       const found = findStop(doc, action.key);
-      if (!found) return doc;
+      if (!found || found.index === 0) return doc;
+      const updated = { ...found.stop };
+      if (action.travel === undefined) {
+        if (!updated.travel) return doc;
+        delete updated.travel;
+      } else {
+        const result = travelSchema.safeParse(action.travel);
+        if (!result.success) return doc;
+        updated.travel = result.data;
+      }
       const stops = [...doc.days[found.day].stops];
-      const to = found.index + action.by;
-      if (to < 0 || to >= stops.length) return doc;
-      [stops[found.index], stops[to]] = [stops[to], stops[found.index]];
+      stops[found.index] = updated;
       return replaceDay(doc, found.day, stops);
-    }
-
-    case "moveToDay": {
-      const found = findStop(doc, action.key);
-      if (!found || found.day === action.day || !doc.days[action.day]) return doc;
-      const without = replaceDay(
-        doc,
-        found.day,
-        doc.days[found.day].stops.filter((stop) => stop.key !== action.key),
-      );
-      return replaceDay(without, action.day, [
-        ...without.days[action.day].stops,
-        found.stop,
-      ]);
     }
 
     case "drop": {
@@ -182,10 +205,8 @@ export function reduce(doc: Doc, action: Action): Doc {
       source.splice(found.index, 1);
       const destination = sameDay ? source : [...target.stops];
       destination.splice(index, 0, found.stop);
-      const days = [...doc.days];
-      if (!sameDay) days[found.day] = { ...days[found.day], stops: source };
-      days[day] = { ...target, stops: destination };
-      return { ...doc, days };
+      const without = sameDay ? doc : replaceDay(doc, found.day, source);
+      return replaceDay(without, day, destination);
     }
 
     case "delete": {

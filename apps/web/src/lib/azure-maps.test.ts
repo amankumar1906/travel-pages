@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { routeTravel, tripWeather } from "./azure-maps";
+
+const from = { name: "Station", address: "Porto", notes: "Private booking number" };
+const to = { name: "Museum", address: "12 Main Street, Porto" };
+const signal = new AbortController().signal;
+const mock = vi.fn<typeof fetch>();
+
+function point(lon: number, properties: Record<string, unknown> = {}) {
+  return {
+    geometry: { type: "Point", coordinates: [lon, 41] },
+    properties: {
+      confidence: "High", type: "Museum",
+      address: { locality: "Porto", countryRegion: { name: "Portugal" } },
+      ...properties,
+    },
+  };
+}
+
+const geocode = (lon: number) => Response.json({ features: [point(lon)] });
+const daily = (date: string) => ({
+  date,
+  day: { shortPhrase: "Showers" },
+  temperature: { minimum: { unit: "C", value: 6.7 }, maximum: { unit: "C", value: 14.2 } },
+});
+
+beforeEach(() => {
+  vi.stubEnv("AZURE_MAPS_KEY", "test-key");
+  vi.stubGlobal("fetch", mock);
+  vi.setSystemTime(new Date("2027-05-15T08:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  mock.mockReset();
+});
+
+describe("Azure Maps travel", () => {
+  it.each([["walk", "walking"], ["drive", "driving"]] as const)(
+    "requests a %s summary in longitude-first order and keeps the key private",
+    async (mode, travelMode) => {
+      mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.65))
+        .mockResolvedValueOnce(Response.json({ features: [
+          { properties: { type: "Waypoint" } },
+          { properties: { type: "RoutePath", durationInSeconds: 721, distanceInMeters: 3450 } },
+        ] }));
+      expect(await routeTravel(from, to, mode, signal)).toEqual({
+        source: "route", mode, minutes: 13, km: 3.45,
+      });
+      expect(mock).toHaveBeenCalledTimes(3);
+      const calls = mock.mock.calls;
+      for (const [url, init] of calls) {
+        expect(String(url)).not.toContain("test-key");
+        expect(init?.cache).toBe("no-store");
+        expect(new Headers(init?.headers).get("subscription-key")).toBe("test-key");
+      }
+      expect(new URL(String(calls[0][0])).searchParams.get("query")).toBe("Station, Porto");
+      expect(new URL(String(calls[1][0])).searchParams.get("query")).toBe("12 Main Street, Porto");
+      expect(calls[2][1]?.method).toBe("POST");
+      expect(JSON.parse(String(calls[2][1]?.body))).toMatchObject({
+        travelMode, routeOutputOptions: ["routeSummary"],
+        features: [
+          { geometry: { coordinates: [-8.61, 41] }, properties: { pointIndex: 0, pointType: "waypoint" } },
+          { geometry: { coordinates: [-8.65, 41] }, properties: { pointIndex: 1, pointType: "waypoint" } },
+        ],
+      });
+    },
+  );
+
+  it("uses a landmark when the address is a city and accepts nearby aliases", async () => {
+    const address = { formattedAddress: "Station, Porto" };
+    mock.mockResolvedValueOnce(Response.json({ features: [point(-8, { type: "PopulatedPlace" })] }))
+      .mockResolvedValueOnce(geocode(-8.65))
+      .mockResolvedValueOnce(Response.json({ features: [point(-8.61, { address }), point(-8.611, { address })] }))
+      .mockResolvedValueOnce(Response.json({ features: [
+        { properties: { type: "RoutePath", durationInSeconds: 600, distanceInMeters: 1000 } },
+      ] }));
+    expect(await routeTravel({ ...from, address: "Porto, Portugal" }, to, "walk", signal))
+      .toMatchObject({ source: "route", mode: "walk", minutes: 10 });
+    expect(new URL(String(mock.mock.calls[2][0])).searchParams.get("query")).toBe("Station, Porto, Portugal");
+  });
+
+  it.each([
+    [point(-8, { confidence: "Medium" })],
+    [point(-8, { matchCodes: ["Ambiguous"] })],
+    [point(-8, { type: "PopulatedPlace" })],
+    [point(-8), point(-7)],
+    [point(181)],
+  ])("avoids routing from imprecise, ambiguous or invalid locations (%#)", async (...features) => {
+    mock.mockResolvedValueOnce(Response.json({ features })).mockResolvedValueOnce(geocode(-9));
+    expect(await routeTravel(from, to, "walk", signal)).toBeNull();
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not guess a duration when the route is unavailable", async () => {
+    mock.mockResolvedValueOnce(geocode(-8)).mockResolvedValueOnce(geocode(-9))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    expect(await routeTravel(from, to, "drive", signal)).toBeNull();
+  });
+});
+
+describe("Azure Maps weather", () => {
+  it("matches the forecast's local date, reuses a lookup and preserves original day indexes", async () => {
+    mock.mockResolvedValueOnce(geocode(-8)).mockResolvedValueOnce(Response.json({
+      forecasts: [daily("2027-05-16T07:00:00+09:00")],
+    }));
+    const results = await tripWeather([
+      { date: "2027-04-12", stops: [from] },
+      { date: "2027-05-15", stops: [from] },
+      { date: "2027-05-16", stops: [from] },
+      { date: "2027-05-17", stops: [] },
+      { date: "2027-08-01", stops: [to] },
+    ], signal);
+    expect(results).toEqual([{ day: 2, location: "Porto, Portugal", forecast: "Showers · 7–14°C" }]);
+    expect(mock).toHaveBeenCalledTimes(2);
+    const params = new URL(String(mock.mock.calls[1][0])).searchParams;
+    expect(params.get("query")).toBe("41,-8");
+    expect(params.get("duration")).toBe("5");
+  });
+
+  it("limits lookups to five days and omits individual service failures", async () => {
+    const days = Array.from({ length: 6 }, (_, i) => ({
+      date: "2027-05-" + (15 + i),
+      stops: [{ name: "Stop " + i }],
+    }));
+    mock.mockImplementation(async url => {
+      const { pathname, searchParams } = new URL(String(url));
+      if (pathname === "/geocode") return geocode(Number(searchParams.get("query")!.slice(-1)));
+      const index = Number(searchParams.get("query")!.split(",")[1]);
+      if (index === 1) throw new Error("offline");
+      return Response.json({ forecasts: [daily(days[index].date)] });
+    });
+    const results = await tripWeather(days, signal);
+    expect(results.map(r => r.day)).toEqual([0, 2, 3, 4]);
+    expect(mock).toHaveBeenCalledTimes(10);
+  });
+
+  it("does not fetch for dates outside the possible five-day window", async () => {
+    expect(await tripWeather([{ date: "2027-07-01", stops: [from] }], signal)).toEqual([]);
+    expect(mock).not.toHaveBeenCalled();
+  });
+});
+
+it("makes no requests without credentials or after caller cancellation", async () => {
+  const days = [{ date: "2027-05-15", stops: [from] }];
+  expect(await routeTravel(from, to, "walk", AbortSignal.abort())).toBeNull();
+  expect(await tripWeather(days, AbortSignal.abort())).toEqual([]);
+  vi.stubEnv("AZURE_MAPS_KEY", undefined);
+  expect(await routeTravel(from, to, "drive", signal)).toBeNull();
+  expect(await tripWeather(days, signal)).toEqual([]);
+  expect(mock).not.toHaveBeenCalled();
+});

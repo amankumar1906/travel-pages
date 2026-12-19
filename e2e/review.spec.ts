@@ -1,0 +1,80 @@
+import { expect, test } from "@playwright/test";
+import { andSaved, day, editStop, importTrip, stop, stops } from "./helpers";
+
+const trip = JSON.stringify({
+  title: "Personal trip", cover: "plain",
+  days: [{ date: "2027-04-02", activities: [
+    { name: "Garden", time: "08:00", notes: "Personal note" },
+    { name: "Lunch", time: "12:00", travel: { mode: "walk", minutes: 10 } },
+    { name: "Gallery", time: "15:00", address: "Kyoto" },
+  ] }],
+});
+
+test("warns on save without an AI call, restores chronological order and supports Undo", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/plan", route => { calls++; return route.abort(); });
+  await importTrip(page, trip);
+  const first = day(page, 1);
+  const form = await editStop(stop(first, "Lunch"));
+  await form.getByLabel(/^Time/).fill("07:30");
+  await andSaved(page, () => form.getByRole("button", { name: "Save changes" }).click());
+  await page.getByRole("button", { name: "Review Lunch", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Trip review" });
+  await expect(dialog.getByText("Stops out of time order")).toBeVisible();
+  await andSaved(page, () => dialog.getByRole("button", { name: "Apply new order" }).click());
+  await expect(stops(first)).toHaveText([/07:30.*Lunch/, /08:00.*Garden/, /Gallery/]);
+  await andSaved(page, () => page.getByRole("button", { name: "Undo" }).click());
+  await expect(stops(first)).toHaveText([/Garden/, /07:30.*Lunch/, /Gallery/]);
+  expect(calls).toBe(0);
+});
+
+test("previews one AI change, protects notes, shows a forecast, clears stale advice and supports Undo", async ({ page }) => {
+  const bodies: unknown[] = [];
+  const base = { day: 0, stop: 2, to: 1, title: "Shorter walk", reason: "The gallery is beside the garden.", name: "", address: "" };
+  await page.route("**/api/plan", async route => {
+    bodies.push(route.request().postDataJSON());
+    await route.fulfill({ json: {
+      suggestions: [
+        { ...base, kind: "move" },
+        { ...base, kind: "place", title: "See the temple", name: "Temple", address: "Kyoto" },
+      ],
+      weather: [{ day: 0, location: "Kyoto", forecast: "Light rain · 10–16°C" }],
+    }});
+  });
+  await importTrip(page, trip);
+  const first = day(page, 1);
+  const dialog = page.getByRole("dialog", { name: "Trip review" });
+  const open = page.getByRole("button", { name: "Review trip", exact: true });
+  await open.click();
+  expect(bodies).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Run AI review" }).click();
+  await expect(dialog.getByText("Shorter walk")).toBeVisible();
+  await expect(dialog.getByText(/Light rain/)).toBeVisible();
+  expect(bodies).toHaveLength(1);
+  expect(JSON.stringify(bodies)).not.toMatch(/Personal|notes|title|cover|key/);
+  await dialog.getByRole("button", { name: "Close review" }).click();
+  await expect(stops(first)).toHaveText([/Garden/, /12:00.*Lunch/, /15:00.*Gallery/]);
+  const flag = page.getByRole("button", { name: "Review Gallery", exact: true });
+  await flag.click();
+  await andSaved(page, () => dialog.getByRole("button", { name: "Apply new order" }).click());
+  await expect(stops(first)).toHaveText([/Garden/, /12:00.*Gallery/, /15:00.*Lunch/]);
+  await expect(flag).toHaveCount(0);
+  await andSaved(page, () => page.getByRole("button", { name: "Undo" }).click());
+  await expect(stops(first)).toHaveText([/Garden/, /12:00.*Lunch/, /15:00.*Gallery/]);
+  await open.click();
+  await andSaved(page, () => dialog.getByRole("button", { name: "Add to Day 1" }).click());
+  await expect(stop(first, "Temple")).toBeVisible();
+  await page.reload();
+  await expect(stop(day(page, 1), "Temple")).toBeVisible();
+  expect(bodies).toHaveLength(1);
+});
+
+test("a failed review leaves editing available", async ({ page }) => {
+  await page.route("**/api/plan", route => route.fulfill({ status: 429, json: { error: "Try later." } }));
+  await importTrip(page, trip);
+  await page.getByRole("button", { name: "Review trip" }).click();
+  await page.getByRole("button", { name: "Run AI review" }).click();
+  await expect(page.getByText("Try later.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stops(day(page, 1))).toHaveCount(3);
+});

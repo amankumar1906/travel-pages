@@ -16,7 +16,7 @@ import street from "@/assets/street.webp";
 import garden from "@/assets/garden.webp";
 import evening from "@/assets/evening.webp";
 
-const photos = {
+export const photos = {
   alpine, coast, desert, island, inari, grove, yasaka, matcha,
   spring, river, blossom, kiyomizu, lantern, street, garden, evening,
 };

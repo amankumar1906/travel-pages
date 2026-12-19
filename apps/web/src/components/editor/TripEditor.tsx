@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   formatDay,
   formatRange,
@@ -11,6 +11,7 @@ import {
 } from "@itinerary/schema";
 import {
   type Action,
+  type Doc,
   findStop,
   fromTrip,
   newKey,
@@ -21,6 +22,10 @@ import {
 } from "@/lib/editor";
 import { CalendarDays, Image as ImageIcon } from "lucide-react";
 import { Postmark } from "@/components/Postmark";
+import { EditorTools } from "./EditorTools";
+import { TravelLeg } from "./TravelLeg";
+import { timingChecks, type Review } from "@/lib/planner";
+import { CircleAlert } from "lucide-react";
 import { Board } from "./Board";
 import { CoverPhoto } from "./CoverPhoto";
 import { CoverPicker } from "./CoverPicker";
@@ -42,21 +47,36 @@ type Props = {
 };
 
 type Undo = {
+  before: Doc;
   day: number;
-  index: number;
   stop: Stop;
   // Deletions have no destination.
   movedTo?: number;
+  added?: boolean;
 };
 
 export function TripEditor({ initialTrip, onChange, status, notice, busy }: Props) {
   const uid = useId();
-  const [doc, dispatch] = useReducer(reduce, initialTrip, fromTrip);
+  const [doc, setDoc] = useState(() => fromTrip(initialTrip));
+  const [review, setReview] = useState<{ days: Doc["days"]; result: Review } | null>(null);
+  // Keep fetched forecasts short-lived even if the tab is left open.
+  useEffect(() => {
+    if (!review?.result.weather.length) return;
+    const timeout = setTimeout(() => setReview(null), 10 * 60_000);
+    return () => clearTimeout(timeout);
+  }, [review]);
+  const [panel, setPanel] = useState<{ key?: string } | null>(null);
+  const local = timingChecks(doc);
+  const advice = review?.days === doc.days ? review.result : null;
+  const findings = [...local, ...(advice?.suggestions ?? [])];
+  const flags = new Set(findings.filter(item => item.kind !== "place").map(item => doc.days[item.day].stops[item.stop].key));
+  function dispatch(action: Action) {
+    setDoc(current => reduce(current, action));
+  }
   const [picking, setPicking] = useState(false);
   // A legacy trip keeps its day photos. Use the first one until a trip cover is chosen.
   const legacyCover = doc.days.find(day => day.cover !== undefined)?.cover;
   const cover = doc.cover ?? legacyCover ?? "alpine";
-  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -117,17 +137,9 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
       return;
     }
     dispatch({ type: "drop", key, day, index });
-    setUndo({ ...found, movedTo: day });
+    setUndo({ ...found, before: doc, movedTo: day });
     if (keyboard) setFocus({ kind: "stop", key, target: "handle" });
     setAnnouncement("Moved " + found.stop.name + " to " + dayLabels[day] + ", position " + (index + 1) + ". Undo is available.");
-  }
-
-  function toggle(key: string) {
-    setOpenKeys((current) => {
-      const next = new Set(current);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
   }
 
   function add(day: number, fields: StopFields) {
@@ -135,35 +147,11 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
     setAnnouncement(`Added ${fields.name.trim()} to ${dayLabels[day]}.`);
   }
 
-  function move(key: string, by: -1 | 1) {
-    const found = findStop(doc, key);
-    if (!found) return;
-    edit({ type: "move", key, by });
-    setFocus({ kind: "stop", key, target: by === -1 ? "up" : "down" });
-    const total = doc.days[found.day].stops.length;
-    setAnnouncement(
-      `Moved ${found.stop.name} ${by === -1 ? "up" : "down"}. Now ${found.index + by + 1} of ${total}.`,
-    );
-  }
-
-  function moveToDay(key: string, day: number) {
-    const found = findStop(doc, key);
-    if (!found) return;
-    edit({ type: "moveToDay", key, day });
-    setFocus({ kind: "stop", key, target: "toggle" });
-    setAnnouncement(`Moved ${found.stop.name} to ${dayLabels[day]}.`);
-  }
-
   function remove(key: string) {
     const found = findStop(doc, key);
     if (!found) return;
     dispatch({ type: "delete", key });
-    setUndo(found);
-    setOpenKeys((current) => {
-      const next = new Set(current);
-      next.delete(key);
-      return next;
-    });
+    setUndo({ ...found, before: doc });
     // Keep focus in the day: the next stop, the one before, or the add button.
     const stops = doc.days[found.day].stops;
     const neighbour = stops[found.index + 1] ?? stops[found.index - 1];
@@ -177,16 +165,47 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
 
   function undoChange() {
     if (!undo) return;
-    const { day, index, stop, movedTo } = undo;
-    if (movedTo === undefined) dispatch({ type: "restore", day, index, stop });
-    else dispatch({ type: "drop", key: stop.key, day, index });
+    const { day, stop } = undo;
+    setDoc(undo.before);
     setUndo(null);
+    if (undo.added) {
+      setAnnouncement("Removed " + stop.name + ".");
+      setFocus({ kind: "add", day });
+      return;
+    }
     setFocus({ kind: "stop", key: stop.key, target: "toggle" });
     setAnnouncement("Restored " + stop.name + " to " + dayLabels[day] + ".");
   }
 
   return (
-    <EditorFrame status={status} notice={notice} busy={busy}>
+    <EditorFrame status={
+      <EditorTools
+        doc={doc}
+        busy={busy}
+        findings={findings}
+        review={advice}
+        panel={panel}
+        setPanel={setPanel}
+        onReview={result => setReview({ days: doc.days, result })}
+        onAdd={issue => {
+          const stop = { name: issue.name, address: issue.address, key: newKey() };
+          const day = issue.day;
+          setUndo({ before: doc, stop, day, added: true, movedTo: day });
+          dispatch({ type: "add", day, key: stop.key, fields: { name: stop.name, address: stop.address, time: "", notes: "" } });
+          setAnnouncement("Added " + issue.name + " to Day " + (day + 1) + ". Undo is available.");
+          setFocus({ kind: "stop", key: stop.key, target: "handle" });
+          setPanel(null);
+        }}
+        onApply={(issue, next) => {
+          const stop = doc.days[issue.day].stops[issue.stop];
+          setUndo({ day: issue.day, stop, before: doc, movedTo: issue.day });
+          setDoc(next);
+          setAnnouncement("Reordered Day " + (issue.day + 1) + ". Undo is available.");
+          setFocus({ kind: "stop", key: stop.key, target: "handle" });
+          setPanel(null);
+        }}
+      >{status}</EditorTools>
+    } notice={notice} busy={busy}>
       <header className={styles.cover} data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
         {cover === "kiyomizu" && <Postmark className={styles.stamp} />}
@@ -237,17 +256,23 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
             key={index}
             day={day}
             index={index}
-            otherDays={dayLabels
-              .map((label, other) => ({ index: other, label }))
-              .filter((other) => other.index !== index)}
-            openKeys={openKeys}
+            renderExtras={(stop, next) => (
+              <>
+                {flags.has(stop.key) && (
+                  <button type="button" className={styles.flag} aria-haspopup="dialog"
+                    aria-label={"Review " + stop.name} title="See trip feedback"
+                    onClick={() => setPanel({ key: stop.key })}>
+                    <CircleAlert size={17} />
+                  </button>
+                )}
+                {next && <TravelLeg from={stop} to={next}
+                  onSave={travel => edit({ type: "travel", key: next.key, travel })} />}
+              </>
+            )}
             focus={focus}
             onFocused={clearFocus}
-            onToggle={toggle}
             onAdd={(fields) => add(index, fields)}
             onUpdate={(key, patch) => edit({ type: "update", key, patch })}
-            onMove={move}
-            onMoveToDay={moveToDay}
             onDelete={remove}
           />
         ))}
@@ -267,7 +292,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
       {undo && (
         <div className={styles.undo}>
           <span className={styles.undoText}>
-            {undo.movedTo === undefined
+            {undo.added ? "Added “" + undo.stop.name + "”" : undo.movedTo === undefined
               ? "Deleted “" + undo.stop.name.trim() + "”"
               : undo.movedTo === undo.day
                 ? "Reordered Day " + (undo.day + 1)

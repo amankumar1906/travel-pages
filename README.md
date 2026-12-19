@@ -8,6 +8,8 @@ The workspace shows up to four days side by side. Drag a stop to reorder it or m
 
 The trip has one panoramic cover. Older documents use their first saved day photo until a trip cover is chosen. Their original day photos stay in the document for compatibility. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
 
+Click a stop to edit its name, time, address and notes in a dialog. Save commits the draft. Escape or Cancel discards it. Each connector between two stops opens travel options. Dragging, deleting or changing a location clears travel details only for broken connections. Undo restores the original stops and travel details. **Export PDF** downloads the current plan as an A4 document in the browser.
+
 ## Architecture
 
 ```
@@ -20,7 +22,7 @@ browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶
 
 | Part | What it does |
 | --- | --- |
-| [apps/web](apps/web) | Next.js App Router frontend. Holds no data. Forwards `/api/trips` to the API service, so the browser talks to one origin and the API can stay private. |
+| [apps/web](apps/web) | Next.js App Router frontend. Plans via a server-side Azure integration on explicit request. Forwards `/api/trips` to the API service, so the browser talks to one origin and the API can stay private. |
 | [apps/api](apps/api) | Standalone HTTP service. Validates every document, stores it in PostgreSQL, runs its own SQL migrations and exposes health checks. |
 | [packages/schema](packages/schema) | The trip type and the single schema that validates it, in the browser and on the server. |
 
@@ -119,7 +121,7 @@ Invalid input is answered with `422` and an `issues` list, each naming the fault
 
 ## Importing from an agent
 
-**Open itinerary** takes pasted JSON. **Copy format**, beside the input, puts instructions on the clipboard that an external agent can follow. The shape:
+**Open itinerary** takes pasted JSON. **Copy prompt**, beside the input, puts instructions on the clipboard that an external agent can follow. The shape:
 
 ```json
 {"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
@@ -129,14 +131,28 @@ Invalid input is answered with `422` and an `issues` list, each naming the fault
 
 - `title`, each day's `date` (YYYY-MM-DD) and `activities` list, and each activity's `name` are required.
 - `time` (24-hour HH:MM), `address` and `notes` are optional.
+- `travel` on each stop after the first describes the journey from the previous stop that day. For example, `{"mode":"walk","minutes":15,"km":1.1,"source":"estimate"}`. Modes are `walk`, `drive`, `bike`, `transit`, `train`, `ferry` and `flight`. Only mode is required. Source can be `estimate`, `manual` or `route`.
 - Days and activities keep the order they are written in.
 - Fields the schema does not know are rejected by name, not dropped, so nothing an agent wrote is lost without notice.
 - A Markdown code fence around the JSON is accepted.
 
 Invalid input stays in the field. Text that is not JSON gets a line and column, with the cursor placed on the fault. A document with faulty fields gets one line per field, each with its path. Nothing is saved until the whole document is valid.
 
-## Roadmap
+## Optional planning services
 
-1. **Phase 1 (this MVP)**: create or import a trip, edit days and stops, reopen by URL.
-2. **Phase 2**: collaboration.
-3. **Phase 3**: AI review.
+Start times and saved travel durations are checked locally. A warning on a card opens the relevant finding. Review trip shows a summary. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. It excludes notes, title, photos and trip ID. **Estimate with AI** sends only two places and a travel mode. Check AI estimates against actual schedules. The model has no tool access or write access to the database. Suggestions reference existing stops by index. One proposed move per review can shift a stop by up to three places within a day. The user sees the proposed order and time slots before applying it.
+
+**Calculate route** asks Azure Maps for a walking or driving preview. During a review, Azure Maps checks a representative location per eligible day, up to five days. Forecasts use the destination’s local calendar date and appear separately from AI suggestions. Direct Maps results stay transient. Enter a personal allowance or explicitly use AI to save an estimate. Unresolved addresses, missing forecasts and unavailable services leave editing, imports and exports usable.
+
+Set these server-only environment variables on the web process. The trip API and database need no new configuration.
+
+| Variable | Value |
+| --- | --- |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL without a path |
+| `AZURE_OPENAI_DEPLOYMENT` | Model deployment name. The hosted app uses `trip-review` with GPT-6.2 Sol and structured Responses output. |
+| `AZURE_OPENAI_API_KEY` | Azure OpenAI key, supplied as a Container Apps secret reference |
+| `AZURE_MAPS_KEY` | Azure Maps key, supplied as a Container Apps secret reference |
+
+The web endpoint `POST /api/plan` accepts only validated review or estimate requests up to 28,000 bytes. Reviews handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
+
+Live collaboration is outside the current release. Anyone with a saved trip link can still edit the trip. Concurrent saves can overwrite each other.
