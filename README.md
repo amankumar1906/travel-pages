@@ -26,6 +26,19 @@ Then open http://localhost:3000.
 | `npm run build` | Create a production build |
 | `npm start` | Serve the production build |
 | `npm run lint` | Run ESLint |
+| `npm run test:e2e` | Build, then run the browser tests at a desktop and a phone size |
+
+## Tests
+
+The browser tests use Playwright with Chromium. Install the browser once:
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run test:e2e
+```
 
 ## Roadmap
 
