@@ -1,6 +1,6 @@
 import { LIMITS, type Trip } from "@itinerary/schema";
 import { describe, expect, it } from "vitest";
-import { mergeTrip } from "./merge-trip";
+import { mergeTrip, sameTrip } from "./merge-trip";
 
 function versions() {
   const base: Trip = {
@@ -25,6 +25,32 @@ function moveLunch(trip: Trip, to: number) {
 }
 
 describe("merging edits from two visitors", () => {
+  it("merges independent overnight plans with stop edits, even when the last activity moves", () => {
+    const { base, mine, latest } = versions();
+    mine.days[0].overnight = { kind: "stay", name: "Alfama House", arrival: "walk", departure: "drive" };
+    latest.days[1].overnight = { kind: "transit", mode: "train" };
+    expect(sameTrip(base, mine)).toBe(false);
+    expect(sameTrip(base, latest)).toBe(false);
+    moveLunch(latest, 1);
+    const expected = structuredClone(latest);
+    expected.days[0].overnight = mine.days[0].overnight;
+    expect(mergeTrip(base, mine, latest)).toEqual({ trip: expected, conflicts: [] });
+  });
+
+  it("accepts identical overnight changes but asks before replacing another visitor's plan", () => {
+    const { base, mine, latest } = versions();
+    mine.days[0].overnight = { kind: "stay", name: "Inn", address: "Old Town", arrival: "walk" };
+    latest.days[0].overnight = { arrival: "walk", address: "Old Town", name: "Inn", kind: "stay" };
+    expect(sameTrip(mine, latest)).toBe(true);
+    expect(mergeTrip(base, mine, latest)).toEqual({ trip: mine, conflicts: [] });
+    latest.days[0].overnight.arrival = "drive";
+    expect(mergeTrip(base, mine, latest)).toEqual({ trip: mine, conflicts: ["Day 1 · Overnight"] });
+    base.days[0].overnight = mine.days[0].overnight;
+    delete mine.days[0].overnight;
+    latest.days[0].overnight = { kind: "transit", mode: "flight" };
+    expect(mergeTrip(base, mine, latest)).toEqual({ trip: mine, conflicts: ["Day 1 · Overnight"] });
+  });
+
   it("merges independent title, cover, legacy day cover and day edits without mutating inputs", () => {
     const { base, mine, latest } = versions();
     mine.title = "A weekend in Lisbon";

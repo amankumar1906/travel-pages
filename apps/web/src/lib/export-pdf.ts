@@ -141,12 +141,26 @@ async function itinerary(trip: Trip) {
 
   for (const [dayIndex, day] of trip.days.entries()) {
     const stops = day.activities.map(stopLines);
+    const night = day.overnight;
+    if (night) {
+      // Reuse the stop layout for wrapping, Unicode and pagination, without
+      // counting a night's stay or transit as another sightseeing stop.
+      const row = night.kind === "transit" ? { name: transport(night) } : {
+        name: night.name,
+        address: night.address,
+        notes: [
+          night.arrival && "Arrival · " + transport({ mode: night.arrival }),
+          night.departure && "Next morning · " + transport({ mode: night.departure }),
+        ].filter(Boolean).join("   /   "),
+      };
+      stops.push({ ...stopLines(row, 0), time: "Overnight" });
+    }
     const dayHeight = stops.reduce((sum, s) => sum + s.height, headingHeight);
     const capacity = bottom - top - headingHeight;
     let lastDot: number | undefined;
 
     function dayHeading(continued = false) {
-      const label = continued ? "Continued" : stopCount(stops.length);
+      const label = continued ? "Continued" : stopCount(day.activities.length);
       page.drawText(`DAY ${dayIndex + 1}`, { x: margin, y: height - y - 17, font: bold, size: 10.5, color: accent });
       page.drawText(formatDayWithYear(day.date), { x: column, y: height - y - 18, font: serif, size: 20, color: ink });
       page.drawText(label, {
@@ -182,7 +196,8 @@ async function itinerary(trip: Trip) {
       for (const [i, part] of stop.lines.entries()) {
         if (y + part.leading > bottom) {
           continueDay();
-          page.drawText(`Stop ${index + 1}`, { x: margin, y: height - y - 11, font: regular, size: 10, color: muted });
+          const label = index === day.activities.length ? "Overnight" : `Stop ${index + 1}`;
+          page.drawText(label, { x: margin, y: height - y - 11, font: regular, size: 10, color: muted });
         }
         if (i === stop.start) {
           const dot = y + 8;

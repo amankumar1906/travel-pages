@@ -1,26 +1,29 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, CloudSun, Compass, LoaderCircle, MapPin, RotateCw, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CloudSun, Compass, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
 import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
 import { previewMove, type Finding } from "@/lib/planner";
 import type { Discussion } from "./useDiscussion";
 import { BotMark, Travelbot } from "./Travelbot";
 import styles from "./tools.module.css";
+import gaps from "./connections.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
 
 export function ReviewDock({ doc, chat }: Props) {
   const mode = chat.panel?.mode;
+  // Only an apparent transfer merits a badge. Routine details stay in the drawer.
+  const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight" && g.transfer).length;
   return <>
     <div className={styles.entrances} data-panel-open={mode}>
       <div className={styles.dock}>
         <button type="button" aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
           onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
           <Compass size={18} /> Review trip
-          {chat.findings.length > 0 && <span>{chat.findings.length}</span>}
+          {count > 0 && <span>{count}</span>}
         </button>
       </div>
       <button type="button" className={styles.launcher} aria-label="Travelbot"
@@ -120,6 +123,7 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
           ask={() => chat.ask(doc.days[item.day].stops[item.stop].key,
             "Can you help with this suggestion? “" + item.title + "” " + item.reason)} />
       ))}
+      {!selected && items.length > 0 && chat.gaps.length > 0 && <Connections chat={chat} />}
       {thread.reviewed && !selected && extras.weather && (
         <section className={styles.forecast}>
           <h3><CloudSun size={18} /> Weather</h3>
@@ -152,13 +156,15 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
 }
 
 function Overview({ chat, doc, count }: Props & { count: number }) {
+  const caughtUp = chat.thread.reviewed && !chat.gaps.length;
   return <>
     <div className={styles.intro}>
-      <h3><Check size={17} />{!count ? "Start planning" : chat.thread.reviewed ? "You’re all caught up" : "No timing conflicts detected"}</h3>
-      <p>{!count ? "Ask for a stop to add to your first day." : chat.thread.reviewed
+      <h3><Check size={17} />{!count ? "Start planning" : caughtUp ? "You’re all caught up" : "No timing conflicts detected"}</h3>
+      <p>{!count ? "Ask for a stop to add to your first day." : caughtUp
         ? "There are no open suggestions. Run another review after changing your plans."
         : "Start times and travel times are checked as you edit. Run a review for suggestions and a forecast."}</p>
     </div>
+    {chat.gaps.length > 0 && <Connections chat={chat} />}
     {count > 0 && <section className={styles.breakdown}>
       <h3>Travel between stops</h3>
       {doc.days.map(({ date, stops }, index) => {
@@ -175,6 +181,58 @@ function Overview({ chat, doc, count }: Props & { count: number }) {
       })}
     </section>}
   </>;
+}
+
+function Connections({ chat }: { chat: Discussion }) {
+  const [cursor, setCursor] = useState(0);
+  const total = chat.gaps.length;
+  const index = Math.min(cursor, total - 1);
+  const item = chat.gaps[index];
+  const night = item.kind === "overnight";
+  const label = "Day " + (item.day + 1);
+
+  function open() {
+    // Let the modal drawer release focus before opening the board dialog.
+    const trigger = item.kind === "overnight" ? document.getElementById("overnight-" + item.day)
+      : document.querySelector<HTMLElement>(`[data-live="stop-${item.day}-${item.stop - 1}"] [data-travel]`);
+    if (!trigger) return;
+    chat.close();
+    requestAnimationFrame(() => {
+      if (!trigger.isConnected) return;
+      trigger.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      trigger.focus({ preventScroll: true });
+      trigger.click();
+    });
+  }
+
+  return <section className={gaps.section} aria-label="Connections">
+    <div className={gaps.heading}>
+      <h3>Connections</h3>
+      {total > 1 && <div className={gaps.pager}>
+        <button type="button" aria-label="Previous connection" disabled={!index}
+          onClick={() => setCursor(index - 1)}><ChevronLeft size={16} /></button>
+        <span>{index + 1} / {total}</span>
+        <button type="button" aria-label="Next connection" disabled={index === total - 1}
+          onClick={() => setCursor(index + 1)}><ChevronRight size={16} /></button>
+      </div>}
+    </div>
+    <div className={gaps.card}>
+      <div aria-live="polite" aria-atomic="true">
+        <span className={gaps.context}>
+          {night ? <Moon size={15} /> : <Route size={15} />}
+          {label}{night && " → " + (item.day + 2)}
+        </span>
+        <p>{item.text}</p>
+      </div>
+      <div className={gaps.actions}>
+        <button type="button" disabled={chat.locked} onClick={open} aria-haspopup="dialog">
+          {night ? "Plan overnight" : "Add travel"} <ArrowUpRight size={14} />
+        </button>
+        <button type="button" disabled={chat.locked} onClick={() => void chat.discard(item)}
+          aria-label={`Dismiss ${item.kind} suggestion for ${label}`}>Dismiss</button>
+      </div>
+    </div>
+  </section>;
 }
 
 function Advice({ doc, chat, item, ask, follow }: Props & { item: Finding; ask: () => void; follow: () => void }) {

@@ -42,12 +42,23 @@ async function road(a: Point, b: Point, mode: RoadMode, signal: AbortSignal): Pr
 export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise<PlayTrip> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(14_000)]);
   const jobSignal = () => AbortSignal.any([deadline, AbortSignal.timeout(4_000)]);
-  const days = input.days.map(day => ({
-    stops: day.stops.map(({ mode }, i): PlayStop => ({
-      point: null, path: null, ...(i && mode ? { mode } : {}),
-    })),
+  // Resolve a hotel as a waypoint without changing the activity list or
+  // storing a route on tomorrow's first stop. Only explicit plans join days.
+  const visits = input.days.map(({ stops, overnight }, d) => {
+    const previous = input.days[d - 1]?.overnight;
+    const fromNight = previous?.kind === "stay" ? previous.departure : previous?.mode;
+    const places = stops.map(({ name, address, mode }, i) => ({
+      name, address, mode: i ? mode : fromNight,
+    }));
+    if (overnight?.kind === "stay") {
+      places.push({ name: overnight.name, address: overnight.address, mode: overnight.arrival });
+    }
+    return places;
+  });
+  const days = visits.map(stops => ({
+    stops: stops.map(({ mode }): PlayStop => ({ point: null, path: null, ...(mode && { mode }) })),
   }));
-  const all = input.days.flatMap(({ stops }, d) =>
+  const all = visits.flatMap((stops, d) =>
     stops.map((place, i) => ({ place, d, i, stop: days[d].stops[i] })));
 
   async function run(list: typeof all, task: (entry: typeof all[number]) => Promise<void>) {
@@ -62,11 +73,14 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
   const cityOnly = new Set<PlayStop>();
   async function locate({ place, d, i, stop }: typeof all[number], hint?: string) {
     const day = days[d].stops;
-    const intercity = [stop.mode, day[i + 1]?.mode].some(mode =>
+    const transfer = input.days[d].overnight;
+    const outgoing = i === day.length - 1 && transfer?.kind === "transit" ? transfer.mode : day[i + 1]?.mode;
+    const intercity = [stop.mode, outgoing].some(mode =>
       mode === "flight" || mode === "train" || mode === "transit" || mode === "ferry");
     if (intercity || place.name.includes(",")) hint = undefined;
     const address = place.address || hint;
-    const allowCity = intercity || (!address && (i === 0 || i === day.length - 1));
+    const isStay = i === input.days[d].stops.length;
+    const allowCity = !isStay && (intercity || (!address && (i === 0 || i === day.length - 1)));
     const { name } = place;
     const key = JSON.stringify([name, address, allowCity]);
     let lookup = pins.get(key);
@@ -98,7 +112,8 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
 
   const paths = new Map<string, Promise<Point[] | null>>();
   await run(all, async ({ d, i, stop }) => {
-    const previous = days[d].stops[i - 1];
+    const previous = i ? days[d].stops[i - 1]
+      : input.days[d - 1]?.overnight && input.days[d].stops.length ? days[d - 1].stops.at(-1) : undefined;
     const a = previous?.point;
     const b = stop.point;
     if (!a || !b || cityOnly.has(stop) || cityOnly.has(previous)) return;
@@ -111,5 +126,9 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
     if (stop.path) stop.mode = mode;
   });
 
-  return { days };
+  return { days: days.map(({ stops }, d) => {
+    if (input.days[d].overnight?.kind !== "stay") return { stops };
+    const stay = stops.pop()!;
+    return { stops, stay };
+  }) };
 }

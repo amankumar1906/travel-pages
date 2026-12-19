@@ -1,0 +1,22 @@
+.section { margin-bottom: 1.25rem; }
+.heading, .pager, .context, .actions, .section button { display: flex; align-items: center; }
+.heading, .actions { justify-content: space-between; }
+.heading { margin-bottom: .6rem; }
+.pager { gap: .24rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.section button {
+  min-height: 36px;
+  gap: .25rem;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.pager button { width: 36px; justify-content: center; border-radius: 50%; }
+.pager button:hover:enabled { color: var(--ink); background: var(--accent-soft); }
+.card { padding: .95rem 1rem .5rem; border: 1px solid var(--rule); border-radius: .9rem; background: var(--surface); }
+.context { color: var(--muted); font-size: .8rem; font-weight: 560; gap: .38rem; }
+.card p { margin: .35rem 0 .24rem; font-size: .96rem; color: var(--ink); font-weight: 530; }
+.actions button { font-size: .86rem; font-weight: 580; color: #914128; }
+.actions button + button { color: var(--muted); font-weight: 480; }
+.actions button:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }

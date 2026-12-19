@@ -14,7 +14,11 @@ export const FORMAT_EXAMPLE = `{
           "time": "14:30",
           "travel": { "mode": "walk", "minutes": 20, "km": 1.2, "source": "estimate" }
         }
-      ]
+      ],
+      "overnight": {
+        "kind": "stay", "name": "Casa do Sol", "address": "Baixa, Lisbon",
+        "arrival": "walk", "departure": "train"
+      }
     },
     { "date": "2027-05-16", "activities": [] }
   ]
@@ -37,6 +41,8 @@ When ready, return one valid JSON object and nothing else. Use double quotes wit
 - Give each stop a "name". Add local "time" in 24-hour HH:MM, "address" and short practical "notes" when useful. Omit unknown values.
 - Skip "travel" on the first stop of every day. On each later stop, use "travel" to describe how to get there from the previous stop. Choose a "mode" from ${TRAVEL_MODES.join(", ")}.
 - When you can reasonably estimate the journey, include "minutes" as a whole number and "km" as a number. Set "source" to "estimate". Omit uncertain numbers or the entire travel field if needed. Never label an estimate as a verified route.
+- If I have shared where I will stay, add "overnight" to each day that ends there. Use "kind" of "stay", a "name" and any known "address". Optional "arrival" and "departure" are travel modes for reaching the accommodation that night and leaving the next morning.
+- For overnight travel instead, use "overnight" with "kind" of "transit" and a "mode" such as "train" or "flight". Omit "overnight" on the last day and for nights with no known plan.
 
 Use this example only for the JSON structure. Replace the sample places and dates with my trip.
 

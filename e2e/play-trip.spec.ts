@@ -92,6 +92,38 @@ test("reduced motion starts paused and a stop without coordinates still links ba
   await expect(page.getByRole("dialog", { name: "Edit stop" })).toBeHidden();
 });
 
+test("skip and rewind a night, jump to the next morning and return directly to the shared stay", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const stay = { kind: "stay", name: "Douro Inn", address: "Porto", arrival: "walk", departure: "drive" };
+  const holidays = JSON.parse(trip);
+  holidays.days[0].overnight = stay;
+  const hotel = [-8.61, 41.15];
+  const mountain = [-8.66, 41.19];
+  const requests: unknown[] = [];
+  await page.route("**/api/play-trip", route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { days: [
+      { ...routeData.days[0], stay: { point: hotel, path: [b, hotel], mode: "walk" } },
+      { stops: [{ point: mountain, path: [hotel, mountain], mode: "drive" }] },
+    ] } });
+  });
+  await importTrip(page, JSON.stringify(holidays));
+  const player = await openPlayer(page);
+  await expect(button(player, "Play")).toBeVisible();
+  await button(player, "Next stop").click();
+  await button(player, "Next stop").click();
+  await expect(progress(player)).toHaveAttribute("aria-valuetext", "Night 1, Douro Inn");
+  await button(player, "Day 2").click();
+  await expect(progress(player)).toHaveAttribute("aria-valuetext", "Day 2, Picnic");
+  await button(player, "Previous stop").click();
+  await player.getByRole("button", { name: /Night 1.*Douro Inn.*Show on board/ }).click();
+  await expect(player).toBeHidden();
+  await expect(page.locator("#overnight-0")).toBeFocused();
+  expect(requests).toEqual([{ days: [
+    { stops: [start, { ...finish, mode: "walk" }], overnight: stay }, { stops: [picnic] },
+  ] }]);
+});
+
 test("a failed route request can be retried and playback closed without leaving the board", async ({ page }) => {
   let attempts = 0;
   await page.route("**/api/play-trip", route => ++attempts === 1

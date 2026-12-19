@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  ArrowUpRight, Bike, Bus, CarFront, Footprints, Pause, Plane, Play,
+  ArrowUpRight, Bike, Bus, CarFront, Footprints, Moon, Pause, Plane, Play,
   RotateCcw, Ship, SkipBack, SkipForward, TrainFront, X,
 } from "lucide-react";
 import { formatDay } from "@itinerary/schema";
 import type { Doc } from "@/lib/editor";
 import type { PlayRequest, PlayTrip as MappedTrip } from "@/lib/play-trip";
-import { buildFilm, clamp, frameAt, type Film, type Place } from "@/lib/trip-film";
+import { buildFilm, clamp, frameAt, smooth, type Film, type Place } from "@/lib/trip-film";
 import type { startMap } from "@/lib/trip-map";
 import { CoverPhoto } from "./CoverPhoto";
 import styles from "./play.module.css";
@@ -27,6 +27,7 @@ const elapsed = (ms: number) => Math.floor(ms / 60000) + ":" +
 async function itinerary(doc: Doc, signal: AbortSignal) {
   const request: PlayRequest = {
     days: doc.days.map(day => ({
+      overnight: day.overnight,
       stops: day.stops.map(({ name, address, travel }) =>
         ({ name, address: address || undefined, mode: travel?.mode })),
     })),
@@ -114,6 +115,7 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
   const slider = useRef<HTMLInputElement>(null);
   const counter = useRef<HTMLSpanElement>(null);
   const heading = useRef<HTMLDivElement>(null);
+  const sunrise = useRef<SVGGElement>(null);
   const map = useRef<ReturnType<typeof startMap> | null>(null);
   const time = useRef(reduced ? film.chapters[0].arrival : 0);
   const [scene, setScene] = useState(() => frameAt(film, reduced ? film.chapters[0].arrival : 0).scene);
@@ -131,6 +133,21 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
   const moving = kind === "move";
   const activeDay = useRef<HTMLButtonElement>(null);
 
+  const showHeading = useCallback(({ scene, progress }: ReturnType<typeof frameAt>) => {
+    if (!heading.current || scene.kind === "outro") return;
+    const fade = scene.kind === "intro" ? .52 : .69;
+    heading.current.style.opacity = String(clamp(1 - (progress - fade) / .22));
+    if (sunrise.current) {
+      const f = smooth((progress - .08) / .57);
+      sunrise.current.setAttribute("transform", "translate(0 " + (18 - 29 * f) + ")");
+    }
+  }, []);
+
+  // A paused seek may mount a fresh chapter title with no next animation frame.
+  useLayoutEffect(() => {
+    showHeading(frameAt(film, time.current));
+  }, [film, scene, showing, showHeading]);
+
   const present = useCallback((ms: number) => {
     const at = time.current = clamp(ms, 0, film.duration);
     const frame = frameAt(film, at);
@@ -140,15 +157,12 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
       slider.current.style.setProperty("--filled", (100 * at / film.duration) + "%");
       const label = elapsed(at);
       if (counter.current.textContent !== label) counter.current.textContent = label;
-      if (heading.current && frame.scene.kind !== "outro") {
-        const fade = frame.scene.kind === "intro" ? .52 : .64;
-        heading.current.style.opacity = String(clamp(1 - (frame.progress - fade) / .22));
-      }
+      showHeading(frame);
     }
     map.current?.present(frame);
     setEnded(at >= film.duration);
     if (at >= film.duration) setPaused(true);
-  }, [film]);
+  }, [film, showHeading]);
 
   useEffect(() => {
     if (!library || !film.places.some(p => p.point)) {
@@ -248,7 +262,10 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
   const unavailable = !place.point && !title && !chapter;
   const action = ended ? "Replay" : paused ? "Play" : "Pause";
   const days = film.chapters.length;
-  const count = film.places.length;
+  const count = film.places.filter(p => !p.stay).length;
+  const overnight = moving && place.overnightTravel;
+  const announcement = overnight ? "Overnight " + place.leg?.mode + " to " + stop.name :
+    (place.stay ? "Night " : "Day ") + (day + 1) + ", " + stop.name;
   return <>
     <div className={styles.surface} data-visible={status === "ready" && !unavailable}>
       <div ref={host} className={styles.map} />
@@ -266,17 +283,28 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
     </div>
     {(title || chapter) &&
       <div key={scene.start} className={styles.title} data-end={outro} ref={heading}>
+        {chapter && <svg className={styles.sunrise} viewBox="0 0 80 51" aria-hidden="true"
+          stroke="currentColor" fill="none" strokeWidth="2" strokeLinecap="round">
+          <svg width="80" height="38" overflow="hidden">
+            <g ref={sunrise} transform="translate(0 18)">
+              <circle cx="40" cy="38" r="15" fill="#ffe6a3" stroke="none" />
+              {Array.from({ length: 12 }, (_, i) =>
+                <path key={i} d="M40 12v5" transform={"rotate(" + 30 * i + " 40 38)"} />)}
+            </g>
+          </svg>
+          <path d="M9 38h62M22 44h36M33 50h14" />
+        </svg>}
         <p className={styles.eyebrow}>{chapter ? formatDay(doc.days[day].date) :
           days + (days === 1 ? " day" : " days") + "  ·  " + count + (count === 1 ? " place" : " places")}</p>
         <h2>{chapter ? "Day " + (day + 1) : doc.title}</h2>
       </div>}
     {!title && !chapter && <StopCard key={scene.start} place={place} date={doc.days[day].date}
-      moving={moving} onSelect={() => onExit(stop.key)} />}
+      moving={moving} onSelect={() => onExit(overnight ? "overnight-" + (day - 1) : stop.key)} />}
     {status === "fallback" && <span className={styles.missing}>
       {film.places.some(p => p.point) ? "Map unavailable · Showing stops" : "No map matches · Showing stops"}
     </span>}
     <span className="visually-hidden" role="status" aria-live="polite">
-      {ended ? "Trip complete" : intro ? doc.title : "Day " + (day + 1) + (chapter ? "" : " · " + stop.name)}
+      {ended ? "Trip complete" : intro ? doc.title : chapter ? "Day " + (day + 1) : announcement}
     </span>
     <div className={styles.transport}>
       <div className={styles.buttons}>
@@ -294,7 +322,7 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
         </div>
         <input type="range" aria-label="Trip progress" min={0} max={film.duration} step={1}
           defaultValue={reduced ? film.chapters[0].arrival : 0} ref={slider}
-          aria-valuetext={"Day " + (day + 1) + ", " + stop.name}
+          aria-valuetext={announcement}
           onKeyDown={seekKey} onChange={e => present(e.target.valueAsNumber)} />
       </div>
       <div className={styles.duration}><span ref={counter}>0:00</span> / {elapsed(film.duration)}</div>
@@ -314,13 +342,18 @@ function StopCard({ place, date, moving, onSelect }: {
 }) {
   const { stop, leg, day } = place;
   const [label, Icon] = modes[leg?.mode ?? "walk"];
-  return <button type="button" className={styles.card}
+  const distance = leg && (place.stay || place.fromStay || place.overnightTravel)
+    ? " · " + (leg.length < 1000 ? Math.round(leg.length) + " m" : Number((leg.length / 1000).toFixed(1)) + " km")
+    : "";
+  return <button type="button" className={styles.card} data-night={place.stay && !moving || place.overnightTravel && moving}
     title="Show on itinerary" onClick={onSelect}>
     <span className={styles.detail}>
       {moving && leg ? <>
-        <Icon size={16} />{leg.mode ? (!stop.travel && !leg.illustration ? "Suggested " + label.toLowerCase() : label) : "Connection"}
-        {leg.illustration ? " · Illustrative" : stop.travel?.minutes ? " · " + stop.travel.minutes + " min" : ""} →
-      </> : <>Day {day + 1} <span>·</span> {formatDay(date)} {stop.time && <><span>·</span> {stop.time}</>}</>}
+        <Icon size={16} />{place.overnightTravel ? "Overnight " + label.toLowerCase()
+          : leg.mode ? (!place.explicitMode && !leg.illustration ? "Suggested " + label.toLowerCase() : label) : "Connection"}
+        {leg.illustration ? " · Illustrative" : stop.travel?.minutes ? " · " + stop.travel.minutes + " min" : distance} →
+      </> : place.stay ? <><Moon size={16} /> Night {day + 1} <span>·</span> {formatDay(date)}</>
+        : <>Day {day + 1} <span>·</span> {formatDay(date)} {stop.time && <><span>·</span> {stop.time}</>}</>}
     </span>
     <span className={styles.place}>{stop.name}<ArrowUpRight size={19} /></span>
     {(stop.address || !place.point) && <span className={styles.address}>

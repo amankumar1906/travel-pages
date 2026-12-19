@@ -7,9 +7,12 @@
 import {
   isDayCover,
   LIMITS,
+  overnightSchema,
+  sameOvernight,
   travelSchema,
   type Activity,
   type Day,
+  type Overnight,
   type Travel,
   type Trip,
 } from "@itinerary/schema";
@@ -31,6 +34,8 @@ export type Action =
   | { type: "add"; day: number; key: string; fields: StopFields }
   | { type: "update"; key: string; patch: Partial<StopFields> }
   | { type: "travel"; key: string; travel?: Travel }
+  /** A night starts on its day. An optional through index includes the last night. */
+  | { type: "overnight"; day: number; overnight?: Overnight; through?: number }
   /** Destination index after removing the dragged stop from its original day. */
   | { type: "drop"; key: string; day: number; index: number }
   | { type: "delete"; key: string }
@@ -171,6 +176,28 @@ export function reduce(doc: Doc, action: Action): Doc {
       const stops = [...doc.days[found.day].stops];
       stops[found.index] = withFields(found.stop, action.patch);
       return replaceDay(doc, found.day, stops);
+    }
+
+    case "overnight": {
+      const { day, through = day } = action;
+      if (!Number.isInteger(day) || !Number.isInteger(through) || day < 0 ||
+        through < day || through >= doc.days.length - 1) return doc;
+      const plan = overnightSchema.optional().safeParse(action.overnight);
+      if (!plan.success) return doc;
+      const original = doc.days[day].overnight;
+      const days = [...doc.days];
+      let changed = false;
+      for (let i = day; i <= through; i++) {
+        const current = days[i].overnight;
+        if (sameOvernight(current, plan.data)) continue;
+        // A range edit can fill open nights or replace the original stay as a unit.
+        if (current && !sameOvernight(current, original)) return doc;
+        changed = true;
+        days[i] = { ...days[i] };
+        if (plan.data) days[i].overnight = plan.data;
+        else delete days[i].overnight;
+      }
+      return changed ? { ...doc, days } : doc;
     }
 
     case "travel": {

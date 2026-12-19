@@ -1,4 +1,4 @@
-import { LIMITS, TRAVEL_MODES } from "@itinerary/schema";
+import { LIMITS, overnightSchema, TRAVEL_MODES } from "@itinerary/schema";
 import { z } from "zod";
 import { playTrip } from "@/lib/play-trip-service";
 
@@ -8,7 +8,9 @@ const stop = z.strictObject({
   mode: z.enum(TRAVEL_MODES).optional(),
 });
 const itinerary = z.strictObject({
-  days: z.array(z.strictObject({ stops: z.array(stop).max(60) })).min(1).max(31),
+  days: z.array(z.strictObject({
+    stops: z.array(stop).max(60), overnight: overnightSchema.optional(),
+  })).min(1).max(31),
 });
 const maxBytes = 100_000;
 const headers = { "Cache-Control": "no-store" };
@@ -71,7 +73,8 @@ export async function POST(request: Request) {
   if (!data.success) return fail("Check your itinerary. " + limits, 400);
   const count = data.data.days.reduce((sum, d) => sum + d.stops.length, 0);
   if (count > 60) return fail(limits, 400);
-  if (!admit(request, count)) return fail("Playback limit reached. Please try again later.", 429);
+  const nights = data.data.days.filter(day => day.overnight).length;
+  if (!admit(request, count + nights)) return fail("Playback limit reached. Please try again later.", 429);
   try {
     const result = await playTrip(data.data, request.signal);
     return Response.json(result, { headers });

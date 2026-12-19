@@ -43,6 +43,50 @@ afterEach(() => {
 });
 
 describe("Play trip routing", () => {
+  it("accepts city names as both ends of an illustrative overnight flight", async () => {
+    const city = (name: string) => ({ type: "PopulatedPlace", address: { formattedAddress: name } });
+    fetchMock.mockResolvedValueOnce(pin(a, city("Paris, France")))
+      .mockResolvedValueOnce(pin(b, city("Rome, Italy")));
+    const result = await playTrip({ days: [
+      { stops: [{ name: "Paris", address: "France" }], overnight: { kind: "transit", mode: "flight" } },
+      { stops: [{ name: "Rome", address: "Italy" }] },
+    ] }, signal);
+    expect(result.days[0].stops[0].point).toEqual(a);
+    expect(result.days[1].stops[0]).toEqual({ point: b, mode: "flight", path: null });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it("does not take the road between cities on an overnight train", async () => {
+    locations();
+    const result = await playTrip({ days: [
+      { stops: [{ name: "West" }], overnight: { kind: "transit", mode: "train" } },
+      { stops: [{ name: "East" }] },
+    ] }, signal);
+    expect(result.days[1].stops[0]).toEqual({ point: b, path: null, mode: "train" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not treat a city as an exact hotel location", async () => {
+    fetchMock.mockImplementation(async () => pin(a, { type: "Municipality" }));
+    const result = await playTrip({ days: [
+      { stops: [], overnight: { kind: "stay", name: "Paris" } },
+      { stops: [{ name: "Museum" }] },
+    ] }, signal);
+    expect(result.days[0].stay?.point).toBeNull();
+    expect(result.days[1].stops[0].path).toBeNull();
+  });
+
+  it("maps both sides of a stay and keeps the first activity independent of the stay", async () => {
+    vi.mocked(kyotoPoint).mockReturnValueOnce(a).mockReturnValueOnce(turn).mockReturnValueOnce(b);
+    vi.mocked(kyotoWalk).mockResolvedValueOnce([a, turn]).mockResolvedValueOnce([turn, b]);
+    const result = await playTrip({ days: [
+      { stops: [{ name: "Dinner" }], overnight: { kind: "stay", name: "Inn", arrival: "walk", departure: "walk" } },
+      { stops: [{ name: "Museum" }] },
+    ] }, signal);
+    expect(result.days[0].stay).toEqual({ point: turn, path: [a, turn], mode: "walk" });
+    expect(result.days[0].stops).toHaveLength(1);
+    expect(result.days[1].stops[0]).toEqual({ point: b, path: [turn, b], mode: "walk" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it("requests a real route in longitude-first order and reuses repeated points and legs", async () => {
     locations().mockResolvedValueOnce(path([[a, turn], [turn, b]]));
     const result = await playTrip({ days: [day, { stops: [] }, day] }, signal);

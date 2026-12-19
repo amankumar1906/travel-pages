@@ -55,6 +55,19 @@ test("downloads a covered A4 itinerary with times, notes and travel from the pre
   expect(text).not.toContain("Flight");
 });
 
+test("prints overnight plans between days and leaves unplanned nights optional", async ({ page }) => {
+  await importTrip(page, JSON.stringify({ title: "Long weekend", days: [
+    { date: "2028-05-11", activities: [{ name: "Dinner" }],
+      overnight: { kind: "stay", name: "Canal House", address: "2 River Lane", arrival: "drive", departure: "walk" } },
+    { date: "2028-05-12", activities: [{ name: "Coffee" }], overnight: { kind: "transit", mode: "train" } },
+    { date: "2028-05-13", activities: [] },
+    { date: "2028-05-14", activities: [] },
+  ] }));
+  const text = textOf(await downloadPdf(page));
+  expect(text.match(/Overnight/g)).toHaveLength(2);
+  expect(text).toMatch(/Dinner[\s\S]*Canal House[\s\S]*2 River Lane[\s\S]*Drive[\s\S]*Walk[\s\S]*Coffee[\s\S]*Train/);
+});
+
 test("keeps long notes, Unicode and empty days across page breaks", async ({ page }) => {
   await importTrip(page, JSON.stringify({
     title: "Kyoto",

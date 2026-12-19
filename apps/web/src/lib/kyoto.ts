@@ -5,12 +5,15 @@ function estimate(mode: TravelMode, minutes: number, km: number): Travel {
 }
 
 // The preview is a local document. Only an explicit copy creates a stored trip.
+const stay = { kind: "stay", name: "Hotel Gracery Kyoto Sanjo", address: "Nakagyo Ward, Kyoto" } as const;
+
 export const kyoto: Trip = {
   title: "Four days in Kyoto",
   cover: "kiyomizu",
   days: [
     {
       date: "2027-04-02",
+      overnight: { ...stay, arrival: "walk", departure: "train" },
       activities: [
         { name: "Fushimi Inari Shrine", time: "08:00", address: "Fushimi Ward", notes: "Go early." },
         { name: "Lunch at Nishiki Market", time: "12:30", address: "Nishiki Market, Japan", notes: "In Nakagyo Ward. Try the grilled rice crackers and a rolled omelette.", travel: estimate("transit", 35, 5) },
@@ -19,6 +22,7 @@ export const kyoto: Trip = {
     },
     {
       date: "2027-04-03",
+      overnight: { ...stay, arrival: "train", departure: "walk" },
       activities: [
         { name: "Arashiyama Bamboo Grove", time: "07:30", address: "Okochi Sanso, Japan", notes: "Meet outside the villa gate and follow the bamboo path before breakfast." },
         { name: "Tenryu-ji garden", time: "09:30", address: "Tenryu-ji, Kyoto", notes: "Leave time to sit by the pond.", travel: estimate("walk", 5, 0.3) },
@@ -27,6 +31,7 @@ export const kyoto: Trip = {
     },
     {
       date: "2027-04-04",
+      overnight: { ...stay, arrival: "walk", departure: "transit" },
       activities: [
         { name: "Yasaka Pagoda", time: "08:30", address: "Higashiyama Ward", notes: "Meet on the stone lane below the pagoda for photos." },
         { name: "Matcha in Gion", time: "11:00", address: "Gion Corner, Kyoto", notes: "Look for a tea house serving seasonal wagashi.", travel: estimate("walk", 15, 1) },

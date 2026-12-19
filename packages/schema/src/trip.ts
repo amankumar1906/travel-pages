@@ -47,6 +47,8 @@ export type Day = {
   /** Older trips saved covers on individual days. Keep them intact when editing. */
   cover?: string;
   activities: Activity[];
+  /** One plan for the night between this day and the next one. */
+  overnight?: Overnight;
 };
 
 export type Trip = {
@@ -134,6 +136,34 @@ const optionalText = (label: string, max: number) =>
     .nullish()
     .transform((value) => (isBlank(value) ? undefined : value!.trim()));
 
+export const overnightSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("stay"),
+    name: z.string({ error: "Add a place to stay." }).trim().min(1, "Add a place to stay.")
+      .max(LIMITS.name, `The name is longer than ${LIMITS.name} characters.`),
+    address: optionalText("address", LIMITS.address).optional(),
+    arrival: travelSchema.shape.mode.optional(),
+    departure: travelSchema.shape.mode.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("transit"),
+    mode: travelSchema.shape.mode,
+  }),
+], { error: 'Choose "stay" or "transit" for the overnight plan.' }).transform(plan => {
+  if (plan.kind === "stay" && !plan.address) delete plan.address;
+  return plan;
+});
+
+export type Overnight = z.infer<typeof overnightSchema>;
+
+/** Compare values across browser drafts and PostgreSQL, which can reorder JSON keys. */
+export function sameOvernight(a?: Overnight, b?: Overnight): boolean {
+  if (a === b) return true;
+  if (a?.kind === "transit") return b?.kind === "transit" && a.mode === b.mode;
+  return a?.kind === "stay" && b?.kind === "stay" && a.name === b.name && a.address === b.address
+    && a.arrival === b.arrival && a.departure === b.departure;
+}
+
 const optionalTime = z
   .string({ error: 'The time must be text, like "13:00".' })
   .nullish()
@@ -193,6 +223,7 @@ const daySchema = z.strictObject(
           `${JSON.stringify(issue.input)} is not a calendar date. Write it as YYYY-MM-DD, like 2027-05-15.`,
       }),
     cover: optionalCover,
+    overnight: overnightSchema.optional(),
     activities: z
       .array(activitySchema, {
         error: (issue) =>
@@ -234,7 +265,13 @@ export const tripSchema = z.strictObject(
             : '"days" must be a list.',
       })
       .min(1, "Add at least one day.")
-      .max(LIMITS.days, `A trip can hold up to ${LIMITS.days} days.`),
+      .max(LIMITS.days, `A trip can hold up to ${LIMITS.days} days.`)
+      .transform(days => {
+        // A night bridges two itinerary days. Parsing already copied the input.
+        const last = days.at(-1);
+        if (last) delete last.overnight;
+        return days;
+      }),
   },
   { error: 'The itinerary must be a JSON object with "title" and "days".' },
 );
@@ -263,7 +300,8 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 
 const ALLOWED_KEYS: Record<string, string> = {
   trip: "title, cover and days",
-  day: "date, cover and activities",
+  day: "date, cover, activities and overnight",
+  overnight: "kind, name, address, arrival and departure for a stay, or kind and mode for transit",
   activity: "name, time, address, notes and travel",
   travel: "mode, minutes, km and source",
 };
@@ -271,6 +309,7 @@ const ALLOWED_KEYS: Record<string, string> = {
 function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
   if (path.length === 0) return "trip";
   if (path.at(-1) === "travel") return "travel";
+  if (path.at(-1) === "overnight") return "overnight";
   return path.length === 2 ? "day" : "activity";
 }
 
@@ -278,7 +317,7 @@ function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
 // document reads. Fields the schema does not know sort after the ones it does.
 const FIELD_ORDER = [
   "title", "date", "cover", "days", "activities", "name", "time", "address", "notes",
-  "travel", "mode", "minutes", "km", "source",
+  "travel", "mode", "minutes", "km", "source", "overnight", "kind", "arrival", "departure",
 ];
 
 function rank(part: PropertyKey): number {

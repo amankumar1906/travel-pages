@@ -7,6 +7,7 @@ import {
   LIMITS,
   MAX_BODY_BYTES,
   pluralDays,
+  type Overnight,
   type Trip,
   type Thread,
 } from "@itinerary/schema";
@@ -25,6 +26,7 @@ import { CalendarDays, Image as ImageIcon, Play } from "lucide-react";
 import dynamic from "next/dynamic";
 import { EditorTools } from "./EditorTools";
 import { TravelLeg } from "./TravelLeg";
+import { OvernightPlan } from "./OvernightPlan";
 import type { SharedPlan } from "./useAutosave";
 import { useDiscussion } from "./useDiscussion";
 import { ReviewDock } from "./ReviewDock";
@@ -99,6 +101,7 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
     if (!highlight) return;
     const row = document.querySelector<HTMLElement>("[data-changed]");
     if (!document.querySelector("dialog:modal")) {
+      if (row?.hasAttribute("data-overnight")) row.focus({ preventScroll: true });
       row?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     const timer = setTimeout(() => setHighlight(undefined), 2600);
@@ -165,6 +168,13 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
   function add(day: number, fields: StopFields) {
     edit({ type: "add", day, key: newKey(), fields });
     setAnnouncement(`Added ${fields.name.trim()} to ${dayLabels[day]}.`);
+  }
+
+  function saveOvernight(day: number, overnight?: Overnight, through = day) {
+    edit({ type: "overnight", day, overnight, through });
+    if (!overnight) setAnnouncement(`Overnight plan removed for Night ${day + 1}.`);
+    else if (through > day) setAnnouncement(`Stay saved for ${through - day + 1} nights.`);
+    else setAnnouncement(`Night ${day + 1} updated.`);
   }
 
   function remove(key: string) {
@@ -257,6 +267,10 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
             day={day}
             index={index}
             highlight={highlight}
+            overnight={index < doc.days.length - 1 && (
+              <OvernightPlan days={doc.days} index={index} highlight={highlight}
+                onSave={(overnight, through) => saveOvernight(index, overnight, through)} />
+            )}
             renderExtras={(stop, next) => (
               <>
                 {flags.has(stop.key) && (
@@ -285,6 +299,8 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
         if (key && findStop(doc, key)) {
           setHighlight(key);
           setFocus({ kind: "stop", key, target: "toggle" });
+        } else if (key?.startsWith("overnight-")) {
+          setHighlight(key);
         }
       }} />}
       {picking && (

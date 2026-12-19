@@ -14,6 +14,11 @@ export type Place = {
   day: number;
   index: number;
   stop: Stop;
+  stay?: boolean;
+  /** Sunrise at the hotel precedes the first route of the new day. */
+  fromStay?: boolean;
+  overnightTravel?: boolean;
+  explicitMode?: boolean;
   point: Point | null;
   leg?: Leg;
   arrival: number;
@@ -23,6 +28,7 @@ export type Scene = {
   place: Place;
   start: number;
   duration: number;
+  light?: "dusk" | "night" | "dawn" | "overnight";
 };
 export type Film = { places: Place[]; scenes: Scene[]; duration: number; chapters: Place[] };
 export type FilmFrame = {
@@ -35,6 +41,17 @@ export type FilmFrame = {
 const rad = Math.PI / 180;
 export const clamp = (x: number, low = 0, high = 1) => Math.max(low, Math.min(x, high));
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
+/** Entirely a function of the slider, including a paused or reversed seek. */
+export function illumination({ scene, progress }: FilmFrame) {
+  const { light } = scene;
+  if (!light) return { night: 0, warmth: 0, dawn: false };
+  if (light === "night") return { night: 1, warmth: 0, dawn: false };
+  const dawn = light === "dawn" || (light === "overnight" && progress >= .5);
+  const t = light === "overnight" ? Math.min(progress, 1 - progress) * 2
+    : dawn ? 1 - progress : progress;
+  const night = smooth((t - .04) / .86);
+  return { night, warmth: Math.sin(night * Math.PI), dawn };
+}
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const longitudeNear = (x: number, anchor: number) => x + 360 * Math.round((anchor - x) / 360);
 export const between = (a: Point, b: Point, t: number): Point =>
@@ -72,30 +89,50 @@ function measure(points: Point[], mode?: TravelMode, illustration = false): Leg 
 export function buildFilm(doc: Doc, data: PlayTrip): Film {
   const places: Place[] = [], scenes: Scene[] = [], chapters: Place[] = [];
   let duration = 0;
-  function add(kind: Scene["kind"], place: Place, ms: number) {
-    scenes.push({ kind, place, start: duration, duration: ms });
+  function add(kind: Scene["kind"], place: Place, ms: number, light?: Scene["light"]) {
+    scenes.push({ kind, place, start: duration, duration: ms, light });
     duration += ms;
   }
-  doc.days.forEach(({ stops }, day) => {
-    stops.forEach((stop, index) => {
-      const { point, path, mode } = data.days[day].stops[index];
+  doc.days.forEach(({ stops, overnight }, day) => {
+    const visits: Stop[] = [...stops];
+    if (overnight?.kind === "stay" && day + 1 < doc.days.length) {
+      visits.push({ key: "overnight-" + day, name: overnight.name, address: overnight.address });
+    }
+    visits.forEach((stop, index) => {
+      const stay = index === stops.length;
+      const mapped = stay ? data.days[day].stay : data.days[day].stops[index];
+      const { point = null, path, mode } = mapped ?? {};
       const place: Place = { id: places.length, day, index, stop, point, arrival: 0 };
+      if (stay) place.stay = true;
       if (index === 0) chapters.push(place);
       const prev = places[places.length - 1];
-      if (!prev) add("intro", place, 4600);
-      else if (!index) add("chapter", place, 3700);
-      else if (prev.point && point && meters(prev.point, point) > 1) {
+      const nextDay = !!prev && index === 0;
+      const plan = nextDay && !stay && prev.day + 1 === day ? doc.days[prev.day].overnight : undefined;
+      const selectedMode = stay && overnight?.kind === "stay" ? overnight.arrival
+        : plan?.kind === "stay" ? plan.departure : plan?.mode ?? stop.travel?.mode;
+      if (selectedMode) place.explicitMode = true;
+      if (prev?.point && point && (index > 0 || plan) && meters(prev.point, point) > 1) {
         const actual = path && path.length > 1;
-        place.leg = measure(actual ? path : arc(prev.point, point), mode ?? stop.travel?.mode, !actual);
+        place.leg = measure(actual ? path : arc(prev.point, point), mode ?? selectedMode, !actual);
+        if (plan?.kind === "stay") place.fromStay = true;
+        if (plan?.kind === "transit") place.overnightTravel = true;
+      }
+      if (!prev) add("intro", place, 4600);
+      else if (nextDay && !place.overnightTravel) {
+        add("chapter", place, prev.stay ? 3650 : 4450, prev.stay ? "dawn" : "overnight");
+      }
+      if (place.leg) {
         const scale = clamp(Math.log2(place.leg.length / 400), 0, 8);
-        add("move", place, 3500 + Math.round(scale * 690));
+        add("move", place, 3500 + Math.round(scale * 690), stay || place.overnightTravel ? "dusk" : undefined);
+        if (place.overnightTravel) add("chapter", place, 3650, "dawn");
       }
       place.arrival = duration;
       places.push(place);
-      add("stop", place, 2450);
+      add("stop", place, stay ? 3250 : 2450, stay ? place.leg ? "night" : "dusk" : undefined);
     });
   });
-  add("outro", places[places.length - 1], 3900);
+  const last = places[places.length - 1];
+  add("outro", last, 3900, last.stay ? "dawn" : undefined);
   return { places, scenes, chapters, duration };
 }
 

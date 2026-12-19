@@ -11,6 +11,10 @@ describe("the copied format", () => {
       expect(result.trip.cover).toBe("coast");
       expect(result.trip.days.every((day) => day.cover === undefined)).toBe(true);
       expect(result.trip.days).toHaveLength(2);
+      expect(result.trip.days[0].overnight).toEqual({
+        kind: "stay", name: "Casa do Sol", address: "Baixa, Lisbon", arrival: "walk", departure: "train",
+      });
+      expect(result.trip.days[1]).not.toHaveProperty("overnight");
       expect(result.trip.days[0].activities[0]).not.toHaveProperty("travel");
       expect(result.trip.days[0].activities[1]).toMatchObject({
         name: "Walk through Alfama",
@@ -23,6 +27,7 @@ describe("the copied format", () => {
     for (const word of [
       '"title"', '"days"', '"date"', '"cover"', '"activities"', '"name"', '"time"', '"address"', '"notes"',
       '"travel"', '"mode"', '"minutes"', '"km"', '"source"', "YYYY-MM-DD", "HH:MM",
+      '"overnight"', '"kind"', '"stay"', '"transit"', '"arrival"', '"departure"',
     ]) {
       expect(TRIP_FORMAT, word).toContain(word);
     }

@@ -2,7 +2,26 @@ import type { ExpressionSpecification, LayerSpecification, Map as LibreMap, Styl
 
 const source = "atlas";
 
+// Paint expressions let the timeline change the light without swapping the
+// map style, reloading vector tiles or changing the placement of labels.
+function light(day: string, dusk: string, night: string): ExpressionSpecification {
+  return ["interpolate", ["linear"], ["number", ["global-state", "night"], 0],
+    0, day, .3, dusk, 1, night];
+}
+const paper = (day: string): ExpressionSpecification => [
+  "interpolate", ["linear"], ["number", ["global-state", "night"], 0],
+  0, day, .3, "#e8b393", .62, "#765971", 1, "#192942",
+];
+const park = (day: string) => light(day, "#a7aa83", "#123337");
+const water = (day: string) => light(day, "#849fb8", "#06172c");
+const pavement = (day: string) => light(day, "#ffdfb1", "#536585");
+
 function area(layer: string, color: string | ExpressionSpecification): LayerSpecification {
+  if (typeof color === "string") {
+    if (layer === "road_hd" || layer === "walkway") color = pavement(color);
+    else if (["land_cover_grass", "reserve", "national_park", "playing_field", "cemetery"].includes(layer)) color = park(color);
+    else color = paper(color);
+  }
   return {
     id: layer, type: "fill", source, "source-layer": layer,
     filter: ["==", ["geometry-type"], "Polygon"],
@@ -10,7 +29,7 @@ function area(layer: string, color: string | ExpressionSpecification): LayerSpec
   };
 }
 
-function line(layer: string, color: string, width: ExpressionSpecification, suffix = ""): LayerSpecification {
+function line(layer: string, color: ExpressionSpecification, width: ExpressionSpecification, suffix = ""): LayerSpecification {
   return {
     id: layer + "-line" + suffix, type: "line", source, "source-layer": layer,
     filter: ["==", ["geometry-type"], "LineString"],
@@ -32,8 +51,9 @@ function labels(layer: string, size: number, color: string, minzoom: number, onR
       "text-field": ["get", "name"], "text-letter-spacing": size >= 14 ? .06 : .015,
     },
     paint: {
-      "text-color": ["step", ["zoom"], "#f8f8f4", 5.8, color],
-      "text-halo-color": ["step", ["zoom"], "rgba(8,21,32,.48)", 5.8, "rgba(255,254,249,.9)"],
+      "text-color": ["step", ["zoom"], "#f8f8f4", 5.8, light(color, "#604945", "#dce3f5")],
+      "text-halo-color": ["step", ["zoom"], "rgba(8,21,32,.48)", 5.8,
+        light("rgba(255,254,249,.9)", "#eed1b6", "#112238")],
       "text-halo-width": onRoad ? 1.35 : 2, "text-halo-blur": .5,
     },
   };
@@ -48,7 +68,7 @@ function streets(casing: boolean) {
     "match", ["get", "p-entry"], ["controlledAccessHighway", "highway", "majorRoad", "arterialRoad"],
     major + extra, minor + extra,
   ];
-  return roads.map(layer => line(layer, casing ? "#dedcd4" : "#fffefa",
+  return roads.map(layer => line(layer, casing ? light("#dedcd4", "#bd9a88", "#253d59") : pavement("#fffefa"),
     ["interpolate", ["exponential", 1.45], ["zoom"],
       7, casing ? 0 : .8, 10, width(1.8, .75), 13, width(4.6, 1.9), 16, width(13, 6.8), 19, width(55, 28)],
     casing ? "-edge" : ""));
@@ -57,6 +77,8 @@ function streets(casing: boolean) {
 export function tripMapStyle(origin: string): StyleSpecification {
   return {
     version: 8,
+    state: { night: { default: 0 } },
+    transition: { duration: 0 },
     projection: { type: "globe" },
     sky: {
       "sky-color": "#092138", "horizon-color": "#9bd8fc", "fog-color": "#d7e9ee",
@@ -75,10 +97,10 @@ export function tripMapStyle(origin: string): StyleSpecification {
       },
     },
     layers: [
-      { id: "paper", type: "background", paint: { "background-color": "#f5f2e8" } },
+      { id: "paper", type: "background", paint: { "background-color": paper("#f5f2e8") } },
       area("land_cover_urban", "#f1ede6"),
       area("land_cover_grass", "#dceacd"),
-      area("land_cover_forest", ["interpolate", ["linear"], ["zoom"], 1, "#72a486", 7, "#b5d7b7"]),
+      area("land_cover_forest", ["interpolate", ["linear"], ["zoom"], 1, park("#72a486"), 7, park("#b5d7b7")]),
       area("land_cover_snow_and_ice", "#fbfcfb"),
       area("airport", "#e7e6e5"),
       area("national_park", "#bedaaf"),
@@ -90,25 +112,31 @@ export function tripMapStyle(origin: string): StyleSpecification {
       area("school", "#ede6d6"),
       area("hospital", "#f2e2de"),
       area("shopping_region", "#f5e8ce"),
-      area("water_feature", ["interpolate", ["linear"], ["zoom"], 1, "#317cb4", 6, "#98cee9", 12, "#afd9ed"]),
-      line("water_feature", "#acd5e9", ["interpolate", ["linear"], ["zoom"], 10, .8, 16, 5]),
-      line("country_region", "#c4bfb4", ["interpolate", ["linear"], ["zoom"], 1, .65, 9, 1.4]),
-      line("admin_division1", "#dad6ca", ["interpolate", ["linear"], ["zoom"], 5, .4, 11, 1.1]),
+      area("water_feature", ["interpolate", ["linear"], ["zoom"], 1, water("#317cb4"), 6, water("#98cee9"), 12, water("#afd9ed")]),
+      line("water_feature", water("#acd5e9"), ["interpolate", ["linear"], ["zoom"], 10, .8, 16, 5]),
+      line("country_region", light("#c4bfb4", "#ad9284", "#45546c"), ["interpolate", ["linear"], ["zoom"], 1, .65, 9, 1.4]),
+      line("admin_division1", light("#dad6ca", "#c3a18f", "#394762"), ["interpolate", ["linear"], ["zoom"], 5, .4, 11, 1.1]),
       ...["railway", "railway_hd"].map(layer =>
-        line(layer, "#cec9c1", ["interpolate", ["linear"], ["zoom"], 9, .8, 16, 2.5])),
+        line(layer, light("#cec9c1", "#b09482", "#677993"), ["interpolate", ["linear"], ["zoom"], 9, .8, 16, 2.5])),
       ...streets(true),
       area("road_hd", "#fffefa"),
       area("walkway", "#fffaf1"),
       ...streets(false),
+      ...roads.map(layer => ({
+        ...line(layer, light("#ffd79200", "#ffd79224", "#ffd792"),
+          ["interpolate", ["linear"], ["zoom"], 9, .6, 14, 1.3, 18, 3], "-lit"),
+        filter: ["all", ["==", ["geometry-type"], "LineString"],
+          ["in", ["get", "p-entry"], ["literal", ["controlledAccessHighway", "highway", "majorRoad", "arterialRoad"]]]],
+      } as LayerSpecification)),
       ...["walkway", "trail"].map(layer =>
-        line(layer, "#fffdf8", ["interpolate", ["linear"], ["zoom"], 13, .65, 16, 2.75, 19, 7])),
+        line(layer, pavement("#fffdf8"), ["interpolate", ["linear"], ["zoom"], 13, .65, 16, 2.75, 19, 7])),
       // Footprints do not carry heights. A shallow relief adds depth without
       // inventing individual building heights or obscuring the route.
       {
         id: "buildings", type: "fill-extrusion", source, "source-layer": "footprint", minzoom: 15,
         filter: ["==", ["geometry-type"], "Polygon"],
         paint: {
-          "fill-extrusion-color": "#e3e2dd",
+          "fill-extrusion-color": light("#e3e2dd", "#d09985", "#304360"),
           "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 15, 0, 16, 5, 17, 8],
           "fill-extrusion-opacity": .72,
         },

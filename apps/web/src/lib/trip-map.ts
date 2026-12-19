@@ -3,7 +3,7 @@ import { attachAttribution, tripMapStyle } from "./trip-map-style";
 import type { Point } from "./play-trip";
 import { tileQueue, upcomingTiles } from "./trip-tiles";
 import { cameraAt } from "./trip-camera";
-import { clamp, longitudeNear, smooth, type Film, type FilmFrame, type Place } from "./trip-film";
+import { clamp, illumination, longitudeNear, smooth, type Film, type FilmFrame, type Place } from "./trip-film";
 
 // The protocol runs on the main thread and is shared by vector workers.
 addProtocol("tripvector", tileQueue());
@@ -32,6 +32,18 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   ctx.clearRect(0, 0, w, h);
   const { scene: { kind, place }, head, progress: t } = frame;
   if (kind === "intro" && t < .77) return;
+  const { night, dawn, warmth } = illumination(frame);
+  if (warmth > 0) {
+    const haze = ctx.createRadialGradient(w * (dawn ? .84 : .16), 0, 0,
+      w * (dawn ? .84 : .16), 0, Math.max(w, h) * .95);
+    haze.addColorStop(0, dawn ? "#fff5b9b5" : "#ffc06dbc");
+    haze.addColorStop(.44, dawn ? "#ffba872f" : "#ff854e33");
+    haze.addColorStop(1, "#88354e00");
+    ctx.globalAlpha = warmth;
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
   const origin = map.getCenter().lng;
   const globe = map.getZoom() < 7;
   const project = ([x, y]: Point) => {
@@ -49,6 +61,7 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   const trace = (p: Place) => {
     const { leg } = p;
     if (!leg || p.id > place.id) return;
+    if (kind === "chapter" && p === place && place.fromStay) return;
     const moving = p === place && kind === "move" && !!head;
     const count = moving ? frame.segment : leg.points.length;
     const current = p.day === place.day && kind !== "chapter";
@@ -70,11 +83,16 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
     ctx.lineCap = ctx.lineJoin = "round";
     ctx.setLineDash(leg.illustration ? [3, 9] : []);
     ctx.lineWidth = width + 3.5;
-    ctx.strokeStyle = "#fffffff0";
+    ctx.strokeStyle = "rgba(255,255,255," + (.94 - .76 * night) + ")";
     ctx.stroke();
     ctx.lineWidth = width;
-    ctx.strokeStyle = current || overview ? blue : "#7186a599";
+    ctx.strokeStyle = current || overview ? "rgb(" + (19 + night * 63) + "," + (98 + night * 82) + ",255)" : "#7186a599";
+    if (night > .15 && current) {
+      ctx.shadowBlur = 13 * night;
+      ctx.shadowColor = "#419aff";
+    }
     ctx.stroke();
+    ctx.shadowBlur = 0;
     ctx.setLineDash([]);
   };
   for (const p of film.places) trace(p);
@@ -117,6 +135,40 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   ctx.translate(pos.x, pos.y);
   ctx.scale(size, size);
   const pulse = kind === "stop" ? t : 0;
+  if (place.stay && kind === "stop") {
+    // A softly backlit crescent rises from the hotel. Draw it in screen
+    // pixels so the halo stays anchored when panning the paused map.
+    const rise = smooth(t * 3.6);
+    const y = -32 - 15 * rise - 3 * Math.sin(t * Math.PI);
+    dot({ x: 0, y: 0 }, 6, "#fff5cc");
+    dot({ x: 0, y: 0 }, 3, "#ae6c23");
+    ctx.translate(0, y);
+    ctx.scale(.55 + .45 * rise, .55 + .45 * rise);
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, 93);
+    halo.addColorStop(0, "#ffd48873");
+    halo.addColorStop(1, "#ffd48800");
+    ctx.fillStyle = halo;
+    ctx.fillRect(-93, -93, 186, 186);
+    ctx.shadowBlur = 15;
+    ctx.shadowColor = "#ffc061";
+    ctx.fillStyle = "#fff1b7";
+    ctx.fill(new Path2D("M 2 -22 A 22 22 0 1 0 22 1 A 18 18 0 0 1 2 -22 Z"));
+    for (const [x, y, radius] of [[14, -13, 5], [-28, -19, 3], [27, -26, 2.6]]) {
+      const r = radius * (.82 + .18 * Math.cos(t * 10 + x));
+      ctx.beginPath();
+      ctx.moveTo(x, y - r * 1.4);
+      ctx.lineTo(x + r * .3, y - .3 * r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x + r * .3, y + .3 * r);
+      ctx.lineTo(x, y + r * 1.4);
+      ctx.lineTo(x - .3 * r, y + .3 * r);
+      ctx.lineTo(x - r, y);
+      ctx.lineTo(x - .3 * r, y - .3 * r);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   dot({ x: 0, y: 0 }, 15 + 30 * pulse, "rgba(21,96,255," + (.23 * (1 - pulse)) + ")");
   dot({ x: 0, y: 0 }, 7, "white");
   dot({ x: 0, y: 0 }, 4.5, blue);
@@ -164,6 +216,7 @@ export function startMap(surface: Surface, film: Film, first: FilmFrame, onExplo
   const detach = attachAttribution(map, credits);
   if (first.scene.kind === "intro") upcoming.prepare(first.scene.place.point, true);
   let frame = first;
+  let night = 0;
   let started = false;
   let exploring = false;
   let errors = 0;
@@ -182,15 +235,25 @@ export function startMap(surface: Surface, film: Film, first: FilmFrame, onExplo
   map.on("sourcedata", e => {
     if (!started && e.sourceId === "atlas" && e.tile) {
       started = true;
+      // A seek can happen before the first tiles arrive on a slow connection.
+      setLighting(frame);
       onReady();
     }
   });
+  function setLighting(next: FilmFrame) {
+    const light = Math.round(illumination(next).night * 120) / 120;
+    if (light !== night && started) {
+      map.setGlobalStateProperty("night", light);
+      night = light;
+    }
+  }
   function present(next: FilmFrame) {
     if (next.scene !== frame.scene && next.scene.kind === "stop" &&
         next.scene.start === frame.scene.start + frame.scene.duration) {
       upcoming.prepare(film.places[next.scene.place.id + 1]?.point ?? null);
     }
     frame = next;
+    setLighting(frame);
     const shot = camera(frame);
     const bottom = clamp(container.clientHeight * .16, 65, 142);
     const padding = { top: 0, left: 0, bottom, right: 0 };

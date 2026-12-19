@@ -16,6 +16,7 @@ type Props = {
   day: DayDoc;
   highlight?: string;
   index: number;
+  overnight?: React.ReactNode;
   renderExtras: (stop: Stop, next?: Stop) => React.ReactNode;
   focus: FocusRequest | null;
   onFocused: () => void;
@@ -28,6 +29,7 @@ type Props = {
 export function DaySection({
   day,
   index,
+  overnight,
   highlight,
   renderExtras,
   focus,
@@ -94,6 +96,7 @@ export function DaySection({
           onFocused={onFocused}
           onAdd={onAdd}
         />
+        {overnight}
       </section>
     </li>
   );

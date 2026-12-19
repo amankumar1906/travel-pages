@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Map as LibreMap } from "maplibre-gl";
+import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { GET } from "../app/api/trip-map/[...path]/route";
 import { attachAttribution, tripMapStyle } from "./trip-map-style";
 
@@ -25,6 +26,11 @@ afterEach(() => {
 });
 
 describe("Play trip basemap", () => {
+  it("accepts the lighting palette as a single valid style that starts in daylight", () => {
+    const style = tripMapStyle(origin);
+    expect(validateStyleMin(style).map(error => error.message)).toEqual([]);
+    expect(style.state?.night.default).toBe(0);
+  });
   it("uses a same-origin vector source and local text glyphs", () => {
     const style = tripMapStyle(origin);
     expect(style.sources.atlas).toMatchObject({

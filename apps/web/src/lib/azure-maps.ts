@@ -56,7 +56,7 @@ function queryFor(place: Place) {
   return [place.name.trim(), address].filter(Boolean).join(", ");
 }
 
-const area = /^(PopulatedPlace|Neighborhood|AdminDivision|Postcode|PostalCode|Road|Street|City|Country|Continent|Region|Ocean|Sea)/i;
+const area = /^(PopulatedPlace|Municipality|Neighborhood|AdminDivision|Postcode|PostalCode|Road|Street|City|Country|Continent|Region|Ocean|Sea)/i;
 type Lookup = "general" | "landmark" | "intercity";
 
 async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general") {

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { StoredTrip, Thread, Turn } from "@itinerary/schema";
 import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
+import { connections, dismissConnection, type Connection } from "@/lib/connections";
 import { previewChange } from "@/lib/change-preview";
 import {
   activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
@@ -35,6 +36,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   const writing = useRef(false);
   const ready = !shared || shared.ready;
   const findings = activeFindings(doc, thread);
+  const gaps = useMemo(() => connections(doc, thread), [doc, thread]);
   const selected = panel?.key ? findStop(doc, panel.key) : null;
   const locked = task !== null || !ready || conflict;
   const key = selected?.stop.key;
@@ -234,9 +236,10 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     }
   }
 
-  async function discard(item?: Finding) {
+  async function discard(item?: Finding | Connection) {
     if (locked) return;
-    const next = item ? discardFinding(thread, item) : { ...thread, pending: null };
+    const next = !item ? { ...thread, pending: null }
+      : "id" in item ? dismissConnection(thread, item) : discardFinding(thread, item);
     if (await save(next)) {
       setUndo(null);
       if (item) setPanel(current => current && { mode: "review" });
@@ -271,7 +274,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   }
 
   return {
-    thread, panel, draft, stream, task, error, conflict, extras, findings, selected,
+    thread, panel, draft, stream, task, error, conflict, extras, findings, gaps, selected,
     canUndo: Boolean(undo && !undo.review), reviewUndo: undo?.review, locked, shared: Boolean(shared), ready,
     attachment, setAttachment, ask,
     open, close, edited, review, send, discard, approve, revert, cancel, setDraft,

@@ -180,7 +180,7 @@ describe("parseTrip", () => {
       }),
     ).toEqual([
       { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address, notes and travel.' },
-      { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover and activities.' },
+      { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover, activities and overnight.' },
       { path: "currency", message: '"currency" is not a field here. The fields are title, cover and days.' },
     ]);
   });
@@ -233,6 +233,42 @@ describe("parseTrip", () => {
     expect(issuesOf({ title: "x".repeat(LIMITS.title + 1), days: [{ date: "2027-05-15", activities: [] }] })).toEqual([
       { path: "title", message: `The title is longer than ${LIMITS.title} characters.` },
     ]);
+  });
+});
+
+describe("overnights between days", () => {
+  it("keeps only nights between days, trims the place, and never changes the input", () => {
+    const trip = buildTrip("Portugal", "2027-05-15", "2027-05-16");
+    trip.days[0].overnight = { kind: "stay", name: " Casa do Sol ", address: " " };
+    trip.days[1].overnight = { kind: "transit", mode: "flight" };
+    const result = parseTrip(trip);
+    expect(result.ok && result.trip.days[0].overnight).toStrictEqual({ kind: "stay", name: "Casa do Sol" });
+    expect(result.ok && result.trip.days[1]).not.toHaveProperty("overnight");
+    expect(trip.days[1].overnight).toEqual({ kind: "transit", mode: "flight" });
+  });
+
+  it("points to an invalid overnight field on the correct night", () => {
+    const trip = buildTrip("Portugal", "2027-05-15", "2027-05-16");
+    const invalid = [
+      [{ kind: "stay", name: "  " }, "name"],
+      [{ kind: "stay", name: "Inn", address: "y".repeat(LIMITS.address + 1) }, "address"],
+      [{ kind: "stay", name: "Inn", arrival: "zipline" }, "arrival"],
+      [{ kind: "transit", mode: "train", name: "Inn" }, "name"],
+      [{ kind: "transit" }, "mode"],
+    ] as const;
+    for (const [overnight, field] of invalid) {
+      const days = [{ ...trip.days[0], overnight }, trip.days[1]];
+      expect(issuesOf({ ...trip, days })[0].path).toBe("days[0].overnight." + field);
+    }
+  });
+
+  it("preserves accommodation and overnight transport separately from the activities", () => {
+    const trip = buildTrip("Portugal", "2027-05-15", "2027-05-17");
+    trip.days[0].overnight = {
+      kind: "stay", name: "Casa do Sol", address: "Baixa, Lisbon", arrival: "walk", departure: "drive",
+    };
+    trip.days[1].overnight = { kind: "transit", mode: "train" };
+    expect(parseTripJson(JSON.stringify(trip))).toStrictEqual({ ok: true, trip });
   });
 });
 

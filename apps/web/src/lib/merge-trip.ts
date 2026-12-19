@@ -1,4 +1,4 @@
-import { LIMITS, type Activity, type Travel, type Trip } from "@itinerary/schema";
+import { LIMITS, sameOvernight, type Activity, type Travel, type Trip } from "@itinerary/schema";
 
 function sameTravel(a?: Travel, b?: Travel) {
   return a?.mode === b?.mode && a?.minutes === b?.minutes && a?.km === b?.km && a?.source === b?.source;
@@ -20,7 +20,8 @@ const sameOrder = (a: Activity[], b: Activity[]) => sameList(a, b, (left, right)
 
 export function sameDays(a: Trip["days"], b: Trip["days"]) {
   return a.length === b.length && a.every((day, i) => day.date === b[i].date &&
-    day.cover === b[i].cover && sameList(day.activities, b[i].activities));
+    day.cover === b[i].cover && sameOvernight(day.overnight, b[i].overnight) &&
+    sameList(day.activities, b[i].activities));
 }
 
 export function sameTrip(a: Trip, b: Trip) {
@@ -166,6 +167,8 @@ export function mergeTrip(base: Trip, mine: Trip, latest: Trip): { trip: Trip; c
     const label = "Day " + (day + 1);
     const local = mine.days[day].activities, remote = latest.days[day].activities;
     const photo = choose(label + " · Cover", cover, mine.days[day].cover, latest.days[day].cover);
+    const overnight = choose(label + " · Overnight", base.days[day].overnight,
+      mine.days[day].overnight, latest.days[day].overnight, sameOvernight);
     const order = localOrder.has(day) ? local : layouts[day];
     const old = positions(original), left = positions(local), right = positions(remote);
     const activities: Activity[] = [];
@@ -199,7 +202,7 @@ export function mergeTrip(base: Trip, mine: Trip, latest: Trip): { trip: Trip; c
       }
       activities.push(stop);
     }
-    return { date, ...(photo !== undefined && { cover: photo }), activities };
+    return { date, ...(photo !== undefined && { cover: photo }), activities, ...(overnight && { overnight }) };
   });
   return { trip, conflicts: [...conflicts] };
 }

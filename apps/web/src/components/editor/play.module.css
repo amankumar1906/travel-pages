@@ -105,6 +105,13 @@
   overflow: hidden;
 }
 .title[data-end="true"] h2 { font-size: clamp(2.75rem, 4.5vw, 5rem); margin: .3rem auto; }
+.sunrise {
+  display: block;
+  width: clamp(3.7rem, 6.8vw, 5.6rem);
+  margin: 0 auto 1rem;
+  color: #ffeab6;
+  filter: drop-shadow(0 0 14px #ffc466a1);
+}
 .eyebrow { font-size: clamp(.73rem, 1.2vw, .94rem); text-transform: uppercase; letter-spacing: .19em; font-weight: 650; }
 .loading { display: block; margin: 0 auto 1rem; height: 2px; width: 8rem; background: #ffffff36; overflow: hidden; }
 .loading::after { content: ""; display: block; height: 100%; width: 50%; background: white; animation: line 1.35s infinite ease-in-out; }
@@ -139,6 +146,14 @@
 .place { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 1.6rem; max-height: 3.48em; overflow: hidden; font-size: clamp(1.35rem, 1.93vw, 1.9rem); font-weight: 600; letter-spacing: -.045em; line-height: 1.16; margin-block: .18rem; overflow-wrap: anywhere; }
 .place svg { color: #656b76; }
 .address { color: #565d63; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 100%; }
+.player .card[data-night="true"] {
+  color: #fff;
+  background: #101e31ee;
+  border-color: #ffffff38;
+  box-shadow: 0 14px 48px #020c226e;
+}
+.card[data-night="true"] .address, .card[data-night="true"] .place svg { color: #cad5e2; }
+.card[data-night="true"] .detail { color: #ffdc92; }
 .transport {
   position: absolute;
   left: 50%;
@@ -204,6 +219,7 @@
   .player .speed { grid-column: 3; }
 }
 @media (max-height: 580px) {
+  .sunrise { width: 3rem; margin-bottom: .35rem; }
   .player { --bottom: calc(1.15rem + env(safe-area-inset-bottom)); }
   .title h2, .intro h2 { font-size: 3rem; }
   .title[data-end="true"] h2 { font-size: 2rem; }

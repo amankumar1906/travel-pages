@@ -33,6 +33,10 @@ function street(place: Place, center: Point, t: number): Shot {
   return { center, zoom: mix(16.15, 16.53, t), pitch: mix(40, 47, t), bearing: start + t * 7 };
 }
 
+function morning(shot: Shot): Shot {
+  return { ...shot, zoom: 14.12, bearing: shot.bearing + 16, pitch: 18 };
+}
+
 /** During a move, the camera tracks a softened version of the same path as
  * the marker. This preserves sharp corners in the ink without jerking the view. */
 export function cameraAt(film: Film, frame: FilmFrame, width: number, height: number): Shot {
@@ -41,8 +45,10 @@ export function cameraAt(film: Film, frame: FilmFrame, width: number, height: nu
   const previous = film.places[place.id - 1];
   const origin: Point = film.places.find(p => p.point)?.point ?? [0, 20];
   const center = place.point ?? origin;
-  const arrival = street(place, center, 0);
-  const departure = street(previous ?? place, previous?.point ?? center, 1);
+  const target = street(place, center, 0);
+  const start = street(previous ?? place, previous?.point ?? center, 1);
+  const arrival = kind === "move" && place.overnightTravel ? morning(target) : target;
+  const departure = kind === "move" && place.fromStay ? morning(start) : start;
   if (kind === "intro") {
     const f = smooth((t - .13) / .87);
     return {
@@ -61,6 +67,13 @@ export function cameraAt(film: Film, frame: FilmFrame, width: number, height: nu
     return shot;
   }
   if (kind === "chapter") {
+    if (place.fromStay || place.overnightTravel) {
+      // Rise from the roof during the title. The following move picks up
+      // exactly where this camera leaves off, before drawing the new route.
+      const base = place.fromStay ? departure : arrival;
+      const high = morning(base);
+      return place.fromStay ? dissolve(base, high, smooth(t)) : dissolve(high, base, smooth(t));
+    }
     const wide = overview([departure.center, center], width, height);
     const hold = wide.zoom < 7 ? .36 : .22;
     const travel = smooth((t - hold) / (1 - hold * 2));

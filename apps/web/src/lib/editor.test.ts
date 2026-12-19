@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Doc, findStop, fromTrip, insertIndex, reduce, toTrip } from "./editor";
-import { LIMITS, parseTrip, type Trip } from "@itinerary/schema";
+import { buildTrip, LIMITS, parseTrip, type Trip } from "@itinerary/schema";
 import { kyoto } from "./kyoto";
 
 const TRIP: Trip = {
@@ -22,6 +22,52 @@ const names = (doc: Doc, day: number) => doc.days[day].stops.map((stop) => stop.
 const keyOf = (doc: Doc, name: string) =>
   doc.days.flatMap((day) => day.stops).find((stop) => stop.name === name)!.key;
 const fields = (name: string, time = "") => ({ name, time, address: "", notes: "" });
+
+describe("nights on the board", () => {
+  it("can extend or replace an existing run but never overwrites a different plan by applying a range", () => {
+    const trip = buildTrip("Portugal", "2027-05-15", "2027-05-19");
+    trip.days[0].overnight = { kind: "stay", name: "Old Inn", departure: "walk" };
+    trip.days[1].overnight = { kind: "stay", departure: "walk", name: "Old Inn" };
+    trip.days[3].overnight = { kind: "transit", mode: "flight" };
+    const doc = fromTrip(trip);
+    const overnight = { kind: "stay", name: "New Inn" } as const;
+    expect(reduce(doc, { type: "overnight", day: 0, through: 3, overnight })).toBe(doc);
+    const next = reduce(doc, { type: "overnight", day: 0, through: 2, overnight });
+    expect(next.days.map(d => d.overnight)).toEqual([
+      overnight, overnight, overnight, { kind: "transit", mode: "flight" }, undefined,
+    ]);
+    expect(reduce(next, { type: "overnight", day: 0, through: 2, overnight })).toBe(next);
+  });
+
+  it("ignores invalid plans and invalid ranges, including the last day", () => {
+    const doc = fromTrip(TRIP);
+    const overnight = { kind: "stay", name: "Inn" } as const;
+    for (const [day, through] of [[-1, 0], [0, -1], [0, .5], [0, 1], [1, 1]]) {
+      expect(reduce(doc, { type: "overnight", day, through, overnight })).toBe(doc);
+    }
+    expect(reduce(doc, { type: "overnight", day: 0, overnight: { kind: "stay", name: " " } })).toBe(doc);
+    expect(reduce(doc, { type: "overnight", day: 0 })).toBe(doc);
+  });
+
+  it("saves several nights, edits one into a train, and removes one without touching stops or other nights", () => {
+    const trip = buildTrip("Portugal", "2027-05-15", "2027-05-18");
+    trip.days[0].activities.push({ name: "Dinner", time: "19:00" });
+    const stay = { kind: "stay", name: "Inn", address: "Lisbon", arrival: "drive" } as const;
+    const doc = fromTrip(trip);
+    let next = reduce(doc, { type: "overnight", day: 0, through: 2, overnight: stay });
+    expect(next.days.map(d => d.overnight)).toEqual([stay, stay, stay, undefined]);
+    next = reduce(next, { type: "overnight", day: 1, overnight: { kind: "transit", mode: "train" } });
+    next = reduce(next, { type: "overnight", day: 2 });
+    next = reduce(next, { type: "update", key: next.days[0].stops[0].key, patch: { time: "20:00" } });
+    const saved = toTrip(next);
+    expect(saved.days[0].activities).toEqual([{ name: "Dinner", time: "20:00" }]);
+    expect(saved.days.map(d => d.overnight)).toEqual([stay, { kind: "transit", mode: "train" }, undefined, undefined]);
+    expect(saved.days[2]).not.toHaveProperty("overnight");
+    expect(parseTrip(saved)).toEqual({ ok: true, trip: saved });
+    expect(toTrip(fromTrip(saved))).toEqual(saved);
+    expect(toTrip(doc)).toEqual(trip);
+  });
+});
 
 describe("fromTrip and toTrip", () => {
   it("round-trips a trip without leaking editor keys", () => {
