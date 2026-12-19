@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import {
   countDays,
@@ -8,6 +9,8 @@ import {
   MAX_DAYS,
   pluralDays,
 } from "@/lib/dates";
+import { saveDraft } from "@/lib/draft";
+import { buildTrip } from "@/lib/trip";
 import { useHydrated } from "@/lib/useHydrated";
 import styles from "./forms.module.css";
 
@@ -35,11 +38,11 @@ function validate(title: string, start: string, end: string): Errors {
 export function CreateForm() {
   const uid = useId();
   const hydrated = useHydrated();
+  const router = useRouter();
   const [title, setTitle] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [errors, setErrors] = useState<Errors>({});
-  const [ready, setReady] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const startRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLInputElement>(null);
@@ -51,7 +54,6 @@ export function CreateForm() {
       : null;
 
   function clear(field: Field) {
-    setReady(null);
     setErrors((current) => {
       if (!current[field]) return current;
       const next = { ...current };
@@ -68,12 +70,16 @@ export function CreateForm() {
       (field) => found[field],
     );
     if (firstInvalid) {
-      setReady(null);
       const inputs = { title: titleRef, start: startRef, end: endRef };
       inputs[firstInvalid].current?.focus();
       return;
     }
-    setReady(`Ready: ${title.trim()}, ${summary}`);
+    saveDraft(buildTrip(title, start, end));
+    // This page stays mounted while hidden, so leave a clean form behind.
+    setTitle("");
+    setStart("");
+    setEnd("");
+    router.push("/draft");
   }
 
   return (
@@ -179,11 +185,6 @@ export function CreateForm() {
           >
             Create itinerary
           </button>
-          {ready && (
-            <p role="status" className={styles.status}>
-              {ready}
-            </p>
-          )}
         </div>
       </form>
     </section>

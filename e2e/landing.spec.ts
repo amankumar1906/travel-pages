@@ -1,12 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-
-/** The submit buttons stay disabled until the page is interactive. */
-async function openLanding(page: Page) {
-  await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "Create itinerary" }),
-  ).toBeEnabled();
-}
+import { expect, test } from "@playwright/test";
+import { openLanding } from "./helpers";
 
 test.describe("landing page", () => {
   test.beforeEach(async ({ page }) => {

@@ -1,46 +1,37 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
+import { saveDraft } from "@/lib/draft";
+import { parseTripJson } from "@/lib/trip";
 import { useHydrated } from "@/lib/useHydrated";
 import styles from "./forms.module.css";
 
 const PLACEHOLDER = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[{"name":"Lunch","time":"13:00"}]}]}`;
 
-function describeJsonError(error: unknown): string {
-  const detail = error instanceof Error ? error.message : "";
-  return detail
-    ? `This is not valid JSON. ${detail}.`
-    : "This is not valid JSON.";
-}
-
 export function OpenForm() {
   const uid = useId();
   const hydrated = useHydrated();
+  const router = useRouter();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  function fail(message: string) {
-    setReady(null);
-    setError(message);
-    inputRef.current?.focus();
-  }
 
   function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!text.trim()) {
-      fail("Paste the itinerary JSON first.");
+    const result = parseTripJson(text);
+    if (!result.ok) {
+      const [first, ...rest] = result.issues;
+      const more = rest.length ? ` And ${rest.length} more.` : "";
+      setError(`${first.path ? `${first.path}: ` : ""}${first.message}${more}`);
+      inputRef.current?.focus();
       return;
     }
-    try {
-      JSON.parse(text);
-    } catch (caught) {
-      fail(describeJsonError(caught));
-      return;
-    }
+    saveDraft(result.trip);
+    // This page stays mounted while hidden, so leave a clean form behind.
+    setText("");
     setError(null);
-    setReady("Ready: the JSON parses.");
+    router.push("/draft");
   }
 
   return (
@@ -71,7 +62,6 @@ export function OpenForm() {
             onChange={(event) => {
               setText(event.target.value);
               setError(null);
-              setReady(null);
             }}
             aria-invalid={error ? true : undefined}
             aria-describedby={
@@ -96,11 +86,6 @@ export function OpenForm() {
           >
             Open itinerary
           </button>
-          {ready && (
-            <p role="status" className={styles.status}>
-              {ready}
-            </p>
-          )}
         </div>
       </form>
     </section>

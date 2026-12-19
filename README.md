@@ -6,7 +6,7 @@ Built with Next.js (App Router), TypeScript and npm. The app runs locally.
 
 ## Setup
 
-Requires Node.js 20.9 or newer.
+Requires Node.js 22.12 or newer.
 
 ```bash
 npm install
@@ -26,6 +26,9 @@ Then open http://localhost:3000.
 | `npm run build` | Create a production build |
 | `npm start` | Serve the production build |
 | `npm run lint` | Run ESLint |
+| `npm run typecheck` | Generate route types and run the TypeScript compiler |
+| `npm test` | Run the unit tests, then the browser tests |
+| `npm run test:unit` | Run the unit tests for the trip schema, dates and editor model |
 | `npm run test:e2e` | Build, then run the browser tests at a desktop and a phone size |
 
 ## Tests
@@ -37,7 +40,7 @@ npx playwright install chromium
 ```
 
 ```bash
-npm run test:e2e
+npm test
 ```
 
 ## Roadmap

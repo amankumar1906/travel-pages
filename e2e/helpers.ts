@@ -1,0 +1,88 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+/** The handoff example an external agent would send. */
+export const EXAMPLE_JSON = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
+  {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
+]},{"date":"2027-05-16","activities":[]}]}`;
+
+/** Open the landing page and wait until its forms are interactive. */
+export async function openLanding(page: Page) {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Create itinerary" }),
+  ).toBeEnabled();
+}
+
+/** Fill in Create itinerary and wait for the editor. */
+export async function createTrip(page: Page, title: string, start: string, end: string) {
+  await openLanding(page);
+  const form = page.getByRole("region", { name: "Create itinerary" });
+  await form.getByLabel("Trip title").fill(title);
+  await form.getByLabel("Start date").fill(start);
+  await form.getByLabel("End date").fill(end);
+  await form.getByRole("button", { name: "Create itinerary" }).click();
+  await editorReady(page);
+  await expect(titleField(page)).toHaveValue(title);
+}
+
+/** Paste JSON into Open itinerary and wait for the editor. */
+export async function importTrip(page: Page, json: string) {
+  await openLanding(page);
+  const form = page.getByRole("region", { name: "Open itinerary" });
+  await form.getByLabel("Itinerary JSON").fill(json);
+  await form.getByRole("button", { name: "Open itinerary" }).click();
+  await editorReady(page);
+}
+
+/**
+ * Wait until the editor has replaced the landing page.
+ *
+ * The landing page stays in the DOM, hidden, after navigating away. A locator
+ * that resolved to one of its fields before the switch would keep waiting on
+ * that hidden field, so nothing should touch the editor until a day is shown.
+ */
+export async function editorReady(page: Page) {
+  await page.waitForURL((url) => url.pathname !== "/");
+  await expect(day(page, 1)).toBeVisible();
+}
+
+/** The editor's title field. Found by role, which skips the hidden landing form. */
+export function titleField(page: Page): Locator {
+  return page.getByRole("textbox", { name: "Trip title" });
+}
+
+/** One day of the editor, by its position starting at 1. */
+export function day(page: Page, number: number): Locator {
+  return page.getByRole("region", { name: new RegExp(`^Day ${number}\\b`) });
+}
+
+/** The rows of a day, in order. */
+export function stops(dayRegion: Locator): Locator {
+  return dayRegion.getByRole("listitem");
+}
+
+/** One stop row, found by its name. */
+export function stop(dayRegion: Locator, name: string): Locator {
+  return stops(dayRegion).filter({ hasText: name });
+}
+
+/** The button that opens and closes a stop's details. */
+export function toggle(stopRow: Locator): Locator {
+  return stopRow.locator("button[aria-expanded]");
+}
+
+/** Add a stop through a day's form, leaving the form open. */
+export async function addStop(
+  dayRegion: Locator,
+  fields: { name: string; time?: string; address?: string },
+) {
+  const form = dayRegion.getByRole("form", { name: /^Add stop to/ });
+  if (!(await form.isVisible())) {
+    await dayRegion.getByRole("button", { name: /^Add stop to/ }).click();
+  }
+  await form.getByLabel("Name").fill(fields.name);
+  if (fields.time) await form.getByLabel(/^Time/).fill(fields.time);
+  if (fields.address) await form.getByLabel(/^Address/).fill(fields.address);
+  await form.getByRole("button", { name: "Add stop" }).click();
+  await expect(stop(dayRegion, fields.name)).toBeVisible();
+}

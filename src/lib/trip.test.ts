@@ -1,0 +1,218 @@
+import { describe, expect, it } from "vitest";
+import { buildTrip, LIMITS, normalizeTime, parseTrip, parseTripJson } from "./trip";
+
+const EXAMPLE = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
+  {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
+]},{"date":"2027-05-16","activities":[]}]}`;
+
+function issuesOf(value: unknown) {
+  const result = parseTrip(value);
+  if (result.ok) throw new Error("expected the trip to be rejected");
+  return result.issues;
+}
+
+describe("parseTripJson", () => {
+  it("accepts the agent handoff example unchanged", () => {
+    const result = parseTripJson(EXAMPLE);
+    expect(result).toEqual({
+      ok: true,
+      trip: {
+        title: "Lisbon",
+        days: [
+          {
+            date: "2027-05-15",
+            activities: [
+              { name: "Lunch", time: "13:00", address: "Market Hall", notes: "Meet outside" },
+            ],
+          },
+          { date: "2027-05-16", activities: [] },
+        ],
+      },
+    });
+  });
+
+  it("reports text that is not JSON", () => {
+    const result = parseTripJson('{"title":"Lisbon",');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0].path).toBe("");
+      expect(result.issues[0].message).toMatch(/^This is not valid JSON\./);
+    }
+  });
+
+  it("asks for a paste when the text is blank", () => {
+    expect(parseTripJson("  \n")).toEqual({
+      ok: false,
+      issues: [{ path: "", message: "Paste the itinerary JSON first." }],
+    });
+  });
+});
+
+describe("parseTrip", () => {
+  it("keeps days and activities in the order given", () => {
+    const result = parseTrip({
+      title: "Out of order",
+      days: [
+        { date: "2027-05-16", activities: [{ name: "Dinner", time: "20:00" }, { name: "Coffee", time: "08:00" }, { name: "Wander" }] },
+        { date: "2027-05-15", activities: [] },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.trip.days.map((day) => day.date)).toEqual(["2027-05-16", "2027-05-15"]);
+      expect(result.trip.days[0].activities.map((a) => a.name)).toEqual(["Dinner", "Coffee", "Wander"]);
+    }
+  });
+
+  it("treats time, address and notes as optional", () => {
+    const result = parseTrip({
+      title: "Minimal",
+      days: [{ date: "2027-05-15", activities: [{ name: "Walk" }] }],
+    });
+    expect(result).toEqual({
+      ok: true,
+      trip: { title: "Minimal", days: [{ date: "2027-05-15", activities: [{ name: "Walk" }] }] },
+    });
+  });
+
+  it("drops blank and null optional fields and trims text", () => {
+    const result = parseTrip({
+      title: "  Lisbon  ",
+      days: [
+        { date: "2027-05-15", activities: [{ name: " Lunch ", time: null, address: "  ", notes: " Bring cash " }] },
+      ],
+    });
+    expect(result).toEqual({
+      ok: true,
+      trip: {
+        title: "Lisbon",
+        days: [{ date: "2027-05-15", activities: [{ name: "Lunch", notes: "Bring cash" }] }],
+      },
+    });
+  });
+
+  it("normalises loose times to HH:MM", () => {
+    const result = parseTrip({
+      title: "Times",
+      days: [{ date: "2027-05-15", activities: [{ name: "A", time: "9:05" }, { name: "B", time: "13:00:00" }] }],
+    });
+    expect(result.ok && result.trip.days[0].activities.map((a) => a.time)).toEqual(["09:05", "13:00"]);
+  });
+
+  it("points to a missing title", () => {
+    expect(issuesOf({ days: [{ date: "2027-05-15", activities: [] }] })).toEqual([
+      { path: "title", message: "Add a title for the trip." },
+    ]);
+  });
+
+  it("points to an activity without a name", () => {
+    expect(
+      issuesOf({
+        title: "Lisbon",
+        days: [
+          { date: "2027-05-15", activities: [{ name: "Lunch" }] },
+          { date: "2027-05-16", activities: [{ name: "Tram" }, { time: "10:00" }, { name: "  " }] },
+        ],
+      }),
+    ).toEqual([
+      { path: "days[1].activities[1].name", message: "Add a name for this activity." },
+      { path: "days[1].activities[2].name", message: "Add a name for this activity." },
+    ]);
+  });
+
+  it("points to a bad date and a missing date", () => {
+    expect(
+      issuesOf({
+        title: "Lisbon",
+        days: [{ date: "15 May 2027", activities: [] }, { activities: [] }, { date: "2027-02-30", activities: [] }],
+      }),
+    ).toEqual([
+      { path: "days[0].date", message: '"15 May 2027" is not a calendar date. Write it as YYYY-MM-DD, like 2027-05-15.' },
+      { path: "days[1].date", message: "Add a date for this day, written YYYY-MM-DD." },
+      { path: "days[2].date", message: '"2027-02-30" is not a calendar date. Write it as YYYY-MM-DD, like 2027-05-15.' },
+    ]);
+  });
+
+  it("points to a bad time", () => {
+    expect(
+      issuesOf({ title: "Lisbon", days: [{ date: "2027-05-15", activities: [{ name: "Lunch", time: "1pm" }] }] }),
+    ).toEqual([
+      { path: "days[0].activities[0].time", message: '"1pm" is not a time. Use 24-hour HH:MM, like 13:00, or leave it out.' },
+    ]);
+  });
+
+  it("names fields it does not know instead of dropping them", () => {
+    expect(
+      issuesOf({
+        title: "Lisbon",
+        currency: "EUR",
+        days: [{ date: "2027-05-15", stops: [], activities: [{ name: "Lunch", location: "Market Hall" }] }],
+      }),
+    ).toEqual([
+      { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address and notes.' },
+      { path: "days[0].stops", message: '"stops" is not a field here. The fields are date and activities.' },
+      { path: "currency", message: '"currency" is not a field here. The fields are title and days.' },
+    ]);
+  });
+
+  it("requires the days list and at least one day", () => {
+    expect(issuesOf({ title: "Lisbon" })).toEqual([
+      { path: "days", message: 'Add a "days" list with one entry per day.' },
+    ]);
+    expect(issuesOf({ title: "Lisbon", days: [] })).toEqual([
+      { path: "days", message: "Add at least one day." },
+    ]);
+    expect(issuesOf({ title: "Lisbon", days: [{ date: "2027-05-15" }] })).toEqual([
+      { path: "days[0].activities", message: 'Add an "activities" list. Use [] for a day with nothing planned.' },
+    ]);
+  });
+
+  it("rejects values that are not an itinerary object", () => {
+    for (const value of [null, "Lisbon", 42, [{ title: "Lisbon" }]]) {
+      expect(issuesOf(value)).toEqual([
+        { path: "", message: 'The itinerary must be a JSON object with "title" and "days".' },
+      ]);
+    }
+  });
+
+  it("enforces size limits", () => {
+    const tooMany = Array.from({ length: LIMITS.days + 1 }, () => ({ date: "2027-05-15", activities: [] }));
+    expect(issuesOf({ title: "Long", days: tooMany })).toEqual([
+      { path: "days", message: `A trip can hold up to ${LIMITS.days} days.` },
+    ]);
+    expect(issuesOf({ title: "x".repeat(LIMITS.title + 1), days: [{ date: "2027-05-15", activities: [] }] })).toEqual([
+      { path: "title", message: `The title is longer than ${LIMITS.title} characters.` },
+    ]);
+  });
+});
+
+describe("normalizeTime", () => {
+  it("pads hours and drops seconds", () => {
+    expect(normalizeTime("7:30")).toBe("07:30");
+    expect(normalizeTime("23:59:59")).toBe("23:59");
+  });
+
+  it("rejects times outside the clock", () => {
+    for (const value of ["24:00", "12:60", "noon", "1pm", "13.00", ""]) {
+      expect(normalizeTime(value), value).toBeNull();
+    }
+  });
+});
+
+describe("buildTrip", () => {
+  it("makes one empty day per date, both ends included", () => {
+    expect(buildTrip("  Lisbon ", "2027-05-15", "2027-05-17")).toEqual({
+      title: "Lisbon",
+      days: [
+        { date: "2027-05-15", activities: [] },
+        { date: "2027-05-16", activities: [] },
+        { date: "2027-05-17", activities: [] },
+      ],
+    });
+  });
+
+  it("produces a trip the schema accepts", () => {
+    expect(parseTrip(buildTrip("Lisbon", "2027-05-15", "2027-05-16")).ok).toBe(true);
+  });
+});
