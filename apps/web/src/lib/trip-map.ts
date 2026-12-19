@@ -1,9 +1,12 @@
-import { LngLat, Map as MapLibre } from "maplibre-gl";
+import { addProtocol, LngLat, Map as MapLibre } from "maplibre-gl";
 import { attachAttribution, tripMapStyle } from "./trip-map-style";
 import type { Point } from "./play-trip";
+import { tileQueue, upcomingTiles } from "./trip-tiles";
 import { cameraAt } from "./trip-camera";
 import { clamp, longitudeNear, smooth, type Film, type FilmFrame, type Place } from "./trip-film";
 
+// The protocol runs on the main thread and is shared by vector workers.
+addProtocol("tripvector", tileQueue());
 const blue = "#1362ff";
 type Surface = {
   container: HTMLElement;
@@ -144,12 +147,22 @@ export function startMap(surface: Surface, film: Film, first: FilmFrame, onExplo
   onReady: () => void, onFailure: () => void) {
   const { container, credits } = surface;
   const camera = (frame: FilmFrame) => cameraAt(film, frame, container.clientWidth, container.clientHeight);
+  const upcoming = upcomingTiles();
+  const tiles = location.origin + "/api/trip-map/tile/";
   const map = new MapLibre({
     container, style: tripMapStyle(location.origin), ...camera(first),
+    transformRequest: url => {
+      // Let HTTP cache hits bypass the network queue during a fast zoom.
+      const tile = url.slice(tiles.length);
+      if (!url.startsWith(tiles) || upcoming.prepared(tile)) return { url };
+      return { url: "tripvector://" + tile };
+    },
     attributionControl: false, maxPitch: 50, maxZoom: 19, pitchWithRotate: false,
+    cancelPendingTileRequestsWhileZooming: false, maxTileCacheZoomLevels: 12,
     keyboard: false, fadeDuration: 180, canvasContextAttributes: { antialias: true },
   });
   const detach = attachAttribution(map, credits);
+  if (first.scene.kind === "intro") upcoming.prepare(first.scene.place.point, true);
   let frame = first;
   let started = false;
   let exploring = false;
@@ -173,6 +186,10 @@ export function startMap(surface: Surface, film: Film, first: FilmFrame, onExplo
     }
   });
   function present(next: FilmFrame) {
+    if (next.scene !== frame.scene && next.scene.kind === "stop" &&
+        next.scene.start === frame.scene.start + frame.scene.duration) {
+      upcoming.prepare(film.places[next.scene.place.id + 1]?.point ?? null);
+    }
     frame = next;
     const shot = camera(frame);
     const bottom = clamp(container.clientHeight * .16, 65, 142);
@@ -196,6 +213,7 @@ export function startMap(surface: Surface, film: Film, first: FilmFrame, onExplo
     returning: () => !exploring && map.isEasing(),
     destroy() {
       observer.disconnect();
+      upcoming.dispose();
       detach();
       map.remove();
     },
