@@ -13,6 +13,7 @@ test.describe("landing page", () => {
     ]);
     await expect(page.getByRole("button")).toHaveText([
       "Create itinerary",
+      "Copy format",
       "Open itinerary",
     ]);
     await expect(page.getByRole("link")).toHaveCount(0);
@@ -89,7 +90,7 @@ test.describe("landing page", () => {
 
     await input.fill('{"title":"Lisbon",');
     await open.getByRole("button", { name: "Open itinerary" }).click();
-    await expect(open.getByRole("alert")).toContainText("not valid JSON");
+    await expect(open.getByRole("alert")).toContainText("This is not valid JSON.");
     await expect(input).toHaveValue('{"title":"Lisbon",');
     await expect(input).toHaveAttribute("aria-invalid", "true");
   });

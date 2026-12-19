@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { eachDate, isIsoDate, MAX_DAYS } from "./dates.ts";
+import { lineAndColumn, locateJsonError } from "./json-error.ts";
 
 export type Activity = {
   name: string;
@@ -172,6 +173,8 @@ export type TripIssue = {
   /** e.g. `days[0].activities[1].name`. Empty for the document as a whole. */
   path: string;
   message: string;
+  /** For text that is not JSON: the character where parsing stopped, when known. */
+  offset?: number;
 };
 
 export type ParseResult =
@@ -198,26 +201,68 @@ function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
   return path.length === 2 ? "day" : "activity";
 }
 
+// The order fields are written in, so problems can be listed the way the
+// document reads. Fields the schema does not know sort after the ones it does.
+const FIELD_ORDER = ["title", "days", "date", "activities", "name", "time", "address", "notes"];
+
+function rank(part: PropertyKey): number {
+  if (typeof part === "number") return part;
+  const index = FIELD_ORDER.indexOf(String(part));
+  return index === -1 ? FIELD_ORDER.length : index;
+}
+
+function inDocumentOrder(a: ReadonlyArray<PropertyKey>, b: ReadonlyArray<PropertyKey>): number {
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    const difference = rank(a[index]) - rank(b[index]);
+    if (difference !== 0) return difference;
+  }
+  return a.length - b.length;
+}
+
 /** Validate any value as a trip, collecting every problem with its path. */
 export function parseTrip(value: unknown): ParseResult {
   const result = tripSchema.safeParse(value);
   if (result.success) return { ok: true, trip: result.data };
 
-  const issues: TripIssue[] = [];
+  const found: Array<{ path: PropertyKey[]; message: string }> = [];
   for (const issue of result.error.issues) {
     if (issue.code === "unrecognized_keys") {
       const allowed = ALLOWED_KEYS[ownerOf(issue.path)];
       for (const key of issue.keys) {
-        issues.push({
-          path: formatPath([...issue.path, key]),
+        found.push({
+          path: [...issue.path, key],
           message: `"${key}" is not a field here. The fields are ${allowed}.`,
         });
       }
     } else {
-      issues.push({ path: formatPath(issue.path), message: issue.message });
+      found.push({ path: issue.path, message: issue.message });
     }
   }
-  return { ok: false, issues };
+  found.sort((a, b) => inDocumentOrder(a.path, b.path));
+  return {
+    ok: false,
+    issues: found.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
+  };
+}
+
+const FENCE = /^(\s*```[a-zA-Z]*[ \t]*\r?\n)([\s\S]*?)\r?\n?[ \t]*```\s*$/;
+
+/**
+ * Agents often wrap JSON in a Markdown code fence. Returns the JSON inside,
+ * and where it starts in the original text.
+ */
+function unwrapFence(text: string): { json: string; start: number } {
+  const match = FENCE.exec(text);
+  return match ? { json: match[2], start: match[1].length } : { json: text, start: 0 };
+}
+
+/** Describe a JSON syntax fault at `offset` in words a traveller can act on. */
+function describeJsonFault(text: string, offset: number): string {
+  if (offset >= text.trimEnd().length) {
+    return "This is not valid JSON. The text ends before the JSON is complete.";
+  }
+  const { line, column } = lineAndColumn(text, offset);
+  return `This is not valid JSON. Something is wrong at line ${line}, column ${column}, near ${JSON.stringify(text.slice(offset, offset + 12))}.`;
 }
 
 /** Parse pasted text: first as JSON, then as a trip. */
@@ -228,14 +273,19 @@ export function parseTripJson(text: string): ParseResult {
       issues: [{ path: "", message: "Paste the itinerary JSON first." }],
     };
   }
+  const { json, start } = unwrapFence(text);
   let value: unknown;
   try {
-    value = JSON.parse(text);
-  } catch (error) {
-    const detail = error instanceof Error ? ` ${error.message}.` : "";
+    value = JSON.parse(json);
+  } catch {
+    const fault = locateJsonError(json);
+    if (fault === -1) {
+      return { ok: false, issues: [{ path: "", message: "This is not valid JSON." }] };
+    }
+    const offset = start + fault;
     return {
       ok: false,
-      issues: [{ path: "", message: `This is not valid JSON.${detail}` }],
+      issues: [{ path: "", message: describeJsonFault(text, offset), offset }],
     };
   }
   return parseTrip(value);

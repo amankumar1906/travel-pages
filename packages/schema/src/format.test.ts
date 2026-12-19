@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { FORMAT_EXAMPLE, TRIP_FORMAT } from "./format.ts";
+import { parseTripJson } from "./trip.ts";
+
+describe("the copied format", () => {
+  it("contains an example the schema accepts", () => {
+    expect(TRIP_FORMAT).toContain(FORMAT_EXAMPLE);
+    const result = parseTripJson(FORMAT_EXAMPLE);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.trip.days).toHaveLength(2);
+      expect(result.trip.days[0].activities[1]).toEqual({ name: "Walk through Alfama" });
+    }
+  });
+
+  it("names every field and the formats that matter", () => {
+    for (const word of ['"title"', '"days"', '"date"', '"activities"', '"name"', '"time"', '"address"', '"notes"', "YYYY-MM-DD", "HH:MM"]) {
+      expect(TRIP_FORMAT, word).toContain(word);
+    }
+  });
+});

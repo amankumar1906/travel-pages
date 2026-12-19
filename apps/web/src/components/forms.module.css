@@ -69,3 +69,35 @@
     font-size: 1rem;
   }
 }
+
+/* What is wrong with pasted JSON: a summary, then one line per faulty field. */
+
+.problem {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.issues {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.issues li {
+  display: grid;
+  gap: 0.125rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--danger);
+}
+
+.issuePath {
+  font-family: var(--font-code);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}

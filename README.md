@@ -93,6 +93,24 @@ The tests use their own databases, `itinerary_test` and `itinerary_e2e`, which t
 
 Invalid input is answered with `422` and an `issues` list, each naming the faulty field, for example `days[0].activities[1].name`. Nothing is stored.
 
+## Importing from an agent
+
+**Open itinerary** takes pasted JSON. **Copy format**, beside the input, puts instructions on the clipboard that an external agent can follow. The shape:
+
+```json
+{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
+  {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
+]},{"date":"2027-05-16","activities":[]}]}
+```
+
+- `title`, each day's `date` (YYYY-MM-DD) and `activities` list, and each activity's `name` are required.
+- `time` (24-hour HH:MM), `address` and `notes` are optional.
+- Days and activities keep the order they are written in.
+- Fields the schema does not know are rejected by name, not dropped, so nothing an agent wrote is lost without notice.
+- A Markdown code fence around the JSON is accepted.
+
+Invalid input stays in the field. Text that is not JSON gets a line and column, with the cursor placed on the fault. A document with faulty fields gets one line per field, each with its path. Nothing is saved until the whole document is valid.
+
 ## Roadmap
 
 1. **Phase 1 (this MVP)**: create or import a trip, edit days and stops, reopen by URL.

@@ -31,14 +31,43 @@ describe("parseTripJson", () => {
     });
   });
 
-  it("reports text that is not JSON", () => {
+  it("reports text that is not JSON, and where it stops making sense", () => {
     const result = parseTripJson('{"title":"Lisbon",');
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.issues).toHaveLength(1);
       expect(result.issues[0].path).toBe("");
-      expect(result.issues[0].message).toMatch(/^This is not valid JSON\./);
+      expect(result.issues[0].message).toBe(
+        "This is not valid JSON. The text ends before the JSON is complete.",
+      );
+      expect(result.issues[0].offset).toBe(18);
     }
+  });
+
+  it("finds the fault on a later line", () => {
+    const text = '{\n  "title": "Lisbon",\n  "days": [oops]\n}';
+    const result = parseTripJson(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(text.slice(result.issues[0].offset!, result.issues[0].offset! + 4)).toBe("oops");
+      expect(result.issues[0].message).toBe(
+        'This is not valid JSON. Something is wrong at line 3, column 12, near "oops]\\n}".',
+      );
+    }
+  });
+
+  it("accepts JSON inside a Markdown code fence", () => {
+    const fenced = "```json\n" + EXAMPLE + "\n```\n";
+    const result = parseTripJson(fenced);
+    expect(result.ok && result.trip.title).toBe("Lisbon");
+    expect(parseTripJson("```\n" + EXAMPLE + "\n```").ok).toBe(true);
+  });
+
+  it("points into the original text when fenced JSON is broken", () => {
+    const text = '```json\n{"title": nope}\n```';
+    const result = parseTripJson(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(text.slice(result.issues[0].offset!, result.issues[0].offset! + 4)).toBe("nope");
   });
 
   it("asks for a paste when the text is blank", () => {
@@ -153,6 +182,26 @@ describe("parseTrip", () => {
       { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address and notes.' },
       { path: "days[0].stops", message: '"stops" is not a field here. The fields are date and activities.' },
       { path: "currency", message: '"currency" is not a field here. The fields are title and days.' },
+    ]);
+  });
+
+  it("lists problems in the order the document reads", () => {
+    expect(
+      issuesOf({
+        extra: true,
+        days: [
+          { date: "2027-05-15", activities: [{ name: "A", time: "late", notes: 5 }, {}] },
+          { activities: "none" },
+        ],
+      }).map((issue) => issue.path),
+    ).toEqual([
+      "title",
+      "days[0].activities[0].time",
+      "days[0].activities[0].notes",
+      "days[0].activities[1].name",
+      "days[1].date",
+      "days[1].activities",
+      "extra",
     ]);
   });
 

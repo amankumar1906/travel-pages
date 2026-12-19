@@ -5,4 +5,5 @@
  * on what a trip is.
  */
 export * from "./dates.ts";
+export * from "./format.ts";
 export * from "./trip.ts";
