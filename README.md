@@ -10,6 +10,17 @@ The trip has one panoramic cover. Older documents use their first saved day phot
 
 Click a stop to edit its name, time, address and notes in a dialog. Save commits the draft. Escape or Cancel discards it. Each connector between two stops opens travel options. Dragging, deleting or changing a location clears travel details only for broken connections. Undo restores the original stops and travel details. **Export PDF** downloads the current plan as an A4 document in the browser.
 
+## Play trip
+
+Open [the Kyoto example](https://itinerary-web.blackbush-234f04fb.westus3.azurecontainerapps.io/example) and press **Play trip** on the cover. Drag the time slider, change speed, pick a day, or pause and explore the map. Select the current stop card to return to it on the board. Escape closes the player. With reduced motion enabled playback starts paused at the first stop.
+
+This is a private preview of the board as you opened it. Your group can keep editing. The board catches up after you close the player. Playback never writes to the trip or chat. The browser loads MapLibre on demand and sends one request to `POST /api/play-trip` containing stop names, addresses and incoming travel modes. Notes, trip ID, photos and conversations stay out of the request. Preview up to 60 stops and 31 days per trip.
+
+- Solid blue follows a walking or driving path. When a mode is missing the player suggests walking for short distances or driving for longer ones. It leaves the saved mode alone. Paths can start or end at a nearby street entrance.
+- Dots indicate an illustrative connection, including flights, trains, transit and legs with no verified route. Missing locations keep their place in the stop sequence without a pin. If WebGL or map data is unavailable you can still step through the stops.
+- The web server handles Azure Maps geocoding, route geometry, map tiles and attribution using `AZURE_MAPS_KEY`. In central Kyoto a local pedestrian graph fills gaps in Azure coverage. It uses A* to find a short path along mapped streets and trails. [Data, license and limitations](apps/web/public/data/kyoto.txt) · [Rebuild the graph](tools/build-kyoto.py). This preview cannot verify opening hours, restrictions or closures.
+- An elapsed-time timeline drives the camera and draws the route on a canvas using the current map projection. The marker follows cumulative distance so extra points on a bend do not change its speed. Pause, seeking and replay reuse the same in-memory path. No timer fetches itinerary data.
+
 ## Plan with Travelbot
 
 Choose **Create itinerary → Plan with Travelbot**. Describe the destination, dates and anything that matters to you. Travelbot asks for missing details. Confirm the summary with **Build itinerary** or send a correction before generating. The summary and original conversation carry over to the saved trip.

@@ -21,8 +21,8 @@ import {
   type StopFields,
   toTrip,
 } from "@/lib/editor";
-import { CalendarDays, Image as ImageIcon } from "lucide-react";
-import { Postmark } from "@/components/Postmark";
+import { CalendarDays, Image as ImageIcon, Play } from "lucide-react";
+import dynamic from "next/dynamic";
 import { EditorTools } from "./EditorTools";
 import { TravelLeg } from "./TravelLeg";
 import type { SharedPlan } from "./useAutosave";
@@ -37,6 +37,8 @@ import { DaySection, type FocusRequest } from "./DaySection";
 import { EditorFrame } from "./EditorFrame";
 import { Close } from "./icons";
 import styles from "./editor.module.css";
+
+const PlayTrip = dynamic(() => import("./PlayTrip"), { ssr: false });
 
 type Props = {
   initialTrip: Trip;
@@ -68,6 +70,7 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
     discussion.edited(action.type !== "title" && action.type !== "cover");
     setDoc(current => reduce(current, action));
   }
+  const [playback, setPlayback] = useState<{ doc: Doc; bounds: DOMRect }>();
   const [picking, setPicking] = useState(false);
   // A legacy trip keeps its day photos. Use the first one until a trip cover is chosen.
   const legacyCover = doc.days.find(day => day.cover !== undefined)?.cover;
@@ -117,7 +120,7 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
     return () => clearTimeout(timeout);
   }, [undo]);
 
-  const clearFocus = useCallback(() => setFocus(null), []);
+  const clearFocus = useCallback(() => setFocus(null), [setFocus]);
 
   const dayLabels = doc.days.map(
     (day, index) => `Day ${index + 1} · ${formatDay(day.date)}`,
@@ -196,7 +199,16 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
     } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
       <header className={styles.cover} data-live="cover" data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
-        {cover === "kiyomizu" && <Postmark className={styles.stamp} />}
+        {doc.days.some(day => day.stops.length > 0) && (
+          <button type="button" aria-haspopup="dialog" className={styles.launchTrip}
+            onClick={event => {
+              // WebKit doesn't focus a tapped button. Give the dialog a return target.
+              event.currentTarget.focus({ preventScroll: true });
+              setPlayback({ doc, bounds: event.currentTarget.parentElement!.getBoundingClientRect() });
+            }}>
+            <Play size={14} fill="currentColor" /> Play trip
+          </button>
+        )}
         <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}>
           <ImageIcon size={16} /><span>Change cover</span>
         </button>
@@ -268,6 +280,13 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
         ))}
       </Board>
       <ReviewDock doc={doc} chat={discussion} />
+      {playback && <PlayTrip {...playback} cover={cover} onExit={key => {
+        setPlayback(undefined);
+        if (key && findStop(doc, key)) {
+          setHighlight(key);
+          setFocus({ kind: "stop", key, target: "toggle" });
+        }
+      }} />}
       {picking && (
         <CoverPicker
           selected={cover}

@@ -1,6 +1,7 @@
 import { env } from "node:process";
 import { z } from "zod";
 import type { Travel } from "@itinerary/schema";
+import type { Point } from "./play-trip";
 
 type Place = { name: string; address?: string };
 type Forecast = { day: number; location: string; forecast: string };
@@ -28,7 +29,9 @@ async function request(
   }
 }
 
-const point = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
+const longitude = z.number().min(-180).max(180);
+const latitude = z.number().min(-90).max(90);
+const point = z.tuple([longitude, latitude]);
 const geocodes = z.object({
   features: z.array(z.object({
     geometry: z.object({ type: z.literal("Point"), coordinates: point }),
@@ -53,14 +56,33 @@ function queryFor(place: Place) {
   return [place.name.trim(), address].filter(Boolean).join(", ");
 }
 
-async function geocode(query: string, signal: AbortSignal) {
+const area = /^(PopulatedPlace|Neighborhood|AdminDivision|Postcode|PostalCode|Road|Street|City|Country|Continent|Region|Ocean|Sea)/i;
+type Lookup = "general" | "landmark" | "intercity";
+
+async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general") {
   if (!query) return null;
   const result = geocodes.safeParse(await request("geocode", {
     "api-version": "2026-01-01", query, top: "4",
   }, signal));
   if (!result.success) return null;
-  const [best, ...others] = result.data.features;
-  if (!best || best.properties.confidence !== "High") return null;
+  const candidates = result.data.features;
+  const initial = candidates[0]?.properties;
+  // A city alone is useful for intercity connections. A city alongside a
+  // landmark is context, not a second pin. Never substitute it for a POI.
+  const city = lookup === "intercity" && initial?.type === "PopulatedPlace" &&
+    initial.address?.formattedAddress?.split(",")[0].toLowerCase() ===
+      query.split(",")[0].toLowerCase().replace(/ city$/, "");
+  // Don't promote an unrelated POI just because the first match is a neighbourhood.
+  if (lookup !== "general" && !city && initial && area.test(initial.type)) return null;
+  const [best, ...others] = lookup === "general" ? candidates : candidates.filter(({ properties: p }) =>
+    city ? p.type === "PopulatedPlace" : !area.test(p.type));
+  if (!best) return null;
+  // Azure assigns medium confidence to IATA codes such as LAX. Accept only
+  // one matching airport, not arbitrary lower-confidence place names.
+  const airport = lookup === "intercity" && /^[A-Z]{3}$/.test(query) &&
+    best.properties.type === "Airport" && best.properties.confidence === "Medium" &&
+    !others.some(h => h.properties.type === "Airport");
+  if (!airport && best.properties.confidence !== "High") return null;
   const { address, type, matchCodes } = best.properties;
   if (matchCodes?.some(code => code !== "Good")) return null;
   const [lon, lat] = best.geometry.coordinates;
@@ -73,6 +95,10 @@ async function geocode(query: string, signal: AbortSignal) {
     if (x === lon && y === lat) return false;
     const other = hit.properties.address?.formattedAddress?.split(",")[0]?.toLowerCase();
     const distanceKm = 111 * Math.hypot(y - lat, (x - lon) * Math.cos(lat * Math.PI / 180));
+    if (lookup !== "general" && distanceKm < .15 && other && other === label) return false;
+    if (lookup !== "general" && type === "Park" && hit.properties.type === "PointOfInterest" &&
+      distanceKm < 3 && label && other === label &&
+      address?.locality && address.locality === hit.properties.address?.locality) return false;
     return hit.properties.type !== type || distanceKm > .4 || !other || !label ||
       !(label === other || label.startsWith(other + " ") || other.startsWith(label + " "));
   })) return null;
@@ -80,10 +106,8 @@ async function geocode(query: string, signal: AbortSignal) {
   const location = address?.locality
     ? [address.locality, address.countryRegion?.name].filter(Boolean).join(", ")
     : address?.formattedAddress;
-  return { lon, lat, type, location };
+  return { lon, lat, type, location, city: address?.locality && location };
 }
-
-const area = /^(PopulatedPlace|Neighborhood|AdminDivision|Postcode|PostalCode|Road|Street|City)/i;
 
 async function waypoint(place: Place, signal: AbortSignal) {
   const query = queryFor(place);
@@ -93,6 +117,97 @@ async function waypoint(place: Place, signal: AbortSignal) {
   // "Paris, France" identifies the city, so try the landmark with that context.
   const named = await geocode(place.name.trim() + ", " + query, signal);
   return named && !area.test(named.type) ? named : null;
+}
+
+const places = z.object({
+  results: z.array(z.object({
+    poi: z.object({ name: z.string() }),
+    address: z.object({ municipality: z.string().optional(), country: z.string().optional() }),
+    position: z.object({ lat: latitude, lon: longitude }),
+  })),
+});
+
+function normalized(s: string) {
+  return s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+// Search can resolve named businesses that geocoding doesn't know. It also
+// returns fuzzy guesses worldwide, so require a name *and* municipality match.
+async function findPoi(name: string, context: string, signal: AbortSignal) {
+  const result = places.safeParse(await request("search/poi/json", {
+    "api-version": "1.0", query: name + ", " + context, limit: "5",
+  }, signal));
+  if (!result.success || signal.aborted) return null;
+  const cities = context.split(",").map(normalized);
+  const exact = normalized(name);
+  const [hit, ...other] = result.data.results.filter(r =>
+    r.address.municipality && cities.includes(normalized(r.address.municipality)) && normalized(r.poi.name) === exact);
+  if (!hit) return null;
+  const { lon, lat } = hit.position;
+  if (other.some(r => Math.hypot(lon - r.position.lon, lat - r.position.lat) > .004)) return null;
+  const city = [hit.address.municipality, hit.address.country].filter(Boolean).join(", ");
+  return { point: [lon, lat] as Point, city, cityOnly: false };
+}
+
+/** Prefer a numbered address, then the landmark with city context. A street
+ * without a number can be kilometres long. Never route to a city centre. */
+export async function mapWaypoint(place: Place, allowCity: boolean, signal: AbortSignal, hint?: string) {
+  const { name, address = "" } = place;
+  const parts = address.split(",").map(s => s.trim());
+  const context = parts.slice(-2).join(", ") || hint || "";
+  const named = [name, context].filter(Boolean).join(", ");
+  const queries = /\d/.test(parts[0]) ? [address, named] : [named, address];
+  for (const query of new Set(queries)) {
+    if (!query || signal.aborted) continue;
+    const match = await geocode(query, signal, allowCity ? "intercity" : "landmark");
+    if (match) return {
+      point: [match.lon, match.lat] as Point, city: match.city, cityOnly: match.type === "PopulatedPlace",
+    };
+  }
+  return context && !signal.aborted ? findPoi(name, context, signal) : null;
+}
+
+function directions(
+  a: Point, b: Point, mode: "walk" | "drive", option: "routePath" | "routeSummary", signal: AbortSignal,
+) {
+  return request("route/directions", { "api-version": "2025-01-01" }, signal, {
+    type: "FeatureCollection",
+    travelMode: mode === "walk" ? "walking" : "driving",
+    routeOutputOptions: [option],
+    features: [a, b].map((coordinates, pointIndex) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates },
+      properties: { pointIndex, pointType: "waypoint" },
+    })),
+  });
+}
+
+const routePaths = z.object({
+  features: z.array(z.object({ properties: z.object({ type: z.string() }), geometry: z.unknown() })),
+});
+const line = z.array(point).min(2);
+const geometry = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("MultiLineString"), coordinates: z.array(line).min(1) }),
+  z.object({ type: z.literal("LineString"), coordinates: line }),
+]);
+
+/** Request just the path. A gap between parts must never render as an invented road. */
+export async function mapPath(
+  a: Point, b: Point, mode: "walk" | "drive", signal: AbortSignal,
+): Promise<Point[] | null> {
+  const result = routePaths.safeParse(await directions(a, b, mode, "routePath", signal));
+  if (!result.success || signal.aborted) return null;
+  const feature = result.data.features.find(f => f.properties.type === "RoutePath");
+  const parsed = geometry.safeParse(feature?.geometry);
+  if (!parsed.success) return null;
+  if (parsed.data.type === "LineString") return parsed.data.coordinates;
+  const [path, ...parts] = parsed.data.coordinates;
+  for (const part of parts) {
+    const last = path.at(-1)!;
+    if (last[0] !== part[0][0] || last[1] !== part[0][1]) return null;
+    for (let i = 1; i < part.length; i++) path.push(part[i]);
+  }
+  return path;
 }
 
 const routes = z.object({
@@ -113,16 +228,7 @@ export async function routeTravel(
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
   const [a, b] = await Promise.all([waypoint(from, deadline), waypoint(to, deadline)]);
   if (!a || !b || (a.lon === b.lon && a.lat === b.lat)) return null;
-  const data = await request("route/directions", { "api-version": "2025-01-01" }, deadline, {
-    type: "FeatureCollection",
-    travelMode: mode === "walk" ? "walking" : "driving",
-    routeOutputOptions: ["routeSummary"],
-    features: [a, b].map(({ lon, lat }, pointIndex) => ({
-      type: "Feature",
-      geometry: { type: "Point", coordinates: [lon, lat] },
-      properties: { pointIndex, pointType: "waypoint" },
-    })),
-  });
+  const data = await directions([a.lon, a.lat], [b.lon, b.lat], mode, "routeSummary", deadline);
   const parsed = routes.safeParse(data);
   if (!parsed.success || deadline.aborted) return null;
   const path = parsed.data.features.find(f => f.properties.type === "RoutePath")?.properties;

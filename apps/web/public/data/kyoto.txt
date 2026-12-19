@@ -1,0 +1,30 @@
+Kyoto walking routes and places
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+
+Both derived databases are available under the Open Data Commons Open
+Database License (ODbL) version 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Download the complete databases from the same Travel Pages host.
+/data/kyoto-walk.json.gz
+/data/kyoto-places.json
+
+Snapshot dated 2026-12-18, retrieved through the Asian Overpass service
+https://ovp.dresel.systems/api-as/interpreter
+
+The walking network covers central Kyoto and Arashiyama. It is built from
+street and path geometry, excluding areas, explicitly restricted access,
+foot restrictions and one-way foot paths. The data retains the largest
+connected network. Each node i has a longitude and latitude pair in xy at
+indices 2i and 2i + 1, in millionths of a degree. Each degree[i] is the number
+of consecutive entries in links for node i. Add i to each entry for a
+neighbor's node index.
+
+The place index contains normalized OpenStreetMap names and selected
+alternative spellings mapped to longitude and latitude in degrees. For
+larger sites these can be entrances or representative points.
+
+The Play Trip preview follows mapped paths for planning purposes. It does
+not check for temporary closures, opening hours, stairs, accessible routes,
+admission requirements or other restrictions on the ground.

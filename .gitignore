@@ -35,3 +35,6 @@ coverage/
 .DS_Store
 npm-debug.log*
 .vercel
+
+# Public ODbL extracts for Play trip
+!apps/web/public/data/

@@ -1,0 +1,139 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { andSaved, day, editStop, importTrip, stop, toggle, tripId } from "./helpers";
+
+const start = { name: "Riverside", address: "Ribeira, Porto" };
+const finish = { name: "Cathedral", address: "Terreiro da Sé, Porto" };
+const picnic = { name: "Picnic", address: "Our favourite bench" };
+const trip = JSON.stringify({
+  title: "Two days in Porto",
+  days: [
+    { date: "2027-05-15", activities: [
+      { ...start, time: "09:00", notes: "Private reservation number" },
+      { ...finish, time: "11:30", travel: { mode: "walk", minutes: 12 } },
+    ] },
+    { date: "2027-05-16", activities: [picnic] },
+  ],
+});
+
+const a = [-8.6121, 41.1406];
+const b = [-8.611, 41.1427];
+const routeData = {
+  days: [
+    { stops: [
+      { point: a, path: null },
+      { point: b, path: [a, [-8.6115, 41.141], [-8.6117, 41.142], b], mode: "walk" },
+    ] },
+    { stops: [{ point: null, path: null }] },
+  ],
+};
+
+const button = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
+const progress = (dialog: Locator) => dialog.getByRole("slider", { name: "Trip progress" });
+
+async function openPlayer(page: Page) {
+  await button(page, "Play trip").click();
+  const player = page.getByRole("dialog", { name: "Play trip", exact: true });
+  await expect(player).toBeVisible();
+  return player;
+}
+
+test.beforeEach(async ({ page }) => {
+  // Keep playback independent of external tile services and GPU availability.
+  await page.route("**/api/trip-map/**", route => route.fulfill({ status: 204 }));
+});
+
+test("plays, pauses, seeks and replays with a single route request and no edits", async ({ page }) => {
+  const requests: unknown[] = [];
+  await page.route("**/api/play-trip", route => {
+    const request = route.request();
+    requests.push({ method: request.method(), body: request.postDataJSON() });
+    return route.fulfill({ json: routeData });
+  });
+  await importTrip(page, trip);
+  expect(requests).toEqual([]);
+  const url = "/api/trips/" + tripId(page);
+  const before = await (await page.request.get(url)).json();
+
+  const player = await openPlayer(page);
+  await expect(button(player, "Pause")).toBeVisible();
+  const position = await progress(player).inputValue();
+  await expect(progress(player)).not.toHaveValue(position);
+  await player.press("Space");
+  await expect(button(player, "Play")).toBeVisible();
+  const speed = player.getByRole("button", { name: /^Playback speed/ });
+  await speed.click();
+  await expect(speed).toContainText("1.5");
+  await progress(player).press("End");
+  await button(player, "Replay").click();
+  await expect(button(player, "Pause")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(player).toBeHidden();
+  await expect(button(page, "Play trip")).toBeFocused();
+
+  expect(requests).toEqual([{ method: "POST", body: {
+    days: [
+      { stops: [start, { ...finish, mode: "walk" }] },
+      { stops: [picnic] },
+    ],
+  } }]);
+  expect(await (await page.request.get(url)).json()).toEqual(before);
+});
+
+test("reduced motion starts paused and a stop without coordinates still links back to its card", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/play-trip", route => route.fulfill({ json: routeData }));
+  await importTrip(page, trip);
+  const player = await openPlayer(page);
+  await expect(button(player, "Play")).toBeVisible();
+  await button(player, "Day 2").click();
+  await player.getByRole("button", { name: /Picnic.*Show on board/ }).click();
+  await expect(player).toBeHidden();
+  await expect(toggle(stop(day(page, 2), "Picnic"))).toBeInViewport();
+  await expect(page.getByRole("dialog", { name: "Edit stop" })).toBeHidden();
+});
+
+test("a failed route request can be retried and playback closed without leaving the board", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/play-trip", route => ++attempts === 1
+    ? route.fulfill({ status: 503, json: { error: "Maps unavailable" } })
+    : route.fulfill({ json: routeData }));
+  await importTrip(page, trip);
+  const player = await openPlayer(page);
+  await button(player, "Try again").click();
+  await expect(progress(player)).toBeVisible();
+  expect(attempts).toBe(2);
+  await button(player, "Close trip").click();
+  await expect(player).toBeHidden();
+  await expect(day(page, 1)).toBeVisible();
+});
+
+test("an empty itinerary has no playback action", async ({ page }) => {
+  await importTrip(page, JSON.stringify({
+    title: "Unplanned trip",
+    days: [{ date: "2027-05-15", activities: [] }],
+  }));
+  await expect(button(page, "Play trip")).toBeHidden();
+});
+
+
+test("a shared board catches up after a private preview without changing the scene", async ({ page, browser }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/play-trip", route => route.fulfill({ json: routeData }));
+  await importTrip(page, trip);
+  const peer = await browser.newPage();
+  try {
+    await peer.goto(page.url());
+    await expect(button(page, "Trip chat")).toHaveAttribute("data-peer-count", "2");
+    const player = await openPlayer(page);
+    const card = player.getByRole("button", { name: /Riverside.*Show on board/ });
+    await expect(card).toContainText("09:00");
+    const dialog = await editStop(stop(day(peer, 1), start.name));
+    await dialog.getByLabel(/^Time/).fill("10:45");
+    await andSaved(peer, () => button(dialog, "Save changes").click());
+    await expect(card).toContainText("09:00");
+    await button(player, "Close trip").click();
+    await expect(toggle(stop(day(page, 1), start.name))).toContainText("10:45");
+  } finally {
+    await peer.close();
+  }
+});
