@@ -42,8 +42,39 @@ export async function importTrip(page: Page, json: string) {
  * that hidden field, so nothing should touch the editor until a day is shown.
  */
 export async function editorReady(page: Page) {
-  await page.waitForURL((url) => url.pathname !== "/");
+  await page.waitForURL(/\/i\/[0-9a-f-]{36}$/);
   await expect(day(page, 1)).toBeVisible();
+}
+
+/** The save state in the editor's top bar: Saved, Saving… or Not saved. */
+export function saveStatus(page: Page): Locator {
+  return page.locator("header [data-state]").filter({ visible: true });
+}
+
+/** The band that appears under the top bar while a save is failing. */
+export function saveFailure(page: Page): Locator {
+  // Next.js keeps its own route announcer in the page as a second alert.
+  return page.getByRole("alert").filter({ hasText: "Changes are not saved." });
+}
+
+/** Run an edit, then wait until autosave has stored it. */
+export async function andSaved(page: Page, edit: () => Promise<unknown>) {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().includes("/api/trips/") &&
+      response.ok(),
+  );
+  await edit();
+  await saved;
+  await expect(saveStatus(page)).toHaveText("Saved");
+}
+
+/** The id in an itinerary URL. */
+export function tripId(page: Page): string {
+  const match = /\/i\/([0-9a-f-]{36})$/.exec(new URL(page.url()).pathname);
+  if (!match) throw new Error(`Not an itinerary URL: ${page.url()}`);
+  return match[1];
 }
 
 /** The editor's title field. Found by role, which skips the hidden landing form. */

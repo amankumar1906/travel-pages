@@ -1,0 +1,24 @@
+# Local PostgreSQL for development and tests.
+#
+#   npm run db:up     start it and wait until it accepts connections
+#   npm run db:down   stop it (the data volume is kept)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: itinerary
+      POSTGRES_PASSWORD: itinerary
+      POSTGRES_DB: itinerary
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/10-test-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username itinerary --dbname itinerary"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

@@ -1,29 +1,50 @@
 import { defineConfig, devices } from "@playwright/test";
+import { API_PORT, API_URL, E2E_DATABASE_URL, WEB_PORT, WEB_URL } from "./e2e/env";
 
-const PORT = Number(process.env.E2E_PORT ?? 3210);
-const baseURL = `http://127.0.0.1:${PORT}`;
+const reuseExistingServer = !process.env.CI;
 
 export default defineConfig({
   testDir: "./e2e",
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   reporter: "list",
   use: {
-    baseURL,
+    baseURL: WEB_URL,
     trace: "off",
   },
-  // Every spec runs twice: once at a desktop size and once as a phone.
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "phone", use: { ...devices["Pixel 7"] } },
+    // Every UI spec runs twice: once at a desktop size and once as a phone.
+    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /restart\.spec/ },
+    { name: "phone", use: { ...devices["Pixel 7"] }, testIgnore: /restart\.spec/ },
+    // Starts and stops its own servers, so it runs once, on its own ports.
+    { name: "restart", use: { ...devices["Desktop Chrome"] }, testMatch: /restart\.spec/ },
   ],
-  webServer: {
-    command: `npm run build && npm run start -- --port ${PORT}`,
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 240_000,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  // The real stack: the API service on PostgreSQL, and the web app in front of it.
+  webServer: [
+    {
+      command: "npm run start --workspace @itinerary/api",
+      url: `${API_URL}/readyz`,
+      env: {
+        DATABASE_URL: E2E_DATABASE_URL,
+        HOST: "127.0.0.1",
+        PORT: String(API_PORT),
+        LOG_LEVEL: "warn",
+      },
+      reuseExistingServer,
+      timeout: 60_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      command: `npm run build --workspace @itinerary/web && npm run start --workspace @itinerary/web -- --port ${WEB_PORT}`,
+      url: WEB_URL,
+      env: { API_URL },
+      reuseExistingServer,
+      timeout: 240_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  ],
 });

@@ -2,38 +2,64 @@
 
 A standalone itinerary editor. A traveller creates a trip, or pastes JSON produced by an external agent, edits the day-by-day plan and reopens it later at the same URL.
 
-Built with Next.js (App Router), TypeScript and npm. The app runs locally.
+## Architecture
+
+```
+browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶  PostgreSQL 16
+            apps/web, :3000         apps/api, :4000             one JSONB document
+            UI + /api/trips proxy   validation + storage        per trip
+                     └──────── packages/schema ────────┘
+                       one zod schema, used by both
+```
+
+| Part | What it does |
+| --- | --- |
+| [apps/web](apps/web) | Next.js App Router frontend. Holds no data. Forwards `/api/trips` to the API service, so the browser talks to one origin and the API can stay private. |
+| [apps/api](apps/api) | Standalone HTTP service. Validates every document, stores it in PostgreSQL, runs its own SQL migrations and exposes health checks. |
+| [packages/schema](packages/schema) | The trip type and the single schema that validates it, in the browser and on the server. |
 
 ## Setup
 
-Requires Node.js 22.12 or newer.
+Requires Node.js 22.18 or newer and a PostgreSQL 16 database. The compose file provides one through Docker.
 
 ```bash
 npm install
 ```
 
 ```bash
+npm run db:up
+```
+
+```bash
+cp apps/api/.env.example apps/api/.env
+```
+
+```bash
 npm run dev
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. `npm run dev` starts the API on port 4000 and the web app on port 3000. The API applies its migrations when it starts.
+
+Without Docker, point `DATABASE_URL` in `apps/api/.env` at any PostgreSQL 16 database.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the development server |
-| `npm run build` | Create a production build |
-| `npm start` | Serve the production build |
-| `npm run lint` | Run ESLint |
-| `npm run typecheck` | Generate route types and run the TypeScript compiler |
-| `npm test` | Run the unit tests, then the browser tests |
-| `npm run test:unit` | Run the unit tests for the trip schema, dates and editor model |
-| `npm run test:e2e` | Build, then run the browser tests at a desktop and a phone size |
+| `npm run dev` | Start the API service and the web app together |
+| `npm run db:up` / `npm run db:down` | Start or stop the local PostgreSQL container |
+| `npm run db:migrate` | Apply pending SQL migrations without starting the API |
+| `npm run build` | Create a production build of the web app |
+| `npm run lint` | Run ESLint on the web app |
+| `npm run typecheck` | Type-check every package and the browser tests |
+| `npm test` | Run all three test suites below |
+| `npm run test:unit` | Unit tests for the schema, dates, editor model and autosave |
+| `npm run test:api` | API tests against a real PostgreSQL database |
+| `npm run test:e2e` | Browser tests against the real API and database, at a desktop and a phone size |
 
 ## Tests
 
-The browser tests use Playwright with Chromium. Install the browser once:
+The API and browser tests need the compose database running (`npm run db:up`). The browser tests use Playwright with Chromium. Install the browser once:
 
 ```bash
 npx playwright install chromium
@@ -42,6 +68,30 @@ npx playwright install chromium
 ```bash
 npm test
 ```
+
+The tests use their own databases, `itinerary_test` and `itinerary_e2e`, which the compose file creates. Set `TEST_DATABASE_URL` or `E2E_DATABASE_URL` to use databases elsewhere.
+
+## Configuration
+
+| Variable | Used by | Default | Meaning |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | API | none, required | PostgreSQL connection string |
+| `DATABASE_SSL` | API | `disable` | Set to `require` for managed databases such as Azure Database for PostgreSQL |
+| `HOST`, `PORT` | API | `127.0.0.1`, `4000` | Where the API listens |
+| `MIGRATE_ON_START` | API | `true` | Apply pending migrations before listening |
+| `LOG_LEVEL` | API | `info` | Log verbosity |
+| `API_URL` | Web | `http://127.0.0.1:4000` | Where the web app forwards `/api/trips`. Read at run time. |
+
+## API
+
+| Request | Result |
+| --- | --- |
+| `POST /api/trips` | Validates the document and stores it under a UUID the database generates. `201` with `{ id, trip, updatedAt }`. |
+| `GET /api/trips/:id` | `200` with the stored trip, or `404`. |
+| `PUT /api/trips/:id` | Replaces the document. This is what autosave calls. `200`, `404`, or `422`. |
+| `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. API service only. |
+
+Invalid input is answered with `422` and an `issues` list, each naming the faulty field, for example `days[0].activities[1].name`. Nothing is stored.
 
 ## Roadmap
 
