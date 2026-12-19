@@ -21,7 +21,7 @@ export function KyotoExample() {
     startTransition(async () => {
       try {
         const saved = await createTrip(trip);
-        if (thread && (thread.reviewed || thread.turns.length || thread.dismissed.length)) {
+        if (thread && (thread.reviewed || thread.pending || thread.turns.length || thread.dismissed.length)) {
           await saveReview(saved.id, saved.updatedAt, thread);
         }
         router.push("/i/" + saved.id);

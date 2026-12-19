@@ -19,12 +19,12 @@ test("warns on save without an AI call, restores chronological order and support
   await form.getByLabel(/^Time/).fill("07:30");
   await andSaved(page, () => form.getByRole("button", { name: "Save changes" }).click());
   await page.getByRole("button", { name: "Review Lunch", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: /^Trip (review|chat)$/ });
+  const dialog = page.getByRole("dialog", { name: "Trip review", exact: true });
   await expect(dialog.getByText("Stops out of time order")).toBeVisible();
   await andSaved(page, () => dialog.getByRole("button", { name: "Apply new order" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/07:30.*Lunch/, /08:00.*Garden/, /Gallery/]);
-  await page.getByRole("button", { name: "Trip chat", exact: true }).click();
+  await page.getByRole("button", { name: "Review trip", exact: true }).click();
   await andSaved(page, () => dialog.getByRole("button", { name: "Undo" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/Garden/, /07:30.*Lunch/, /Gallery/]);
@@ -46,13 +46,23 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   });
   await importTrip(page, trip);
   const first = day(page, 1);
-  const dialog = page.getByRole("dialog", { name: /^Trip (review|chat)$/ });
-  const open = page.getByRole("button", { name: /^(Review trip|Trip chat|Review change)$/ });
+  const dialog = page.getByRole("dialog", { name: "Trip review", exact: true });
+  const open = page.getByRole("button", { name: "Review trip", exact: true });
+  // A short screen keeps the action row in reach as the user reads.
+  // At the end it must clear the last card and the add button.
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+  const board = await first.boundingBox();
+  const review = await open.boundingBox();
+  expect(review!.y).toBeGreaterThanOrEqual(board!.y + board!.height);
+  const bot = await page.getByRole("button", { name: "Travelbot", exact: true }).boundingBox();
+  expect(bot!.x).toBeGreaterThanOrEqual(review!.x + review!.width);
   await open.click();
   expect(bodies).toHaveLength(0);
   await dialog.getByRole("button", { name: "Run AI review" }).click();
   await expect(dialog.getByText("Shorter walk")).toBeVisible();
   await expect(dialog.getByText(/Light rain/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Review again" })).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
   expect(bodies).toHaveLength(1);
   expect(JSON.stringify(bodies)).not.toMatch(/Personal|notes|title|cover|key/);
   await dialog.getByRole("button", { name: "Close review" }).click();
@@ -63,12 +73,12 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/Garden/, /12:00.*Gallery/, /15:00.*Lunch/]);
   await expect(flag).toHaveCount(0);
-  await page.getByRole("button", { name: "Trip chat", exact: true }).click();
+  await open.click();
   await andSaved(page, () => dialog.getByRole("button", { name: "Undo" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/Garden/, /12:00.*Lunch/, /15:00.*Gallery/]);
   await open.click();
-  await dialog.getByRole("button", { name: /suggestions/ }).click();
+  await expect(dialog.getByText("See the temple")).toBeVisible();
   await andSaved(page, () => dialog.getByRole("button", { name: "Approve addition" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stop(first, "Temple")).toBeVisible();

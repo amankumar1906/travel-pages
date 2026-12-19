@@ -84,7 +84,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy, shared
     setDoc(next);
     setUndo(null);
     setHighlight(key);
-    if (key) setAnnouncement("Itinerary updated. Undo is available in the review.");
+    if (key) setAnnouncement("Itinerary updated.");
   });
   const flags = new Set(discussion.findings.filter(item => item.kind !== "place")
     .map(item => doc.days[item.day].stops[item.stop].key));
@@ -247,9 +247,9 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy, shared
             renderExtras={(stop, next) => (
               <>
                 {flags.has(stop.key) && (
-                  <button type="button" className={styles.flag} aria-haspopup="dialog"
+                  <button type="button" className={styles.flag} data-flag="" aria-haspopup="dialog"
                     aria-label={"Review " + stop.name} title="See trip feedback"
-                    onClick={() => void discussion.open(stop.key)}>
+                    onClick={() => void discussion.open("review", stop.key)}>
                     <CircleAlert size={17} />
                   </button>
                 )}
@@ -259,6 +259,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy, shared
             )}
             focus={focus}
             onFocused={clearFocus}
+            onAsk={discussion.ask}
             onAdd={(fields) => add(index, fields)}
             onUpdate={(key, patch) => edit({ type: "update", key, patch })}
             onDelete={remove}

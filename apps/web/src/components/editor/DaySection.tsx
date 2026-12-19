@@ -22,6 +22,7 @@ type Props = {
   onAdd: (fields: StopFields) => void;
   onUpdate: (key: string, patch: Partial<StopFields>) => void;
   onDelete: (key: string) => void;
+  onAsk: (key: string, prompt: string) => void;
 };
 
 export function DaySection({
@@ -34,6 +35,7 @@ export function DaySection({
   onAdd,
   onUpdate,
   onDelete,
+  onAsk,
 }: Props) {
   const headingId = useId();
   const dayLabel = formatDay(day.date);
@@ -79,6 +81,7 @@ export function DaySection({
                 onFocused={onFocused}
                 onUpdate={(patch) => onUpdate(stop.key, patch)}
                 onDelete={() => onDelete(stop.key)}
+                onAsk={onAsk}
               />
             ))}
           </ol>

@@ -1,0 +1,17 @@
+import { describe, expect, it } from "vitest";
+import { looksLikeBooking } from "./booking";
+
+describe("booking paste", () => {
+  it.each([
+    "Reservation confirmed at Maple Cafe on Friday",
+    "Your booking is confirmed\nBoat tour, 2 April at 13:00\nConfirmation code: ABC-4455",
+    "Flight BA123, 15:00 to London",
+    "Confirmation #A6BB8",
+    "Kyoto\nCheck-in Sat 14:00\nCheck-out Sun 10:00",
+    "Train\n" + "details ".repeat(40),
+  ])("isolates pasted travel details from chat history", text => expect(looksLikeBooking(text)).toBe(true));
+
+  it.each(["Where can we get lunch?", "Find a better spot.\nSomewhere with vegetarian options.",
+    "Should we make a reservation?", "Move my dinner to 19:30."])(
+    "keeps questions editable", text => expect(looksLikeBooking(text)).toBe(false));
+});

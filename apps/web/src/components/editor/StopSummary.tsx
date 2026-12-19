@@ -21,7 +21,7 @@ export function StopSummary({ stop }: { stop: Stop }) {
         <span className={styles.address}><MapPin size={14} aria-hidden="true" />{stop.address}</span>
       )}
       {stop.notes && (
-        <span className={styles.hasNotes}>
+        <span className={styles.hasNotes} data-notes="">
           <StickyNote size={14} aria-hidden="true" />
           <span className="visually-hidden">Notes</span>
         </span>

@@ -10,11 +10,15 @@ The trip has one panoramic cover. Older documents use their first saved day phot
 
 Click a stop to edit its name, time, address and notes in a dialog. Save commits the draft. Escape or Cancel discards it. Each connector between two stops opens travel options. Dragging, deleting or changing a location clears travel details only for broken connections. Undo restores the original stops and travel details. **Export PDF** downloads the current plan as an A4 document in the browser.
 
-## Review and chat
+## Review trip and Travelbot
 
-Choose **Review trip** below the day columns. Timing warnings appear as you edit. Select **Run AI review** for suggestions and a forecast. The same panel becomes **Trip chat**. Try “Move lunch on day 1 to 13:30” or select **Discuss** on a suggestion to ask about that stop.
+**Review trip** stays below the days. Timing warnings appear locally as you edit. Choose **Run AI review** to check the schedule and look up a forecast. You can approve an addition or move, discard a suggestion, or choose **Ask Travelbot** to prepare a question about that finding. The review stays separate from the conversation.
 
-**Review change** opens the pending proposal. Check the fields, position and affected travel connections before choosing **Approve** or **Discard**. Approval saves the card change and its receipt together. Discard removes the proposal from the shared conversation and leaves the plan alone. **Undo** in the thread restores the previous plan until another action or reload. A new message replaces a pending proposal. Manual changes to the days clear outdated suggestions while preserving the conversation.
+**Travelbot** is available from the start. Ask “Find the best time to add Ginkaku-ji” or “Could we reorder day two to cut down on backtracking?” Use the three dots on a stop to ask about the place, alternatives, timing or food nearby. These shortcuts fill an editable draft. You choose when to send.
+
+Paste a booking confirmation or attach a screenshot in Travelbot. Include the place, date and local time. Remove personal information and confirmation codes first. Check for the **Pasted booking** or **Booking screenshot** attachment before sending. Text left in the message box becomes part of the shared conversation.
+
+Travelbot proposes one change at a time. Check the fields, position and affected travel connections before choosing **Approve** or **Discard**. Approval saves the edit and conversation together. Discard removes the proposal without changing the plan. **Undo** in the same panel restores the previous plan until another action or reload. A new message replaces a pending proposal. Manual changes to the days clear outdated suggestions while preserving the conversation.
 
 Each saved itinerary has one shared thread. Open the drawer again or reload to see another traveller’s changes. The public example keeps each visitor’s edits and conversation separate until they save a copy.
 
@@ -152,9 +156,11 @@ Invalid input stays in the field. Text that is not JSON gets a line and column, 
 
 ## Optional planning services
 
-Timing checks run locally. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. Chat adds your message, recent conversation and the selected stop, if any. Card notes, title, photos and the trip ID are excluded from the itinerary sent to the model. Anything you type into chat goes to the model and can be read by anyone with the trip link. **Estimate with AI** sends only two places and a travel mode.
+Timing checks run locally. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. Travelbot adds your message, recent conversation, review context and the selected stop, if any. Card notes, title, photos and the trip ID are excluded from the itinerary sent to the model. Anything you type into chat goes to the model and can be read by anyone with the trip link. **Estimate with AI** sends only two places and a travel mode.
 
-The chat streams replies as newline-delimited JSON. Five tools can propose a single update, replacement, addition, move or removal. Two more request a route or forecast from Azure Maps. No tool can write to the database. The editor validates the proposed change against the current trip and builds the preview from the same fields that approval applies. A review can also offer a short move within a day. Verify suggested places and estimates independently.
+Travelbot sends a booking attachment to Azure OpenAI only for that request with `store: false`. The browser re-encodes screenshots as JPEG. The app keeps attachments out of PostgreSQL, the next request and the shared history. The model can only propose an addition or update for an attachment. The editor displays a validated proposal or a predefined clarification. Captions and proposed card details are shared with the trip.
+
+Travelbot streams replies as newline-delimited JSON. Five tools can propose a single update, replacement, addition, move or removal. Two more request a route or forecast from Azure Maps. No tool can write to the database. The editor validates the proposed change against the current trip and builds the preview from the same fields that approval applies. A review can also offer a short move within a day. Verify suggested places and estimates independently.
 
 **Calculate route** asks Azure Maps for a walking or driving preview. During a review, Azure Maps checks a representative location per eligible day, up to five days. Forecasts use the destination’s local calendar date and appear separately from AI suggestions. Direct Maps results stay transient. Enter a personal allowance or explicitly use AI to save an estimate. Unresolved addresses, missing forecasts and unavailable services leave editing, imports and exports usable.
 
@@ -167,6 +173,6 @@ Set these server-only environment variables on the web process. The trip API and
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI key, supplied as a Container Apps secret reference |
 | `AZURE_MAPS_KEY` | Azure Maps key, supplied as a Container Apps secret reference |
 
-The web endpoint `POST /api/plan` accepts only validated review, chat or estimate requests up to 28,000 bytes. Reviews and chat handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
+The web endpoint `POST /api/plan` accepts only validated review, chat or estimate requests up to 28,000 bytes. A chat request may also include one attachment of up to 12,000 booking text characters or 1,000,000 characters for an inline JPEG data URL. Reviews and chat handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
 
 Live updates between open browsers are outside this release. A stale approval or discard prompts the traveller to load the latest version.

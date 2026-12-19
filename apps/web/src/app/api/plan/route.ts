@@ -1,7 +1,9 @@
 import { streamChat } from "@/lib/chat-service";
+import { MAX_CHAT_IMAGE_CHARS } from "@/lib/chat";
 import { buildPlan, PlanningError, planRequest } from "@/lib/plan-service";
 
-const maxBytes = 28_000;
+const maxTextBytes = 28_000;
+const maxBytes = maxTextBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
 const noStore = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers: noStore });
 
@@ -31,7 +33,8 @@ function admit(request: Request) {
 async function readBody(request: Request) {
   if (!request.body || Number(request.headers.get("content-length")) > maxBytes) return null;
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(maxBytes);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
   let offset = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -40,10 +43,20 @@ async function readBody(request: Request) {
       await reader.cancel();
       return null;
     }
-    bytes.set(value, offset);
+    text += decoder.decode(value, { stream: true });
     offset += value.length;
   }
-  return JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)));
+  const data = JSON.parse(text + decoder.decode());
+  // Keep the original 28 kB wire limit for the plan, history and message.
+  // Only the single validated chat attachment has its own budget.
+  if (offset > maxTextBytes) {
+    if (data?.task !== "chat") return null;
+    const key = typeof data.image === "string" ? "image" : "bookingText";
+    if (typeof data[key] !== "string") return null;
+    const extra = Buffer.byteLength(JSON.stringify({ [key]: data[key] })) - 1; // comma in place of braces
+    if (offset - extra > maxTextBytes) return null;
+  }
+  return data;
 }
 
 export async function POST(request: Request) {

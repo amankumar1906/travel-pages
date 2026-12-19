@@ -12,14 +12,17 @@ import {
 } from "@/lib/conversation";
 import type { SharedPlan } from "./useAutosave";
 
-type Undo = { before: Doc; thread: Thread; key?: string };
-type Session = { key?: string };
+type Undo = { before: Doc; thread: Thread; key?: string; review?: string };
+type Mode = "review" | "chat";
+export type Attachment = { image: string } | { bookingText: string };
+type Session = { mode: Mode; key?: string };
 type Extras = { weather?: Forecast[]; reference?: Reference; at?: number };
 type Apply = (next: Doc, key?: string) => void;
 
 export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: Apply) {
   const [thread, setThread] = useState(() => shared?.initial ?? emptyThread());
   const [panel, setPanel] = useState<Session | null>(null);
+  const [attachment, setAttachment] = useState<Attachment>();
   const [draft, setDraft] = useState("");
   const [stream, setStream] = useState<{ question: string; answer: string } | null>(null);
   const [task, setTask] = useState<"refresh" | "review" | "chat" | "save" | null>(null);
@@ -53,6 +56,8 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   function close() {
     cancel();
     setPanel(null);
+    setAttachment(undefined);
+    if (panel?.mode === "chat" && panel.key) setDraft("");
   }
 
   // Any manual board change while the drawer is open cancels an in-flight
@@ -63,7 +68,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     if (!daysChanged) return;
     setThread(withoutProposals);
     setExtras({});
-    setPanel(current => current && {});
+    setPanel(current => current && { mode: current.mode });
   }
 
   function report(error: unknown) {
@@ -75,12 +80,25 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     }
   }
 
-  async function open(selectedKey?: string) {
-    setPanel({ key: selectedKey });
-    if (task || !ready || !shared) return;
+  function ask(stopKey: string, prompt: string) {
+    if (writing.current) return;
+    setDraft(prompt);
+    setAttachment(undefined);
+    void open("chat", stopKey);
+  }
+
+  async function open(mode: Mode, selectedKey?: string) {
+    if (writing.current) return;
+    if (task) cancel();
+    if (mode === "review") {
+      setAttachment(undefined);
+      if (panel?.mode === "chat" && panel.key) setDraft("");
+    }
+    setPanel({ mode, key: selectedKey });
+    setError("");
+    if (!ready || !shared) return;
     const request = new AbortController();
     controller.current = request;
-    setError("");
     setTask("refresh");
     try {
       const latest = await shared.refresh(request.signal);
@@ -89,7 +107,11 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
         setThread(latest.thread ?? emptyThread());
         setExtras({});
         setUndo(null);
-        setPanel({});
+        setPanel({ mode });
+        if (selectedKey) {
+          setDraft("");
+          setError("This trip changed. Choose the stop again to use the latest version.");
+        }
         apply(fromTrip(latest.trip));
       }
       setConflict(false);
@@ -111,7 +133,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       setThread(updated);
       if (next) {
         setExtras({});
-        setPanel(current => current && {});
+        setPanel(current => current && { mode: current.mode });
         apply(next, highlight);
       }
       return true;
@@ -135,8 +157,8 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       if (request.signal.aborted) return;
       const ok = await save({ ...thread, reviewed: true, suggestions: result.suggestions });
       if (ok) {
-        setExtras({ weather: result.weather });
-        setPanel({});
+        setExtras(current => ({ ...current, weather: result.weather }));
+        setPanel(current => current && { mode: "review" });
         setUndo(null);
       }
     } catch (cause) {
@@ -147,16 +169,17 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   }
 
   async function send() {
-    const question = draft.trim();
+    const question = draft.trim() || (attachment ? "Find a slot for this booking and propose adding it." : "");
     if (!question || locked) return;
     const request = new AbortController();
     controller.current = request;
     setTask("chat");
     setError("");
     setStream({ question, answer: "" });
-    setDraft("");
     try {
-      const reply = await chatReply(chatInput(doc, thread, question, key), request.signal, answer => {
+      // Attachments go to the model once. The thread stores only the caption.
+      const input = { ...chatInput(doc, thread, question, key), ...attachment };
+      const reply = await chatReply(input, request.signal, answer => {
         if (!request.signal.aborted) setStream({ question, answer });
       });
       if (request.signal.aborted) return;
@@ -173,14 +196,15 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       const next = reply.change ? { ...thread, pending: { ...turn, change: reply.change } }
         : record(thread, turn);
       if (await save(next)) {
-        setPanel(current => current && {});
-        setExtras({ reference: reply.reference, at: next.turns.length - 1 });
+        setPanel(current => current && { mode: current.mode });
+        setDraft("");
+        setAttachment(undefined);
+        setExtras(current => ({ ...current, reference: reply.reference, at: next.turns.length - 1 }));
         setUndo(null);
-      } else setDraft(question);
+      }
     } catch (cause) {
       if (!request.signal.aborted) {
         report(cause);
-        setDraft(question);
       }
     } finally {
       if (controller.current === request) cancel();
@@ -192,34 +216,43 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     const next = item ? discardFinding(thread, item) : { ...thread, pending: null };
     if (await save(next)) {
       setUndo(null);
-      if (item) setPanel({});
+      if (item) setPanel(current => current && { mode: "review" });
     }
   }
 
   async function approve(next: Doc, highlight: string | undefined, turn: Turn, issue?: Finding) {
     if (locked || next === doc) return;
     const changes = doc.days.map((day, index) => day !== next.days[index]);
-    const updated = record({
+    const retained = {
       ...thread, dismissed: [],
       suggestions: thread.suggestions.filter(s => s !== issue && !changes[s.day]),
-    }, { ...turn, outcome: "applied" });
+    };
+    // Review decisions do not create unsolicited messages in Travelbot.
+    // A preview on an unrelated day is still valid after a review change.
+    const pending = thread.pending;
+    const proposal = pending?.change;
+    const affected = proposal && (changes[proposal.day] || (proposal.toDay !== null && changes[proposal.toDay]));
+    const updated = issue ? { ...retained, pending: affected ? null : pending }
+      : record(retained, { ...turn, outcome: "applied" });
     if (await save(updated, next, highlight)) {
-      setUndo({ before: doc, thread: { ...thread, pending: null }, key: highlight });
+      setUndo({ before: doc, thread: issue ? thread : { ...thread, pending: null },
+        key: highlight, review: issue ? turn.answer : undefined });
     }
   }
 
   async function revert() {
     if (!undo || locked) return;
     const last = thread.turns.at(-1);
-    const restored = last ? record(undo.thread, { ...last, outcome: "undone" }) : undo.thread;
+    const restored = !undo.review && last ? record(undo.thread, { ...last, outcome: "undone" }) : undo.thread;
     if (await save(restored, undo.before, undo.key)) setUndo(null);
   }
 
   return {
     thread, panel, draft, stream, task, error, conflict, extras, findings, selected,
-    canUndo: Boolean(undo), locked, shared: Boolean(shared), ready,
+    canUndo: Boolean(undo && !undo.review), reviewUndo: undo?.review, locked, shared: Boolean(shared), ready,
+    attachment, setAttachment, ask,
     open, close, edited, review, send, discard, approve, revert, cancel, setDraft,
-    focus: (key?: string) => setPanel({ key }),
+    unfocus: () => setPanel(current => current && { mode: current.mode }),
   };
 }
 

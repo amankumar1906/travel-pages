@@ -694,4 +694,26 @@
 }
 @media (max-width: 819px) {
   .main:has(.undo) { padding-bottom: 5rem; }
+  .undo { max-width: calc(100% - 2rem); }
+}
+
+@media (max-width: 660px) {
+  .main, .main:has(.undo) { padding-bottom: 0; }
+  .undo { bottom: calc(5.1rem + env(safe-area-inset-bottom)); }
+  .day :is(button, textarea, input, select), .stop { scroll-margin-bottom: 5rem; }
+  .board[data-dragging] + div { pointer-events: none; opacity: .25; }
+}
+@media (min-width: 981px) and (max-height: 760px) {
+  .main { padding-block: .85rem; }
+  .cover { min-height: 7.5rem; padding-block: .95rem; }
+  .title { font-size: clamp(2rem, 3.2vw, 3rem); }
+  .board { margin-top: .8rem; }
+  .board:not([data-count="1"]) .summary { min-height: 5.18rem; padding-block: .54rem; }
+  .days { padding-bottom: .6rem; }
+}
+@media (max-width: 660px) and (max-height: 890px) {
+  .cover { min-height: 8.75rem; padding-block: 3.25rem 1rem; }
+  .summary { min-height: 5.85rem; padding-block: .78rem; }
+  .dayHeader { margin-bottom: .65rem; }
+  .days { padding-bottom: .65rem; }
 }

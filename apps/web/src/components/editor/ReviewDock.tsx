@@ -1,55 +1,44 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import {
-  ArrowUp, ArrowUpRight, Check, ChevronDown, CloudSun, Compass, LoaderCircle, MapPin,
-  MessageCircle, RotateCw, Square, X,
-} from "lucide-react";
-import { formatDay, LIMITS, type Thread, type Turn } from "@itinerary/schema";
+import { ArrowUpRight, Check, CloudSun, Compass, LoaderCircle, MapPin, RotateCw, X } from "lucide-react";
+import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
 import { previewMove, type Finding } from "@/lib/planner";
-import { previewChange } from "@/lib/change-preview";
 import type { Discussion } from "./useDiscussion";
+import { BotMark, Travelbot } from "./Travelbot";
 import styles from "./tools.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
 
 export function ReviewDock({ doc, chat }: Props) {
-  const started = chat.thread.reviewed || !!chat.thread.turns.length;
-  const label = chat.thread.pending ? "Review change" : started ? "Trip chat" : "Review trip";
-  const Icon = started ? MessageCircle : Compass;
-  return (
-    <div className={styles.dock} data-panel-open={chat.panel ? "" : undefined}>
-      <button type="button" aria-label={label} title={label}
-        aria-haspopup="dialog" aria-expanded={Boolean(chat.panel)}
-        onClick={() => chat.panel ? chat.close() : void chat.open()}>
-        <Icon size={18} /> {label}
-        {chat.thread.pending ? <span>1</span> : chat.findings.length > 0 && <span>{chat.findings.length}</span>}
+  const mode = chat.panel?.mode;
+  return <>
+    <div className={styles.entrances} data-panel-open={mode}>
+      <div className={styles.dock}>
+        <button type="button" aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
+          onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
+          <Compass size={18} /> Review trip
+          {chat.findings.length > 0 && <span>{chat.findings.length}</span>}
+        </button>
+      </div>
+      <button type="button" className={styles.launcher} aria-label="Travelbot"
+        title={chat.thread.pending ? "Review a proposed change in Travelbot" : "Ask Travelbot about this trip"}
+        tabIndex={mode === "chat" ? -1 : 0} aria-haspopup="dialog" aria-expanded={mode === "chat"} data-reviewing={mode === "review" ? "" : undefined}
+        onClick={() => mode === "chat" ? chat.close() : void chat.open("chat")}>
+        <BotMark /> Travelbot
+        {chat.thread.pending && <span aria-label="Pending change" />}
       </button>
-      {chat.panel && <Drawer doc={doc} chat={chat} />}
     </div>
-  );
+    {mode && <Drawer doc={doc} chat={chat} mode={mode} />}
+  </>;
 }
 
-function Drawer({ doc, chat }: Props) {
+function Drawer({ doc, chat, mode }: Props & { mode: "review" | "chat" }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const { thread, stream, task, selected, extras, locked } = chat;
-  const { turns, pending, reviewed } = thread;
-  const [expanded, setExpanded] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const [stick, setStick] = useState(true);
-  const count = doc.days.reduce((sum, day) => sum + day.stops.length, 0);
-  const chatting = reviewed || !!turns.length || !!pending || !count;
-  const items = selected ? chat.findings.filter(s => s.day === selected.day && s.stop === selected.index) : chat.findings;
-  const showReview = !stream && (!!selected || expanded || (!turns.length && !pending));
-  const showThread = !selected || stream || pending;
-  const hasMessages = !!(turns.length || pending || stream);
-  const canReview = count > 0 && !pending;
   const close = chat.close;
-  const selectedKey = selected?.stop.key;
+  const isBot = mode === "chat";
 
   // Keep the board usable beside the conversation. On small screens use the
   // native modal to trap focus and prevent the itinerary scrolling underneath.
@@ -80,148 +69,86 @@ function Drawer({ doc, chat }: Props) {
     return () => document.removeEventListener("keydown", escape);
   }, [close]);
 
-  useLayoutEffect(() => {
-    const el = body.current!;
-    if (selectedKey && !stream && !pending) el.scrollTop = 0;
-    else if (stick && !expanded && !showAll && hasMessages) el.scrollTop = el.scrollHeight;
-  }, [selectedKey, expanded, stream, stick, thread, showAll, extras, pending, hasMessages]);
-
-  function start() {
-    setExpanded(true);
-    setStick(false);
-    setShowAll(false);
-    chat.focus();
-    body.current!.scrollTop = 0;
-    void chat.review();
-  }
-
-  function discuss(item: Finding) {
-    chat.focus(doc.days[item.day].stops[item.stop].key);
-    input.current?.focus({ preventScroll: true });
-  }
-
-  function send() {
-    if (!chat.draft.trim() || locked) return;
-    setExpanded(false);
-    setStick(true);
-    setShowAll(false);
-    void chat.send();
-  }
-
-  function follow() {
-    setExpanded(false);
-    setShowAll(false);
-    setStick(true);
-  }
+  const notices = <>
+    {chat.error && <div role="alert"><p className="error">{chat.error}</p>
+      {chat.conflict && <button type="button" className={styles.link}
+        onClick={() => void chat.open(mode)}>Load latest trip</button>}
+    </div>}
+    {!chat.ready && <p role="status">Waiting for your edits to save…</p>}
+  </>;
 
   return createPortal(
-    <dialog className={styles.panel} ref={dialog} aria-labelledby="review-heading" tabIndex={-1}
+    <dialog className={styles.panel} ref={dialog} aria-labelledby="panel-heading" tabIndex={-1}
       onCancel={e => { e.preventDefault(); close(); }}
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className={styles.inside}>
         <header>
-          <div>
-            <p className={styles.kicker}><Compass size={15} /> {chat.shared ? "Shared with this trip" : "Example trip"}</p>
-            <h2 id="review-heading">{chatting ? "Trip chat" : "Trip review"}</h2>
+          <div className={styles.identity}>
+            {isBot && <BotMark />}
+            <div>
+              <h2 id="panel-heading">{isBot ? "Travelbot" : "Trip review"}</h2>
+              <p className={styles.subtitle}>{isBot ? "AI assistant" : "Schedule & suggestions"} · {chat.shared ? "Shared with this trip" : "Example trip"}</p>
+            </div>
           </div>
-          <div className={styles.headActions}>
-            {chatting && canReview && <button className={styles.close} type="button" title="Review again"
-              aria-label="Review again" disabled={locked} onClick={start}><RotateCw size={17} /></button>}
-            <button type="button" className={styles.close} aria-label="Close review" onClick={close}><X size={19} /></button>
-          </div>
+          <button type="button" className={styles.close} aria-label={isBot ? "Close Travelbot" : "Close review"}
+            onClick={close}><X size={19} /></button>
         </header>
-
-        <div className={styles.body} ref={body} onScroll={e => {
-          if (!stream) return;
-          const el = e.currentTarget;
-          setStick(el.scrollHeight - el.clientHeight - el.scrollTop < 40);
-        }}>
-          {selected && <button className={styles.link} onClick={() => { chat.focus(); setExpanded(true); }}>← All trip feedback</button>}
-          {!selected && hasMessages && (
-            <button className={styles.summaryToggle} aria-expanded={showReview} onClick={() => {
-              setExpanded(!showReview);
-              setStick(false);
-            }}>
-              <Compass size={16} /> {items.length ? items.length + (items.length === 1 ? " suggestion" : " suggestions") : "Trip overview"}
-              <ChevronDown size={16} />
-            </button>
-          )}
-          {showReview && <>
-            {!items.length && !selected && <Overview doc={doc} chat={chat} count={count} />}
-            {items.map((item, i) => (
-              <Advice key={i} doc={doc} item={item} chat={chat} ask={() => discuss(item)} follow={follow} />
-            ))}
-            {reviewed && !selected && extras.weather && (
-              <section className={styles.forecast}>
-                <h3><CloudSun size={18} /> Weather</h3>
-                {extras.weather.length ? <>
-                  {extras.weather.map(({ day, location, forecast }) => (
-                    <p key={day}><strong>Day {day + 1} · {location}</strong><br />{forecast}</p>
-                  ))}
-                  <small>Microsoft Azure Maps · AccuWeather</small>
-                </> : <p>No matching forecast. Forecasts cover the next five days and need a recognizable location.</p>}
-              </section>
-            )}
-          </>}
-          {showThread && <>
-            {turns.length > 8 && !showAll && <button className={styles.link} onClick={() => setShowAll(true)}>Show earlier messages</button>}
-            {turns.map((turn, i) => (showAll || i >= turns.length - 8) && (
-              <Exchange key={i} turn={turn}>
-                {extras.reference && extras.at === i && <div className={styles.reference}>
-                  {extras.reference.text}<small>Microsoft Azure Maps{extras.reference.source === "weather" ? " · AccuWeather" : ""}</small>
-                </div>}
-                {chat.canUndo && i === turns.length - 1 && (
-                  <button className={styles.link} disabled={locked} onClick={() => void chat.revert()}>Undo</button>
-                )}
-              </Exchange>
-            ))}
-            {pending && !stream && <Exchange turn={{ ...pending, answer: "" }}>
-              <Proposal doc={doc} chat={chat} pending={pending} follow={follow} />
-            </Exchange>}
-            {stream && <Exchange turn={stream} streaming />}
-          </>}
-          <span className="visually-hidden" role="status">
-            {task === "chat" ? "Writing a reply" : task === "save" ? "Saving" : pending ? "Proposed change ready" : turns.at(-1)?.answer}
-          </span>
-        </div>
-
-        <footer>
-          {chat.error && <div role="alert"><p className="error">{chat.error}</p>
-            {chat.conflict && <button type="button" className={styles.link} onClick={() => void chat.open()}>Load latest trip</button>}
-          </div>}
-          {!chat.ready && <p role="status">Waiting for your edits to save…</p>}
-          {task === "review" && <p role="status" className={styles.progress}><LoaderCircle className={styles.spin} size={16} /> Reviewing trip…</p>}
-          {chatting ? <>
-            {selected && <button type="button" className={styles.focus} onClick={() => chat.focus()} title="Ask about the whole trip">
-              <MapPin size={14} /><span>Day {selected.day + 1} · {selected.stop.name}</span><X size={15} />
-            </button>}
-            <form className={styles.composer} onSubmit={e => { e.preventDefault(); send(); }}>
-              <textarea ref={input} aria-label="Ask about your trip" rows={2} maxLength={1600}
-                placeholder={selected ? "Ask about this stop…" : pending ? "Suggest a different change…" : "Ask about your trip…"}
-                value={chat.draft} onChange={e => chat.setDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    send();
-                  }
-                }} />
-              {task === "chat" ? <button type="button" onClick={chat.cancel} aria-label="Stop reply"><Square size={13} fill="currentColor" /></button>
-                : <button type="submit" disabled={locked || !chat.draft.trim()} aria-label="Send message"><ArrowUp size={19} /></button>}
-            </form>
-            <p className={styles.disclosure}>{pending ? "A new message replaces the pending proposal." :
-              chat.shared ? "Everyone with the trip link can read this chat." : "Save a copy to keep this conversation."}</p>
-          </> : task !== "review" && (
-            <>
-              <p>Azure OpenAI sees your stops, times, addresses, travel details and chat. Azure Maps checks the forecast. Card notes and photos stay out.</p>
-              <button type="button" className="btn btn-primary" disabled={locked} onClick={start}>
-                <Compass size={17} /> Run AI review
-              </button>
-            </>
-          )}
-        </footer>
+        {isBot ? <Travelbot doc={doc} chat={chat}>{notices}</Travelbot>
+          : <Review doc={doc} chat={chat}>{notices}</Review>}
       </div>
     </dialog>, document.body,
   );
+}
+
+function Review({ doc, chat, children }: Props & { children: React.ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const { selected, thread, extras, locked, findings, reviewUndo } = chat;
+  const items = selected ? findings.filter(s => s.day === selected.day && s.stop === selected.index) : findings;
+  const count = doc.days.reduce((sum, day) => sum + day.stops.length, 0);
+  const reviewing = chat.task === "review";
+  const top = () => { if (body.current) body.current.scrollTop = 0; };
+  useLayoutEffect(top, [selected?.stop.key, reviewUndo]);
+  return <>
+    <div className={styles.body} ref={body}>
+      {selected && <button className={styles.link} onClick={chat.unfocus}>← All trip feedback</button>}
+      {!selected && items.length > 0 && <p className={styles.reviewCount}>
+        {items.length} {items.length === 1 ? "suggestion" : "suggestions"} to consider
+      </p>}
+      {!items.length && !selected && <Overview doc={doc} chat={chat} count={count} />}
+      {items.map((item, i) => (
+        <Advice key={i} doc={doc} item={item} chat={chat} follow={top}
+          ask={() => chat.ask(doc.days[item.day].stops[item.stop].key,
+            "Can you help with this suggestion? “" + item.title + "” " + item.reason)} />
+      ))}
+      {thread.reviewed && !selected && extras.weather && (
+        <section className={styles.forecast}>
+          <h3><CloudSun size={18} /> Weather</h3>
+          {extras.weather.length ? <>
+            {extras.weather.map(({ day, location, forecast }) => (
+              <p key={day}><strong>Day {day + 1} · {location}</strong><br />{forecast}</p>
+            ))}
+            <small>Microsoft Azure Maps · AccuWeather</small>
+          </> : <p>No matching forecast. Forecasts cover the next five days and need a recognizable location.</p>}
+        </section>
+      )}
+    </div>
+    <footer>
+      {children}
+      {reviewUndo && <div className={styles.reviewUndo} role="status">
+        <Check size={16} /> <span>{reviewUndo}</span>
+        <button type="button" className={styles.link} disabled={locked} onClick={() => void chat.revert()}>Undo</button>
+      </div>}
+      {count > 0 && <>
+        {!thread.reviewed && <p>Azure OpenAI checks your stops, times, addresses and travel details. Azure Maps checks the forecast. Notes and photos stay out.</p>}
+        <button type="button" className={thread.reviewed ? "btn btn-quiet" : "btn btn-primary"} disabled={locked}
+          onClick={() => { top(); chat.unfocus(); void chat.review(); }}>
+          {reviewing ? <><LoaderCircle className={styles.spin} size={16} /> Reviewing trip…</>
+            : thread.reviewed ? <><RotateCw size={16} /> Review again</> : <><Compass size={17} /> Run AI review</>}
+        </button>
+      </>}
+      {!count && <button type="button" className="btn btn-primary" onClick={() => void chat.open("chat")}>Ask Travelbot</button>}
+    </footer>
+  </>;
 }
 
 function Overview({ chat, doc, count }: Props & { count: number }) {
@@ -229,8 +156,8 @@ function Overview({ chat, doc, count }: Props & { count: number }) {
     <div className={styles.intro}>
       <h3><Check size={17} />{!count ? "Start planning" : chat.thread.reviewed ? "You’re all caught up" : "No timing conflicts detected"}</h3>
       <p>{!count ? "Ask for a stop to add to your first day." : chat.thread.reviewed
-        ? "Ask for an alternative, adjust a time or check a route. You’ll see a preview before anything changes."
-        : "Start times and travel times are checked as you edit. Run a review for suggestions and a forecast, then chat about your trip."}</p>
+        ? "There are no open suggestions. Run another review after changing your plans."
+        : "Start times and travel times are checked as you edit. Run a review for suggestions and a forecast."}</p>
     </div>
     {count > 0 && <section className={styles.breakdown}>
       <h3>Travel between stops</h3>
@@ -250,58 +177,6 @@ function Overview({ chat, doc, count }: Props & { count: number }) {
   </>;
 }
 
-function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.ReactNode; streaming?: boolean }) {
-  return <div className={styles.exchange}>
-    {turn.focus && <small>{turn.focus}</small>}
-    {turn.question && <p className={styles.question}>{turn.question}</p>}
-    <div className={styles.byline}><Compass size={15} />Travel Pages</div>
-    {turn.answer || streaming ? <p className={styles.reply}>{turn.answer}{streaming && <i aria-hidden="true" />}</p> : null}
-    {turn.outcome && <span className={styles.receipt}><Check size={15} /> {turn.outcome === "applied" ? "Change applied" : "Change undone"}</span>}
-    {children}
-  </div>;
-}
-
-function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable<Thread["pending"]>; follow: () => void }) {
-  const { change } = pending;
-  const preview = useMemo(() => previewChange(doc, change), [doc, change]);
-  const { kind, day, stop } = change;
-  const current = kind === "add" ? undefined : doc.days[day]?.stops[stop];
-  const target = current?.name || "";
-  const place = [change.name || target, change.address ?? current?.address].filter(Boolean).join(", ");
-  const title = { add: "Add a stop", update: "Update", move: "Move", replace: "Replace", remove: "Remove" }[kind];
-  return <article className={styles.proposal}>
-    <p className={styles.kicker}>Day {day + 1} · Proposed change</p>
-    {preview ? <>
-      <h3>{title} {target}</h3>
-      <dl>
-        {preview.rows.map(({ label, before, after }) => <div key={label}>
-          <dt>{label}</dt>
-          <dd>
-            {before && <del>{before}</del>}
-            {before && kind !== "remove" && <span aria-label="changes to"> → </span>}
-            {kind !== "remove" && <strong>{after || "Clear"}</strong>}
-          </dd>
-        </div>)}
-      </dl>
-      {(kind === "replace" || kind === "add" || change.address) && (
-        <a className={styles.verify} href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place)}
-          target="_blank" rel="noreferrer">Check place on Google Maps <ArrowUpRight size={14} /></a>
-      )}
-      {kind === "replace" && change.time === null && current?.time && <p className={styles.hint}>Keeps the {current.time} start time.</p>}
-      {preview.clearedLegs > 0 && <p className={styles.hint}>Resets {preview.clearedLegs === 1 ? "one travel connection" : preview.clearedLegs + " travel connections"}.</p>}
-    </> : <p>This suggestion no longer fits the itinerary.</p>}
-    <div className={styles.decisions}>
-      <button className="btn btn-quiet" disabled={chat.locked} onClick={() => void chat.discard()}>Discard</button>
-      {preview && <button className="btn btn-primary" disabled={chat.locked} onClick={() => {
-        follow();
-        const summary = preview.rows.filter(r => r.label !== "Notes").map(r => r.label + " " + (r.after || r.before)).join(" · ");
-        const answer = [title + " " + target, summary || "Notes updated"].join(" · ");
-        void chat.approve(preview.next, preview.key, { question: pending.question, answer, focus: pending.focus || "Day " + (day + 1) });
-      }}>Approve</button>}
-    </div>
-  </article>;
-}
-
 function Advice({ doc, chat, item, ask, follow }: Props & { item: Finding; ask: () => void; follow: () => void }) {
   const day = doc.days[item.day];
   const stop = day.stops[item.stop];
@@ -309,7 +184,8 @@ function Advice({ doc, chat, item, ask, follow }: Props & { item: Finding; ask: 
   const start = Math.min(item.stop, item.to);
   const end = Math.max(item.stop, item.to);
   const place = item.kind === "place";
-  const disabled = chat.locked || !!chat.thread.pending;
+  const change = chat.thread.pending?.change;
+  const affectsProposal = change && (change.day === item.day || change.toDay === item.day);
   function accept() {
     let updated = next;
     let key = stop.key;
@@ -347,11 +223,12 @@ function Advice({ doc, chat, item, ask, follow }: Props & { item: Finding; ask: 
         </div>
         <p className={styles.hint}>New connections will need travel times.</p>
       </>}
+      {affectsProposal && (place || next) && <p className={styles.hint}>Applying this clears the pending Travelbot change for this day.</p>}
       <div className={styles.decisions}>
         <button type="button" className={styles.discard} disabled={chat.locked} onClick={() => void chat.discard(item)}>Discard</button>
-        {chat.thread.reviewed && !chat.selected && <button className="btn btn-quiet" onClick={ask} disabled={chat.locked}>Discuss</button>}
+        <button className="btn btn-quiet" onClick={ask} disabled={chat.locked}>Ask Travelbot</button>
         {(next || (place && day.stops.length < LIMITS.activitiesPerDay)) &&
-          <button className="btn btn-primary" disabled={disabled} onClick={accept}>
+          <button className="btn btn-primary" disabled={chat.locked} onClick={accept}>
             {place ? "Approve addition" : item.local ? "Apply new order" : "Approve move"}
           </button>}
       </div>

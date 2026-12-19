@@ -31,6 +31,9 @@ type Reply = { answer: string; change: Record<string, unknown> | null };
 type ChatRequest = {
   days: { stops: { time?: string }[] }[];
   message: string;
+  context?: { day: number; stop: number };
+  image?: string;
+  bookingText?: string;
   history: { role: string; text: string }[];
 };
 
@@ -44,22 +47,32 @@ async function saved(page: Page, method: "POST" | "PUT", action: () => Promise<v
 }
 
 function controls(page: Page) {
-  const open = page.getByRole("button", { name: /^(Review trip|Trip chat|Review change)$/ });
-  const dialog = page.getByRole("dialog", { name: /^Trip (review|chat)$/ });
-  const run = dialog.getByRole("button", { name: "Run AI review" });
+  const open = page.getByRole("button", { name: "Travelbot", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Travelbot", exact: true });
   const composer = dialog.getByRole("textbox", { name: "Ask about your trip" });
-  const close = dialog.getByRole("button", { name: "Close review" });
+  const close = dialog.getByRole("button", { name: "Close Travelbot" });
+  const openReview = page.getByRole("button", { name: "Review trip", exact: true });
+  const review = page.getByRole("dialog", { name: "Trip review", exact: true });
+  const closeReview = review.getByRole("button", { name: "Close review" });
   const approve = dialog.getByRole("button", { name: "Approve", exact: true });
   const discard = dialog.getByRole("button", { name: "Discard", exact: true });
 
-  async function send(message: string) {
-    await composer.fill(message);
+  async function send(message?: string) {
+    if (message !== undefined) await composer.fill(message);
     await saved(page, "POST", () => dialog.getByRole("button", { name: "Send message" }).click());
   }
-  return { open, close, dialog, run, composer, send, approve, discard };
+
+  async function runReview() {
+    await openReview.click();
+    await saved(page, "POST", () => review.getByRole("button", { name: "Run AI review" }).click());
+    await expect(review.getByRole("button", { name: "Review again" })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  return { open, close, dialog, composer, send, approve, discard, openReview, review, closeReview, runReview };
 }
 
-async function startChat(page: Page, replies: Reply[], suggestions: typeof tip[] = []) {
+async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip[] = []) {
   const chats: ChatRequest[] = [];
   const reviews: unknown[] = [];
   const writes: string[] = [];
@@ -92,35 +105,42 @@ async function startChat(page: Page, replies: Reply[], suggestions: typeof tip[]
   await observe(page);
   await importTrip(page, JSON.stringify(trip));
   const ui = controls(page);
-  await expect(ui.open).toHaveAccessibleName("Review trip");
-  const board = await day(page, 1).boundingBox();
-  const review = await ui.open.boundingBox();
-  expect(review!.y).toBeGreaterThanOrEqual(board!.y + board!.height);
-  await ui.open.click();
-  await saved(page, "POST", () => ui.run.click());
-  await expect(ui.composer).toBeVisible();
-  await expect(ui.dialog).toHaveAccessibleName("Trip chat");
+  await expect(ui.open).toBeVisible();
+  await expect(ui.openReview).toBeVisible();
   return { ...ui, observe, chats, reviews, writes };
 }
 
-async function storedTrip(page: Page) {
+async function startChat(page: Page, replies: Reply[], suggestions: typeof tip[] = []) {
+  const chat = await prepareTrip(page, replies, suggestions);
+  await chat.open.click();
+  await expect(chat.composer).toBeVisible();
+  expect(chat.reviews).toHaveLength(0);
+  return chat;
+}
+
+async function storedRecord(page: Page) {
   const response = await page.request.get("/api/trips/" + tripId(page));
   expect(response.ok()).toBe(true);
-  return (await response.json()).trip;
+  return response.json();
+}
+
+async function storedTrip(page: Page) {
+  return (await storedRecord(page)).trip;
 }
 
 test("discarding a review item clears just its flag and stays discarded after reload", async ({ page }) => {
   const second = { ...tip, stop: 2, title: "Allow time for the exhibition" };
-  const { dialog, open, close, reviews, chats, writes } = await startChat(page, [], [tip, second]);
-  const first = dialog.getByRole("article").filter({ hasText: tip.title });
+  const { review, openReview, closeReview, runReview, reviews, chats, writes } = await prepareTrip(page, [], [tip, second]);
+  await runReview();
+  const first = review.getByRole("article").filter({ hasText: tip.title });
   await saved(page, "POST", () => first.getByRole("button", { name: /Discard/ }).click());
   await expect(first).toHaveCount(0);
-  await expect(dialog.getByText(second.title)).toBeVisible();
+  await expect(review.getByText(second.title)).toBeVisible();
   await page.reload();
-  await open.click();
-  await expect(dialog.getByText(second.title)).toBeVisible();
-  await expect(dialog.getByText(tip.title)).toHaveCount(0);
-  await close.click();
+  await openReview.click();
+  await expect(review.getByText(second.title)).toBeVisible();
+  await expect(review.getByText(tip.title)).toHaveCount(0);
+  await closeReview.click();
   await expect(day(page, 1).getByRole("button", { name: "Review Garden" })).toHaveCount(0);
   await expect(day(page, 1).getByRole("button", { name: "Review Gallery" })).toBeVisible();
   expect(reviews).toHaveLength(1);
@@ -133,10 +153,13 @@ test("another browser can discard and approve shared replacements without repeat
   const first = { ...base, kind: "replace", name: "River Cafe", address: "South Bank" };
   const second = { ...first, name: "Orchard Cafe", address: "North Street" };
   const question = "Find an alternative to lunch on the first day.";
-  const chat = await startChat(page, [
+  const chat = await prepareTrip(page, [
     { answer: "Here is one nearby cafe.", change: first },
     { answer: "This alternative is closer.", change: second },
   ]);
+  await chat.runReview();
+  await chat.closeReview.click();
+  await chat.open.click();
   await chat.send(question);
   await expect(chat.approve).toBeVisible();
   await expect(chat.dialog).toContainText("River Cafe");
@@ -148,7 +171,6 @@ test("another browser can discard and approve shared replacements without repeat
     await chat.observe(peer);
     await peer.goto(page.url());
     const other = controls(peer);
-    await expect(other.open).toHaveAccessibleName("Review change");
     await other.open.click();
     await expect(other.dialog).toContainText(question);
     await expect(other.dialog).toContainText("River Cafe");
@@ -227,7 +249,7 @@ test("a time edit can be undone from the drawer, and the next answer sees the re
 });
 
 test("a pending proposal is scoped to its trip and cannot overwrite a newer manual edit", async ({ page }) => {
-  const { close, open, run, dialog, send, approve, reviews, writes } = await startChat(page, [
+  const { close, open, composer, dialog, send, approve, reviews, writes } = await startChat(page, [
     { answer: "Here is a later time.", change: { ...base, time: "12:30" } },
   ]);
   const original = page.url();
@@ -238,7 +260,7 @@ test("a pending proposal is scoped to its trip and cannot overwrite a newer manu
   await importTrip(page, JSON.stringify(trip));
   expect(page.url()).not.toBe(original);
   await open.click();
-  await expect(run).toBeVisible();
+  await expect(composer).toBeVisible();
   await expect(dialog).not.toContainText(question);
   await expect(approve).toHaveCount(0);
   await page.goto(original);
@@ -250,7 +272,7 @@ test("a pending proposal is scoped to its trip and cannot overwrite a newer manu
   await expect(approve).toHaveCount(0);
   expect((await storedTrip(page)).days[0].activities[1].time).toBe("13:30");
   expect(writes).toHaveLength(1);
-  expect(reviews).toHaveLength(1);
+  expect(reviews).toHaveLength(0);
 });
 
 test("a stale approval cannot reverse another visitor’s discard", async ({ page, browser }) => {
@@ -261,7 +283,6 @@ test("a stale approval cannot reverse another visitor’s discard", async ({ pag
   try {
     await peer.goto(page.url());
     const other = controls(peer);
-    await expect(other.open).toHaveAccessibleName("Review change");
     await other.open.click();
     await saved(peer, "POST", () => other.discard.click());
     await chat.approve.click();
@@ -273,3 +294,116 @@ test("a stale approval cannot reverse another visitor’s discard", async ({ pag
     await peer.close();
   }
 });
+
+test("a review leaves an existing Travelbot proposal available for approval", async ({ page }) => {
+  const chat = await startChat(page, [
+    { answer: "Here is a later start.", change: { ...base, time: "12:30" } },
+  ], [tip]);
+  const question = "Move lunch on the first day to 12:30.";
+  await chat.send(question);
+  await expect(chat.approve).toBeVisible();
+  await chat.close.click();
+
+  await chat.runReview();
+  await expect(chat.review.getByText(tip.title)).toBeVisible();
+  await expect(chat.review).not.toContainText(question);
+  await expect(chat.review.getByRole("textbox")).toHaveCount(0);
+  await chat.closeReview.click();
+
+  await page.reload();
+  await chat.open.click();
+  await expect(chat.dialog).toContainText(question);
+  await expect(chat.dialog).not.toContainText(tip.title);
+  await expect(chat.approve).toBeVisible();
+  expect(await storedTrip(page)).toEqual(trip);
+  await saved(page, "PUT", () => chat.approve.click());
+  expect((await storedTrip(page)).days[0].activities[1].time).toBe("12:30");
+  expect(chat.chats).toHaveLength(1);
+  expect(chat.reviews).toHaveLength(1);
+});
+
+test("Ask Travelbot carries a review finding into a draft without sending it", async ({ page }) => {
+  const answer = "The south entrance is closer to your lunch stop.";
+  const chat = await prepareTrip(page, [{ answer, change: null }], [tip]);
+  await chat.runReview();
+  const finding = chat.review.getByRole("article").filter({ hasText: tip.title });
+  await finding.getByRole("button", { name: "Ask Travelbot" }).click();
+  await expect(chat.review).toHaveCount(0);
+  await expect(chat.composer).toHaveValue(/Check the gate/i);
+  await expect(chat.dialog).toContainText("Garden");
+  expect(chat.chats).toHaveLength(0);
+  await chat.send();
+  expect(chat.chats[0].context).toEqual({ day: 0, stop: 0 });
+  await expect(chat.dialog).toContainText(answer);
+  await chat.close.click();
+
+  await chat.openReview.click();
+  await expect(chat.review.getByText(tip.title)).toBeVisible();
+  await expect(chat.review).not.toContainText(answer);
+  expect(chat.reviews).toHaveLength(1);
+});
+
+test("card actions target the selected stop even when another day has the same name", async ({ page }) => {
+  const chat = await prepareTrip(page, [{ answer: "Try the cafe beside the market.", change: null }]);
+  const more = day(page, 2).getByRole("button", { name: "More options for Lunch", exact: true });
+  await more.click();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "Ask Travelbot" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await menu.getByRole("menuitem", { name: "Find alternatives" }).click();
+  await expect(menu).toBeHidden();
+  await expect(chat.composer).toHaveValue(/alternative/i);
+  await expect(chat.dialog).toContainText("Lunch");
+  expect(chat.chats).toHaveLength(0);
+  await chat.send();
+  expect(chat.chats[0].context).toEqual({ day: 1, stop: 0 });
+  expect(chat.reviews).toHaveLength(0);
+  expect(await storedTrip(page)).toEqual(trip);
+});
+
+for (const kind of ["screenshot", "booking text"] as const) {
+  test(`pasting ${kind} proposes a slot and keeps the attachment out of the shared record`, async ({ page }) => {
+    const chat = await startChat(page, [
+      { answer: "After lunch.", change: { ...base, kind: "add", name: "Boat tour", time: "13:00" } },
+      { answer: "The tour starts at one.", change: null },
+    ]);
+    const booking = "Your booking is confirmed\nBoat tour, 2 April 2027 at 13:00\nConfirmation code: ABC-4455";
+    await chat.composer.evaluate(async (element, text) => {
+      // Dispatch a paste without using the system clipboard shared by parallel workers.
+      const clipboardData = new DataTransfer();
+      if (text) clipboardData.setData("text/plain", text);
+      else {
+        const canvas = document.createElement("canvas");
+        canvas.getContext("2d")!.fillText("Boat tour at 13:00 on 2 April 2027", 5, 25);
+        const png = await new Promise<Blob>(resolve => canvas.toBlob(image => resolve(image!)));
+        clipboardData.items.add(new File([png], "booking.png", { type: "image/png" }));
+      }
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, kind === "booking text" ? booking : "");
+    const remove = chat.dialog.getByRole("button", { name: "Remove attachment" });
+    await expect(remove).toBeVisible();
+    expect(chat.chats).toHaveLength(0);
+    await chat.send();
+    await expect(chat.approve).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    const request = chat.chats[0];
+    if (kind === "screenshot") expect(request.image).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    else expect(request.bookingText).toBe(booking);
+    expect(request.message).not.toContain("ABC-4455");
+    const before = await storedRecord(page);
+    expect(before.trip).toEqual(trip);
+    expect(JSON.stringify(before)).not.toMatch(/ABC-4455|data:image|bookingText|booking\.png/);
+    await saved(page, "PUT", () => chat.approve.click());
+    await expect(chat.approve).toHaveCount(0);
+    const after = await storedRecord(page);
+    expect(after.trip.days[0].activities[2]).toMatchObject({ name: "Boat tour", time: "13:00" });
+    expect(JSON.stringify(after)).not.toMatch(/ABC-4455|data:image|bookingText|booking\.png/);
+    await chat.send("What time is the tour?");
+    expect(JSON.stringify(chat.chats[1])).not.toMatch(/ABC-4455|data:image|bookingText|booking\.png/);
+    expect(chat.reviews).toHaveLength(0);
+  });
+}

@@ -1,11 +1,17 @@
 import { z } from "zod";
 import { changeSchema, type Travel } from "@itinerary/schema";
 export { changeSchema, type Change } from "@itinerary/schema";
+export const MAX_CHAT_IMAGE_CHARS = 1_000_000;
+export const MAX_BOOKING_TEXT_CHARS = 12_000;
+
 export type HistoryLine = { role: "user" | "assistant"; text: string };
 export type ChatInput = {
   task: "chat";
   days: { date: string; stops: { name: string; address?: string; time?: string; travel?: Travel }[] }[];
   message: string;
+  // At most one source for this turn. Neither belongs in the thread.
+  image?: string;
+  bookingText?: string;
   history: HistoryLine[];
   context?: { day: number; stop: number };
 };

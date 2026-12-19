@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isIsoDate, LIMITS, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
 import { routeTravel, tripWeather } from "./azure-maps";
+import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
 
 const location = z.strictObject({
@@ -17,16 +18,31 @@ const days = z.array(z.strictObject({
 })).min(1).max(31).refine(list => list.reduce((count, day) => count + day.stops.length, 0) <= 60);
 const review = z.strictObject({ task: z.literal("review"), days })
   .refine(input => input.days.some(day => day.stops.length > 0));
+
+// Accept only a bounded, inline JPEG produced by the browser. Never fetch an
+// attachment URL or pass a client-selected media type through to the model.
+const jpegPrefix = "data:image/jpeg;base64,";
+const screenshot = z.string().refine(value => {
+  if (value.length > MAX_CHAT_IMAGE_CHARS || !value.startsWith(jpegPrefix)) return false;
+  const encoded = value.slice(jpegPrefix.length);
+  const bytes = Buffer.from(encoded, "base64");
+  return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9 && bytes.toString("base64") === encoded;
+});
+
 const chat = z.strictObject({
   task: z.literal("chat"),
   days,
   message: z.string().trim().min(1).max(1600),
+  image: screenshot.optional(),
+  bookingText: z.string().max(MAX_BOOKING_TEXT_CHARS).refine(value => !!value.trim()).optional(),
   history: z.array(z.strictObject({
     role: z.enum(["user", "assistant"]),
     text: z.string().trim().min(1).max(2400),
   })).max(12),
   context: z.strictObject({ day: z.int().nonnegative(), stop: z.int().nonnegative() }).optional(),
-}).refine(input => !input.context || !!input.days[input.context.day]?.stops[input.context.stop]);
+}).refine(input => !input.context || !!input.days[input.context.day]?.stops[input.context.stop])
+  .refine(input => input.image === undefined || input.bookingText === undefined);
 export const planRequest = z.discriminatedUnion("task", [
   review,
   chat,
