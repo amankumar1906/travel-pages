@@ -80,10 +80,11 @@ az group create --name "$GROUP" --location "$LOCATION" --tags "${TAGS[@]}" --out
 echo "==> Database"
 # Letters and digits only, so the password needs no escaping inside a URL.
 PG_PASSWORD="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)"
-if az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" --output none 2>/dev/null; then
-  az postgres flexible-server update --resource-group "$GROUP" --name "$PG_SERVER" \
-    --admin-password "$PG_PASSWORD" --output none
-else
+# A server that already exists gets its new password in the API step, right
+# before the API is handed it.
+PG_EXISTED=true
+if ! az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" --output none 2>/dev/null; then
+  PG_EXISTED=false
   # 0.0.0.0 admits connections from inside Azure only. TLS is always required.
   az postgres flexible-server create --resource-group "$GROUP" --name "$PG_SERVER" \
     --location "$LOCATION" --version 16 --tier Burstable --sku-name "$PG_SKU" \
@@ -137,8 +138,10 @@ deploy() {
   local name="$1" image="$2" ingress="$3" port="$4"
   shift 4
   if az containerapp show --resource-group "$GROUP" --name "$name" --output none 2>/dev/null; then
+    # A new revision every time, so the app restarts and reads a changed
+    # secret even when the image tag is the same as before.
     az containerapp update --resource-group "$GROUP" --name "$name" \
-      --image "$image" --set-env-vars "$@" --output none
+      --image "$image" --set-env-vars "$@" --revision-suffix "r$(date +%s)" --output none
   else
     az containerapp create --resource-group "$GROUP" --name "$name" \
       --environment "$ENVIRONMENT" --image "$image" \
@@ -151,6 +154,12 @@ deploy() {
 }
 
 echo "==> API"
+# Not any earlier: between the password change and the new secret the API
+# cannot open database connections, and the image builds take minutes.
+if [[ "$PG_EXISTED" == true ]]; then
+  az postgres flexible-server update --resource-group "$GROUP" --name "$PG_SERVER" \
+    --admin-password "$PG_PASSWORD" --output none
+fi
 if az containerapp show --resource-group "$GROUP" --name "$API_APP" --output none 2>/dev/null; then
   az containerapp secret set --resource-group "$GROUP" --name "$API_APP" \
     --secrets "database-url=${DATABASE_URL}" --output none
