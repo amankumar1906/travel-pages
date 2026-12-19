@@ -1,23 +1,70 @@
-import { expect, test } from "@playwright/test";
-import { openLanding } from "./helpers";
+import { expect, test, type Locator } from "@playwright/test";
+import { day, openLanding, showItineraryForm } from "./helpers";
+
+async function expectTapTargets(...controls: Locator[]) {
+  for (const control of controls) {
+    await expect(control).toBeVisible();
+    const box = await control.boundingBox();
+    expect(box, "control is laid out").not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+}
 
 test.describe("landing page", () => {
   test.beforeEach(async ({ page }) => {
     await openLanding(page);
   });
 
-  test("shows only Create itinerary and Open itinerary", async ({ page }) => {
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-      "Create itinerary",
-      "Open itinerary",
-    ]);
-    await expect(page.getByRole("button")).toHaveText([
-      "Create itinerary",
-      "Copy format",
-      "Open itinerary",
-    ]);
-    await expect(page.getByRole("link")).toHaveCount(0);
+  test("shows the two itinerary actions and help links before opening a form", async ({ page }) => {
+    await expect(page).toHaveTitle(/Travel Pages/);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { level: 1 })).toBeVisible();
+    for (const name of ["Create itinerary", "Open itinerary"]) {
+      await expect(main.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    const nav = page.getByRole("navigation");
+    for (const name of ["How it works", "FAQ"]) {
+      await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Trip title" })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Itinerary JSON" })).toHaveCount(0);
   });
+
+  test("opens the four-day Kyoto example without creating a saved trip", async ({ page }) => {
+    const creates: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/trips") {
+        creates.push(request.url());
+      }
+    });
+    const explore = page.getByRole("link", { name: /Explore Kyoto/ });
+    await expect(explore).toHaveAttribute("href", "/example");
+    await explore.click();
+    await expect(page).toHaveURL("/example");
+    await expect(page).toHaveTitle(/Kyoto/);
+    await expect(page.getByRole("region", { name: /^Day \d+\b/ })).toHaveCount(4);
+    for (const number of [1, 2, 3, 4]) {
+      await expect(day(page, number)).toBeVisible();
+    }
+    expect(creates).toEqual([]);
+  });
+
+  for (const name of ["Create itinerary", "Open itinerary"]) {
+    test(`${name} takes focus and returns it to its button on Escape`, async ({ page }) => {
+      const launcher = page.getByRole("button", { name, exact: true });
+      await launcher.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name, exact: true });
+      await expect(dialog.and(page.locator("dialog:modal"))).toBeVisible();
+      await expect(dialog.locator(":focus")).toBeVisible();
+      await expect(dialog.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(launcher).toBeFocused();
+      await expect(page).toHaveURL("/");
+    });
+  }
 
   test("fits the screen with comfortable tap targets", async ({ page }) => {
     const sidewaysOverflow = await page.evaluate(
@@ -27,22 +74,28 @@ test.describe("landing page", () => {
     );
     expect(sidewaysOverflow).toBeLessThanOrEqual(0);
 
-    for (const control of [
-      page.getByLabel("Trip title"),
-      page.getByLabel("Start date"),
-      page.getByLabel("End date"),
-      page.getByLabel("Itinerary JSON"),
-      page.getByRole("button", { name: "Create itinerary" }),
-      page.getByRole("button", { name: "Open itinerary" }),
-    ]) {
-      const box = await control.boundingBox();
-      expect(box, "control is laid out").not.toBeNull();
-      expect(box!.height).toBeGreaterThanOrEqual(44);
-    }
+    await expectTapTargets(
+      page.getByRole("button", { name: "Create itinerary", exact: true }),
+      page.getByRole("button", { name: "Open itinerary", exact: true }),
+    );
+    const create = await showItineraryForm(page, "Create itinerary");
+    await expectTapTargets(
+      create.getByLabel("Trip title"),
+      create.getByLabel("Start date"),
+      create.getByLabel("End date"),
+      create.getByRole("button", { name: "Create itinerary" }),
+    );
+    await page.keyboard.press("Escape");
+    await expect(create).toBeHidden();
+    const open = await showItineraryForm(page, "Open itinerary");
+    await expectTapTargets(
+      open.getByLabel("Itinerary JSON"),
+      open.getByRole("button", { name: "Open itinerary" }),
+    );
   });
 
   test("create form asks for a title and both dates", async ({ page }) => {
-    const create = page.getByRole("region", { name: "Create itinerary" });
+    const create = await showItineraryForm(page, "Create itinerary");
     await create.getByRole("button", { name: "Create itinerary" }).click();
 
     await expect(create.getByText("Give the trip a title.")).toBeVisible();
@@ -56,7 +109,7 @@ test.describe("landing page", () => {
   });
 
   test("create form rejects an end date before the start", async ({ page }) => {
-    const create = page.getByRole("region", { name: "Create itinerary" });
+    const create = await showItineraryForm(page, "Create itinerary");
     await create.getByLabel("Trip title").fill("Lisbon");
     await create.getByLabel("Start date").fill("2027-05-16");
     await create.getByLabel("End date").fill("2027-05-15");
@@ -70,7 +123,7 @@ test.describe("landing page", () => {
   });
 
   test("create form counts the days in the range", async ({ page }) => {
-    const create = page.getByRole("region", { name: "Create itinerary" });
+    const create = await showItineraryForm(page, "Create itinerary");
     await create.getByLabel("Start date").fill("2027-05-15");
     await create.getByLabel("End date").fill("2027-05-16");
 
@@ -80,7 +133,7 @@ test.describe("landing page", () => {
   });
 
   test("open form keeps text that is not JSON and explains", async ({ page }) => {
-    const open = page.getByRole("region", { name: "Open itinerary" });
+    const open = await showItineraryForm(page, "Open itinerary");
     const input = open.getByLabel("Itinerary JSON");
 
     await open.getByRole("button", { name: "Open itinerary" }).click();

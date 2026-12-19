@@ -1,40 +1,15 @@
 .wordmark {
   display: inline-flex;
+  width: fit-content;
   align-items: center;
-  gap: 0.625rem;
-  min-height: 2.75rem;
-  font-family: var(--font-heading);
-  font-size: 1.1875rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1;
+  min-height: 44px;
+  gap: .44em;
   color: var(--ink);
+  font-size: clamp(1.23rem, 2vw, 1.48rem);
+  font-weight: 760;
+  letter-spacing: -.065em;
   text-decoration: none;
-  border-radius: var(--radius);
+  white-space: nowrap;
 }
-
-.mark {
-  flex: none;
-}
-
-.markBg {
-  fill: var(--accent);
-}
-
-.markDot {
-  fill: var(--accent-ink);
-}
-
-.markRail {
-  stroke: var(--accent-ink);
-  stroke-width: 2;
-  stroke-linecap: round;
-  opacity: 0.5;
-}
-
-.markLine {
-  fill: none;
-  stroke: var(--accent-ink);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
+.wordmark svg { width: 1.32em; height: auto; transition: transform .3s; }
+.wordmark:hover svg { transform: rotate(-6deg); }

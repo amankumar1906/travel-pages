@@ -1,20 +1,75 @@
+.launchers {
+  display: flex;
+  gap: .8rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.launchers > button {
+  min-height: 52px;
+  padding-inline: 1.5rem;
+  font-weight: 560;
+}
+.launchers > button:hover { translate: 0 -1px; }
+.dialog {
+  color: var(--ink);
+  background: var(--paper);
+  border: 0;
+  border-radius: 22px;
+  padding: 0;
+  margin: auto;
+  width: min(31rem, calc(100% - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  box-shadow: 0 25px 90px #0002;
+  text-align: left;
+  overscroll-behavior: contain;
+}
+.dialog[open] { animation: appear .26s ease-out; }
+.dialog::backdrop { background: rgb(18 19 18 / 36%); backdrop-filter: blur(6px); }
+@keyframes appear {
+  from { opacity: 0; transform: translateY(10px); }
+}
+.close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+}
+.close:hover { background: var(--accent-soft); }
+.actions > button { width: 100%; min-height: 48px; }
+@media (max-width: 30rem) {
+  .launchers { gap: .55rem; }
+  .launchers > button { min-height: 48px; padding-inline: .92rem; font-size: .91rem; gap: .4rem; }
+  .launchers > button svg { width: 17px; }
+  .close { right: .55rem; }
+}
+@media (max-width: 22rem) {
+  .launchers > button { width: 100%; }
+}
+
 .panel {
   display: grid;
   gap: 1.25rem;
   align-content: start;
   min-width: 0;
-  padding: 1.5rem;
+  padding: 2.15rem;
   background: var(--surface);
-  border: 1px solid var(--rule);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
 }
 
 .heading {
   font-family: var(--font-heading);
   font-size: 1.625rem;
-  font-weight: 500;
-  letter-spacing: -0.015em;
+  font-weight: 660;
+  letter-spacing: -0.05em;
+  margin-right: 1.5rem;
   line-height: 1.15;
 }
 
@@ -39,6 +94,8 @@
   min-height: 2.25rem;
 }
 
+.labelRow button { min-height: 44px; }
+
 .json {
   min-height: 11.5rem;
   font-family: var(--font-code);
@@ -57,7 +114,7 @@
 
 @media (max-width: 30rem) {
   .panel {
-    padding: 1.25rem 1.125rem;
+    padding: 1.7rem 1.25rem;
   }
 
   .actions > :global(.btn) {

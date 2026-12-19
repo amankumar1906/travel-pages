@@ -1,6 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { countTripsTitled } from "./db";
-import { day, editorReady, openLanding, stop, stops, titleField, toggle } from "./helpers";
+import {
+  day,
+  dayHeadings,
+  editorReady,
+  openLanding,
+  showItineraryForm,
+  stop,
+  stops,
+  titleField,
+  toggle,
+} from "./helpers";
 
 /** A title no other test uses, so database counts belong to this test alone. */
 function uniqueTitle(label: string): string {
@@ -29,6 +39,7 @@ function watchCreates(page: Page): { count: () => number } {
 test.describe("JSON import", () => {
   test.beforeEach(async ({ page }) => {
     await openLanding(page);
+    await showItineraryForm(page, "Open itinerary");
   });
 
   test("Copy format sits beside the input and copies a format that imports", async ({ page, context }) => {
@@ -87,7 +98,7 @@ test.describe("JSON import", () => {
     await expect(titleField(page)).toHaveValue(title);
 
     // Days and activities keep the order they were written in.
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText([/Sun 16 May/, /Sat 15 May/]);
+    await expect(dayHeadings(page)).toHaveText([/Sun 16 May/, /Sat 15 May/]);
     await expect(stops(day(page, 1))).toHaveText([/Dinner/, /Coffee/, /Wander/]);
     await expect(toggle(stop(day(page, 1), "Wander"))).toContainText("Anytime");
     await expect(toggle(stop(day(page, 1), "Dinner"))).toContainText("Bairro Alto");

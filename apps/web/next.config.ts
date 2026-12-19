@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 const standalone = process.env.NEXT_OUTPUT === "standalone";
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
   // The shared schema ships as TypeScript source, so Next compiles it.

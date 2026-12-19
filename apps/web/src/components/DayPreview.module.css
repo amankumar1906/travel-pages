@@ -1,0 +1,61 @@
+.page {
+  background: white;
+  padding: 12px;
+  border-radius: 24px;
+  box-shadow: 0 2px 6px #2f2d250a, 0 16px 50px -18px #2f2d252e;
+  width: min(100%, 30rem);
+  justify-self: center;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+}
+.cover {
+  position: relative;
+  height: 148px;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.cover img { object-fit: cover; animation: show .3s both; }
+.cover h3 {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 44px 20px 16px;
+  font-size: 1.85rem;
+  letter-spacing: -.045em;
+  font-weight: 560;
+  color: white;
+  background: linear-gradient(transparent, #0009);
+}
+.days { display: flex; gap: 4px; padding: 12px 0; }
+.days button {
+  flex: 1;
+  font-size: .875rem;
+  font-weight: 590;
+  cursor: pointer;
+  background: none;
+  border: none;
+  min-height: 44px;
+  border-radius: 12px;
+}
+.days button:hover { background: var(--accent-soft); }
+.days button[aria-pressed=true] { background: var(--ink); color: white; }
+.stops { padding: 0 12px; animation: show .35s ease; }
+.stops p {
+  display: flex;
+  gap: 1.25rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--rule);
+  font-weight: 560;
+}
+.stops time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .94em; font-weight: 440; }
+.page a {
+  display: flex;
+  padding: .9rem .25rem;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  font-size: .93rem;
+  font-weight: 560;
+  text-decoration: none;
+}
+.page a:hover { text-decoration: underline; text-underline-offset: 4px; }
+@keyframes show { from { opacity: .3; } }

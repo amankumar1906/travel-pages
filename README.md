@@ -1,6 +1,10 @@
-# Itinerary Docs
+# Travel Pages
 
 A standalone itinerary editor. A traveller creates a trip, or pastes JSON produced by an external agent, edits the day-by-day plan and reopens it later at the same URL.
+
+Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can edit the trip and view its covers.
+
+Each day starts with a landscape cover unless the itinerary specifies a photo. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
 
 ## Architecture
 

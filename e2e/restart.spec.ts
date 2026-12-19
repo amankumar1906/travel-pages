@@ -12,8 +12,8 @@ import { E2E_DATABASE_URL } from "./env";
 import {
   andSaved,
   day,
-  editorReady,
   EXAMPLE_JSON,
+  importTrip,
   saveFailure,
   saveStatus,
   stop,
@@ -86,12 +86,7 @@ test.afterAll(async () => {
 test("edits survive the API and the web server restarting", async ({ page, context }) => {
   test.setTimeout(120_000);
 
-  await page.goto("/");
-  const open = page.getByRole("region", { name: "Open itinerary" });
-  await expect(open.getByRole("button", { name: "Open itinerary" })).toBeEnabled();
-  await open.getByLabel("Itinerary JSON").fill(EXAMPLE_JSON);
-  await open.getByRole("button", { name: "Open itinerary" }).click();
-  await editorReady(page);
+  await importTrip(page, EXAMPLE_JSON);
   const url = page.url();
 
   await toggle(stop(day(page, 1), "Lunch")).click();

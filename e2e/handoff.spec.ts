@@ -10,8 +10,10 @@ import {
   andSaved,
   createTrip,
   day,
+  dayHeadings,
   importTrip,
   openLanding,
+  showItineraryForm,
   stop,
   stops,
   titleField,
@@ -34,7 +36,7 @@ test("an agent's itinerary is imported, edited, reopened and kept apart from a h
   const lisbonId = tripId(page);
 
   await expect(titleField(page)).toHaveValue("Lisbon");
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+  await expect(dayHeadings(page)).toHaveText([
     /Day 1\s*Sat 15 May/,
     /Day 2\s*Sun 16 May/,
   ]);
@@ -55,7 +57,7 @@ test("an agent's itinerary is imported, edited, reopened and kept apart from a h
   await reopened.goto(lisbonUrl);
 
   await expect(titleField(reopened)).toHaveValue("Lisbon");
-  await expect(reopened.getByRole("heading", { level: 2 })).toHaveText([
+  await expect(dayHeadings(reopened)).toHaveText([
     /Day 1\s*Sat 15 May/,
     /Day 2\s*Sun 16 May/,
   ]);
@@ -74,7 +76,7 @@ test("an agent's itinerary is imported, edited, reopened and kept apart from a h
   const portoUrl = page.url();
   const portoId = tripId(page);
   expect(portoId).not.toBe(lisbonId);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+  await expect(dayHeadings(page)).toHaveText([
     /Day 1\s*Tue 1 Jun/,
     /Day 2\s*Wed 2 Jun/,
   ]);
@@ -125,7 +127,7 @@ test("invalid JSON from an agent is kept, explained and not saved", async ({ pag
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/trips") creates += 1;
   });
   await openLanding(page);
-  const form = page.getByRole("region", { name: "Open itinerary" });
+  const form = await showItineraryForm(page, "Open itinerary");
   const input = form.getByLabel("Itinerary JSON");
   const submit = form.getByRole("button", { name: "Open itinerary" });
   const problem = form.getByRole("alert");

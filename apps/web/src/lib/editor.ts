@@ -4,10 +4,10 @@
  * Each stop carries a `key` that exists only in the browser. It keeps React
  * rows stable while stops move, and it never reaches the saved document.
  */
-import type { Activity, Trip } from "@itinerary/schema";
+import { isDayCover, type Activity, type Day, type Trip } from "@itinerary/schema";
 
 export type Stop = Activity & { key: string };
-export type DayDoc = { date: string; stops: Stop[] };
+export type DayDoc = Omit<Day, "activities"> & { stops: Stop[] };
 export type Doc = { title: string; days: DayDoc[] };
 
 export type StopFields = {
@@ -19,6 +19,7 @@ export type StopFields = {
 
 export type Action =
   | { type: "title"; title: string }
+  | { type: "cover"; day: number; cover?: string }
   | { type: "add"; day: number; key: string; fields: StopFields }
   | { type: "update"; key: string; patch: Partial<StopFields> }
   | { type: "move"; key: string; by: -1 | 1 }
@@ -37,9 +38,9 @@ export function newKey(): string {
 export function fromTrip(trip: Trip): Doc {
   return {
     title: trip.title,
-    days: trip.days.map((day) => ({
-      date: day.date,
-      stops: day.activities.map((activity) => ({ ...activity, key: newKey() })),
+    days: trip.days.map(({ activities, ...day }) => ({
+      ...day,
+      stops: activities.map((activity) => ({ ...activity, key: newKey() })),
     })),
   };
 }
@@ -48,9 +49,9 @@ export function fromTrip(trip: Trip): Doc {
 export function toTrip(doc: Doc): Trip {
   return {
     title: doc.title.trim(),
-    days: doc.days.map((day) => ({
-      date: day.date,
-      activities: day.stops.map((stop) => {
+    days: doc.days.map(({ stops, ...day }) => ({
+      ...day,
+      activities: stops.map((stop) => {
         const activity: Activity = { name: stop.name.trim() };
         if (stop.time) activity.time = stop.time;
         const address = stop.address?.trim();
@@ -111,6 +112,18 @@ export function reduce(doc: Doc, action: Action): Doc {
   switch (action.type) {
     case "title":
       return action.title.trim() ? { ...doc, title: action.title } : doc;
+
+    case "cover": {
+      const current = doc.days[action.day];
+      if (!current || current.cover === action.cover) return doc;
+      if (action.cover !== undefined && !isDayCover(action.cover)) return doc;
+      const updated = { ...current };
+      if (action.cover === undefined) delete updated.cover;
+      else updated.cover = action.cover;
+      const days = [...doc.days];
+      days[action.day] = updated;
+      return { ...doc, days };
+    }
 
     case "add": {
       const target = doc.days[action.day];

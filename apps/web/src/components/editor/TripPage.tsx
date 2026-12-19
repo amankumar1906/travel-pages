@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Link2, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Trip } from "@itinerary/schema";
 import { ApiError, loadTrip } from "@/lib/api";
@@ -24,10 +25,37 @@ const STATUS_LABEL: Record<SaveState["status"], string> = {
 };
 
 function SaveStatus({ state }: { state: SaveState }) {
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timeout = setTimeout(() => setResult(null), 3000);
+    return () => clearTimeout(timeout);
+  }, [result]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(location.origin + location.pathname);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  }
+
   return (
-    <span className={styles.status} data-state={state.status}>
-      {STATUS_LABEL[state.status]}
-    </span>
+    <div className={styles.actions}>
+      <span role="status" className={styles.status} data-state={state.status}>
+        {STATUS_LABEL[state.status]}
+      </span>
+      <button className="btn btn-primary" title="Anyone with this link can edit the trip" onClick={copy}>
+        {result === "copied" ? <Check size={17} /> : <Link2 size={17} />}
+        <span aria-live="polite">{result === "copied" ? "Copied" : "Copy link"}</span>
+      </button>
+      {result && (
+        <span role="status" className={styles.tip}>
+          {result === "failed" ? "Copy the address from your browser." : "Anyone with the link can edit this trip."}
+        </span>
+      )}
+    </div>
   );
 }
 

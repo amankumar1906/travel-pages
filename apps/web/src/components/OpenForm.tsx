@@ -45,7 +45,7 @@ async function copyText(text: string): Promise<boolean> {
   return copied;
 }
 
-export function OpenForm() {
+export function OpenForm({ onCreated }: { onCreated: () => void }) {
   const uid = useId();
   const hydrated = useHydrated();
   const router = useRouter();
@@ -101,6 +101,7 @@ export function OpenForm() {
       const stored = await createTrip(result.trip);
       // This page stays mounted while hidden, so leave a clean form behind.
       setText("");
+      onCreated();
       router.push(`/i/${stored.id}`);
     } catch (caught) {
       // The server runs the same schema, so its findings read the same way.
@@ -194,8 +195,7 @@ export function OpenForm() {
             </div>
           )}
           <p id={`${uid}-json-hint`} className="hint">
-            Paste the JSON an external agent wrote for this trip. Copy format gives the agent
-            the shape to follow.
+            Paste a plan in JSON. Use Copy format to give your AI assistant a template.
           </p>
         </div>
 

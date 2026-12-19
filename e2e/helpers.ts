@@ -5,18 +5,31 @@ export const EXAMPLE_JSON = `{"title":"Lisbon","days":[{"date":"2027-05-15","act
   {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
 ]},{"date":"2027-05-16","activities":[]}]}`;
 
-/** Open the landing page and wait until its forms are interactive. */
+/** Wait until both buttons can open their dialogs. */
 export async function openLanding(page: Page) {
   await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "Create itinerary" }),
-  ).toBeEnabled();
+  for (const name of ["Create itinerary", "Open itinerary"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
+  }
+}
+
+/** Scope the submit button to its form because the launcher has the same name. */
+export async function showItineraryForm(
+  page: Page,
+  name: "Create itinerary" | "Open itinerary",
+): Promise<Locator> {
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await expect(dialog).toBeVisible();
+  const form = dialog.getByRole("region", { name, exact: true });
+  await expect(form.getByRole("button", { name, exact: true })).toBeEnabled();
+  return form;
 }
 
 /** Fill in Create itinerary and wait for the editor. */
 export async function createTrip(page: Page, title: string, start: string, end: string) {
   await openLanding(page);
-  const form = page.getByRole("region", { name: "Create itinerary" });
+  const form = await showItineraryForm(page, "Create itinerary");
   await form.getByLabel("Trip title").fill(title);
   await form.getByLabel("Start date").fill(start);
   await form.getByLabel("End date").fill(end);
@@ -28,7 +41,7 @@ export async function createTrip(page: Page, title: string, start: string, end: 
 /** Paste JSON into Open itinerary and wait for the editor. */
 export async function importTrip(page: Page, json: string) {
   await openLanding(page);
-  const form = page.getByRole("region", { name: "Open itinerary" });
+  const form = await showItineraryForm(page, "Open itinerary");
   await form.getByLabel("Itinerary JSON").fill(json);
   await form.getByRole("button", { name: "Open itinerary" }).click();
   await editorReady(page);
@@ -85,6 +98,11 @@ export function titleField(page: Page): Locator {
 /** One day of the editor, by its position starting at 1. */
 export function day(page: Page, number: number): Locator {
   return page.getByRole("region", { name: new RegExp(`^Day ${number}\\b`) });
+}
+
+/** Day headings in itinerary order, independent of the day navigation. */
+export function dayHeadings(page: Page): Locator {
+  return page.getByRole("region", { name: /^Day \d+\b/ }).getByRole("heading", { level: 2 });
 }
 
 /** The rows of a day, in order. */

@@ -3,6 +3,7 @@ import {
   addStop,
   createTrip,
   day,
+  dayHeadings,
   EXAMPLE_JSON,
   importTrip,
   stop,
@@ -31,7 +32,7 @@ test.describe("day editor", () => {
     await createTrip(page, "Lisbon", "2027-05-15", "2027-05-17");
 
     await expect(page.getByText("3 days · Sat 15 May to Mon 17 May 2027")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    await expect(dayHeadings(page)).toHaveText([
       /Day 1\s*Sat 15 May/,
       /Day 2\s*Sun 16 May/,
       /Day 3\s*Mon 17 May/,
@@ -172,11 +173,11 @@ test.describe("day editor", () => {
     await importTrip(page, EXAMPLE_JSON);
 
     await titleField(page).fill("Lisbon in May");
-    await expect(page).toHaveTitle("Lisbon in May · Itinerary Docs");
+    await expect(page).toHaveTitle("Lisbon in May · Travel Pages");
 
     await titleField(page).fill("");
     await expect(page.getByText(/A trip needs a title/)).toBeVisible();
-    await expect(page).toHaveTitle("Lisbon in May · Itinerary Docs");
+    await expect(page).toHaveTitle("Lisbon in May · Travel Pages");
     await titleField(page).blur();
     await expect(titleField(page)).toHaveValue("Lisbon in May");
   });

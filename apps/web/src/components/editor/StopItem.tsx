@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Stop, StopFields } from "@/lib/editor";
 import { LIMITS, normalizeTime } from "@itinerary/schema";
+import { MapPin } from "lucide-react";
 import { AutoTextarea } from "./AutoTextarea";
 import { ArrowDown, ArrowUp, ChevronDown, Note, Trash } from "./icons";
 import styles from "./editor.module.css";
@@ -80,13 +81,16 @@ export function StopItem({
           </span>
         )}
         <span className={styles.what}>
-          <span className={styles.name}>{stop.name}</span>
-          {stop.address && <span className={styles.address}>{stop.address}</span>}
-          {stop.notes && !open && (
-            <span className={styles.hasNotes}>
-              <Note />
-              Notes
-            </span>
+          <span className={styles.name}>
+            {stop.name}
+            {stop.notes && !open && (
+              <span className={styles.hasNotes}>
+                <Note /><span className="visually-hidden">Notes</span>
+              </span>
+            )}
+          </span>
+          {stop.address && (
+            <span className={styles.address}><MapPin size={14} />{stop.address}</span>
           )}
         </span>
         <ChevronDown className={styles.chevron} />

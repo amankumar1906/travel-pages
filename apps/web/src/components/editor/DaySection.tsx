@@ -3,6 +3,8 @@
 import { useId } from "react";
 import { formatDay } from "@itinerary/schema";
 import type { DayDoc, StopFields } from "@/lib/editor";
+import { Image as ImageIcon } from "lucide-react";
+import { dayCover, DayPhoto } from "./DayPhoto";
 import { AddStop } from "./AddStop";
 import { type FocusTarget, StopItem } from "./StopItem";
 import styles from "./editor.module.css";
@@ -17,6 +19,7 @@ type Props = {
   otherDays: ReadonlyArray<{ index: number; label: string }>;
   openKeys: ReadonlySet<string>;
   focus: FocusRequest | null;
+  onCover: () => void;
   onFocused: () => void;
   onToggle: (key: string) => void;
   onAdd: (fields: StopFields) => void;
@@ -32,6 +35,7 @@ export function DaySection({
   otherDays,
   openKeys,
   focus,
+  onCover,
   onFocused,
   onToggle,
   onAdd,
@@ -43,11 +47,16 @@ export function DaySection({
   const headingId = useId();
   const dayLabel = formatDay(day.date);
   const count = day.stops.length;
+  const cover = dayCover(index, day.cover);
 
   return (
-    <li className={styles.day}>
+    <li className={styles.day} id={"day-" + (index + 1)}>
       <section aria-labelledby={headingId}>
-        <header className={styles.dayHeader}>
+        <header className={styles.dayHeader} data-cover={cover.startsWith("data:") ? "upload" : cover}>
+          <DayPhoto cover={cover} eager={index === 0} sizes="(max-width: 800px) 95vw, 850px" />
+          <button type="button" aria-haspopup="dialog" className={styles.change} onClick={onCover}>
+            <ImageIcon size={15} /> Change cover
+          </button>
           <h2 id={headingId} className={styles.dayHeading}>
             <span className={styles.dayNumber}>Day {index + 1}</span>
             <time className={styles.dayTitle} dateTime={day.date}>

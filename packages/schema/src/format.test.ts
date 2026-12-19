@@ -14,7 +14,7 @@ describe("the copied format", () => {
   });
 
   it("names every field and the formats that matter", () => {
-    for (const word of ['"title"', '"days"', '"date"', '"activities"', '"name"', '"time"', '"address"', '"notes"', "YYYY-MM-DD", "HH:MM"]) {
+    for (const word of ['"title"', '"days"', '"date"', '"cover"', '"activities"', '"name"', '"time"', '"address"', '"notes"', "YYYY-MM-DD", "HH:MM"]) {
       expect(TRIP_FORMAT, word).toContain(word);
     }
   });

@@ -8,6 +8,7 @@ import {
   importTrip,
   saveFailure,
   saveStatus,
+  showItineraryForm,
   stop,
   stops,
   titleField,
@@ -125,7 +126,9 @@ test.describe("persistence", () => {
     await page.goto("/i/not-an-id");
     await expect(page.getByRole("heading", { name: "No itinerary at this link" })).toBeVisible();
     await page.getByRole("link", { name: "create or open an itinerary" }).click();
-    await expect(page.getByRole("heading", { name: "Create itinerary" })).toBeVisible();
+    await expect(page).toHaveURL("/");
+    const create = await showItineraryForm(page, "Create itinerary");
+    await expect(create.getByRole("heading", { name: "Create itinerary" })).toBeVisible();
   });
 
   test("keeps two trips apart", async ({ page }) => {

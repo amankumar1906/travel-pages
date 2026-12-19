@@ -35,7 +35,7 @@ function validate(title: string, start: string, end: string): Errors {
   return errors;
 }
 
-export function CreateForm() {
+export function CreateForm({ onCreated }: { onCreated: () => void }) {
   const uid = useId();
   const hydrated = useHydrated();
   const router = useRouter();
@@ -86,6 +86,7 @@ export function CreateForm() {
       setTitle("");
       setStart("");
       setEnd("");
+      onCreated();
       router.push(`/i/${stored.id}`);
     } catch (error) {
       setFailure(error instanceof ApiError ? error.message : "Something went wrong.");
@@ -110,6 +111,7 @@ export function CreateForm() {
             className="input"
             type="text"
             name="title"
+            placeholder="A weekend in Lisbon"
             autoComplete="off"
             maxLength={120}
             required
@@ -186,7 +188,7 @@ export function CreateForm() {
         </div>
 
         <p className="hint" aria-live="polite">
-          {summary ?? "One empty day is made for each date, both ends included."}
+          {summary ?? "Choose your dates to start a page for each day."}
         </p>
 
         <div className={styles.actions}>

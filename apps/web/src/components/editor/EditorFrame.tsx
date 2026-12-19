@@ -6,13 +6,15 @@ type Props = {
   status?: React.ReactNode;
   /** Shown under the top bar, e.g. a save failure. */
   notice?: React.ReactNode;
+  busy?: boolean;
   children: React.ReactNode;
 };
 
 /** The page chrome every editor state shares: top bar, then content. */
-export function EditorFrame({ status, notice, children }: Props) {
+export function EditorFrame({ status, notice, children, busy }: Props) {
   return (
     <div className={styles.shell}>
+      <a className="skip" href="#plan">Skip to itinerary</a>
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <Wordmark />
@@ -20,7 +22,7 @@ export function EditorFrame({ status, notice, children }: Props) {
         </div>
         {notice}
       </header>
-      <main className={styles.main}>{children}</main>
+      <main id="plan" inert={busy} className={styles.main}>{children}</main>
     </div>
   );
 }

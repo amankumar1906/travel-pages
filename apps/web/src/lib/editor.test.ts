@@ -43,6 +43,39 @@ describe("fromTrip and toTrip", () => {
   });
 });
 
+describe("day covers", () => {
+  it("changes a single cover without touching stops, then resets it to the default", () => {
+    const original = fromTrip(TRIP);
+    const updated = reduce(original, { type: "cover", day: 0, cover: "coast" });
+    expect(updated.days[0].stops).toBe(original.days[0].stops);
+    expect(updated.days[1]).toBe(original.days[1]);
+    expect(toTrip(updated).days[0].cover).toBe("coast");
+    const reset = reduce(updated, { type: "cover", day: 0 });
+    expect(reset.days[0]).not.toHaveProperty("cover");
+    expect(toTrip(reset)).toStrictEqual(TRIP);
+  });
+
+  it("keeps imported covers on their days when stops change position or day", () => {
+    const photo = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vfwgAA=";
+    let doc = fromTrip({
+      ...TRIP,
+      days: [{ ...TRIP.days[0], cover: photo }, { ...TRIP.days[1], cover: "river" }],
+    });
+    doc = reduce(doc, { type: "move", key: keyOf(doc, "Wander"), by: -1 });
+    doc = reduce(doc, { type: "moveToDay", key: keyOf(doc, "Lunch"), day: 1 });
+    const saved = toTrip(doc);
+    expect(saved.days.map((day) => day.cover)).toEqual([photo, "river"]);
+    expect(parseTrip(saved)).toEqual({ ok: true, trip: saved });
+  });
+
+  it("ignores an invalid day or cover and redundant selections", () => {
+    const doc = fromTrip(TRIP);
+    expect(reduce(doc, { type: "cover", day: -1, cover: "plain" })).toBe(doc);
+    expect(reduce(doc, { type: "cover", day: 0, cover: "https://example.org/a.jpg" })).toBe(doc);
+    expect(reduce(doc, { type: "cover", day: 0 })).toBe(doc);
+  });
+});
+
 describe("editing stops", () => {
   it("changes a time and leaves the order alone", () => {
     let doc = fromTrip(TRIP);

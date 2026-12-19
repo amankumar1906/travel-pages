@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrip, LIMITS, normalizeTime, parseTrip, parseTripJson } from "./trip.ts";
+import { buildTrip, COVER_IDS, LIMITS, normalizeTime, parseTrip, parseTripJson } from "./trip.ts";
 
 const EXAMPLE = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
   {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
@@ -180,7 +180,7 @@ describe("parseTrip", () => {
       }),
     ).toEqual([
       { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address and notes.' },
-      { path: "days[0].stops", message: '"stops" is not a field here. The fields are date and activities.' },
+      { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover and activities.' },
       { path: "currency", message: '"currency" is not a field here. The fields are title and days.' },
     ]);
   });
@@ -233,6 +233,41 @@ describe("parseTrip", () => {
     expect(issuesOf({ title: "x".repeat(LIMITS.title + 1), days: [{ date: "2027-05-15", activities: [] }] })).toEqual([
       { path: "title", message: `The title is longer than ${LIMITS.title} characters.` },
     ]);
+  });
+});
+
+describe("day covers", () => {
+  const withCover = (cover: unknown) => ({
+    title: "Lisbon",
+    days: [{ date: "2027-05-15", cover, activities: [] }],
+  });
+  const webp = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vfwgAA=";
+  const jpeg = "data:image/jpeg;base64,/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALKAD//Z";
+
+  it("keeps built-in covers and inline JPEG and WebP images in pasted trips", () => {
+    for (const cover of [...COVER_IDS, jpeg, webp]) {
+      const trip = withCover(cover);
+      expect(parseTripJson(JSON.stringify(trip))).toEqual({ ok: true, trip });
+    }
+  });
+
+  it("rejects unknown IDs, external URLs, invalid base64 and mismatched image signatures", () => {
+    for (const cover of [
+      null, 42, "", "unknown", "https://example.org/photo.jpeg",
+      "data:image/svg+xml;base64,PHN2Zy8+", "data:image/jpeg;base64,SGVsbG8=",
+      jpeg.replace("jpeg", "webp"), webp.replace("webp", "jpeg"),
+      webp.slice(0, -1), webp + "\n", jpeg.replace("2wBD", "!!!?"),
+    ]) {
+      expect(issuesOf(withCover(cover)), String(cover)).toMatchObject([{ path: "days[0].cover" }]);
+    }
+  });
+
+  it("counts the full data URL toward the per-cover limit", () => {
+    const prefix = "data:image/jpeg;base64,";
+    const byteLimit = Math.floor((LIMITS.cover - prefix.length) / 4) * 3;
+    const image = (size: number) => prefix + btoa("\xff\xd8\xff" + "a".repeat(size - 5) + "\xff\xd9");
+    expect(parseTrip(withCover(image(byteLimit))).ok).toBe(true);
+    expect(issuesOf(withCover(image(byteLimit + 1)))).toMatchObject([{ path: "days[0].cover" }]);
   });
 });
 

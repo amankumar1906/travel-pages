@@ -5,6 +5,7 @@ import {
   formatDay,
   formatRange,
   LIMITS,
+  MAX_BODY_BYTES,
   pluralDays,
   type Trip,
 } from "@itinerary/schema";
@@ -18,6 +19,10 @@ import {
   type StopFields,
   toTrip,
 } from "@/lib/editor";
+import { CalendarDays } from "lucide-react";
+import { DayNav } from "./DayNav";
+import { dayCover } from "./DayPhoto";
+import { CoverPicker } from "./CoverPicker";
 import { AutoTextarea } from "./AutoTextarea";
 import { DaySection, type FocusRequest } from "./DaySection";
 import { EditorFrame } from "./EditorFrame";
@@ -26,6 +31,7 @@ import styles from "./editor.module.css";
 
 type Props = {
   initialTrip: Trip;
+  busy?: boolean;
   /** Called with the full trip after every change. */
   onChange: (trip: Trip) => void;
   /** Shown at the right of the top bar, e.g. the save state. */
@@ -36,9 +42,10 @@ type Props = {
 
 type Deleted = { day: number; index: number; stop: Stop };
 
-export function TripEditor({ initialTrip, onChange, status, notice }: Props) {
+export function TripEditor({ initialTrip, onChange, status, notice, busy }: Props) {
   const uid = useId();
   const [doc, dispatch] = useReducer(reduce, initialTrip, fromTrip);
+  const [picking, setPicking] = useState<number | null>(null);
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [deleted, setDeleted] = useState<Deleted | null>(null);
@@ -54,7 +61,7 @@ export function TripEditor({ initialTrip, onChange, status, notice }: Props) {
   }, [doc, onChange]);
 
   useEffect(() => {
-    document.title = `${doc.title.trim()} · Itinerary Docs`;
+    document.title = `${doc.title.trim()} · Travel Pages`;
   }, [doc.title]);
 
   const clearFocus = useCallback(() => setFocus(null), []);
@@ -72,6 +79,20 @@ export function TripEditor({ initialTrip, onChange, status, notice }: Props) {
   function edit(action: Action) {
     setDeleted(null);
     dispatch(action);
+  }
+
+  function selectCover(cover?: string) {
+    if (picking === null) return;
+    const action: Action = { type: "cover", day: picking, cover };
+    if (cover?.startsWith("data:")) {
+      const bytes = new Blob([JSON.stringify(toTrip(reduce(doc, action)))]).size;
+      if (bytes > MAX_BODY_BYTES - 8000) {
+        throw new Error("This trip is almost full. Pick a gallery photo or remove an uploaded photo first.");
+      }
+    }
+    edit(action);
+    setPicking(null);
+    setAnnouncement("Updated the cover for " + dayLabels[picking] + ".");
   }
 
   function toggle(key: string) {
@@ -136,7 +157,7 @@ export function TripEditor({ initialTrip, onChange, status, notice }: Props) {
   }
 
   return (
-    <EditorFrame status={status} notice={notice}>
+    <EditorFrame status={status} notice={notice} busy={busy}>
       <div className={styles.titleBlock}>
         <h1 className="visually-hidden">{doc.title.trim()}</h1>
         <AutoTextarea
@@ -171,30 +192,42 @@ export function TripEditor({ initialTrip, onChange, status, notice }: Props) {
             A trip needs a title. Still saved as “{doc.title.trim()}”.
           </p>
         )}
-        <p className={styles.meta}>{meta}</p>
+        <p className={styles.meta}><CalendarDays size={17} />{meta}</p>
       </div>
 
-      <ol className={styles.days}>
-        {doc.days.map((day, index) => (
-          <DaySection
-            key={index}
-            day={day}
-            index={index}
-            otherDays={dayLabels
-              .map((label, other) => ({ index: other, label }))
-              .filter((other) => other.index !== index)}
-            openKeys={openKeys}
-            focus={focus}
-            onFocused={clearFocus}
-            onToggle={toggle}
-            onAdd={(fields) => add(index, fields)}
-            onUpdate={(key, patch) => edit({ type: "update", key, patch })}
-            onMove={move}
-            onMoveToDay={moveToDay}
-            onDelete={remove}
-          />
-        ))}
-      </ol>
+      <div className={styles.layout}>
+        <DayNav days={doc.days} />
+        <ol className={styles.days}>
+          {doc.days.map((day, index) => (
+            <DaySection
+              key={index}
+              day={day}
+              index={index}
+              onCover={() => setPicking(index)}
+              otherDays={dayLabels
+                .map((label, other) => ({ index: other, label }))
+                .filter((other) => other.index !== index)}
+              openKeys={openKeys}
+              focus={focus}
+              onFocused={clearFocus}
+              onToggle={toggle}
+              onAdd={(fields) => add(index, fields)}
+              onUpdate={(key, patch) => edit({ type: "update", key, patch })}
+              onMove={move}
+              onMoveToDay={moveToDay}
+              onDelete={remove}
+            />
+          ))}
+        </ol>
+      </div>
+      {picking !== null && (
+        <CoverPicker
+          index={picking}
+          selected={dayCover(picking, doc.days[picking].cover)}
+          onClose={() => setPicking(null)}
+          onSelect={selectCover}
+        />
+      )}
 
       <p className="visually-hidden" role="status">
         {announcement}

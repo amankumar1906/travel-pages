@@ -19,6 +19,8 @@ export type Activity = {
 export type Day = {
   /** `YYYY-MM-DD` */
   date: string;
+  /** Built-in photo id or a JPEG/WebP data URL. Omit to use the day's default. */
+  cover?: string;
   activities: Activity[];
 };
 
@@ -32,12 +34,38 @@ export const LIMITS = {
   name: 200,
   address: 300,
   notes: 4000,
+  cover: 95_000,
   days: MAX_DAYS,
   activitiesPerDay: 100,
 } as const;
 
 /** Largest request body the API accepts, in bytes. */
 export const MAX_BODY_BYTES = 1_000_000;
+
+export const COVER_IDS = [
+  "inari", "grove", "yasaka", "matcha", "spring", "river", "blossom", "kiyomizu",
+  "lantern", "street", "garden", "evening", "alpine", "coast", "desert", "island", "plain",
+] as const;
+
+/** Accept only built-in covers and bounded, inline images. Never fetch a URL from a trip. */
+export function isDayCover(value: string): boolean {
+  if (value.length > LIMITS.cover) return false;
+  if (COVER_IDS.some((id) => id === value)) return true;
+  const prefix = /^data:image\/(jpeg|webp);base64,/.exec(value);
+  if (!prefix) return false;
+  const encoded = value.slice(prefix[0].length);
+  try {
+    const bytes = atob(encoded);
+    // atob also accepts whitespace and missing padding. Canvas emits canonical base64.
+    if (btoa(bytes) !== encoded) return false;
+    if (prefix[1] === "jpeg") {
+      return bytes.startsWith("\xff\xd8\xff") && bytes.endsWith("\xff\xd9");
+    }
+    return bytes.startsWith("RIFF") && /^WEBPVP8[ LX]/.test(bytes.slice(8, 16)) && bytes.length > 20;
+  } catch {
+    return false;
+  }
+}
 
 const TRIP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -128,6 +156,10 @@ const daySchema = z.strictObject(
         error: (issue) =>
           `${JSON.stringify(issue.input)} is not a calendar date. Write it as YYYY-MM-DD, like 2027-05-15.`,
       }),
+    cover: z
+      .string({ error: "The cover must be a photo ID or an inline image." })
+      .refine(isDayCover, "Choose a built-in cover or a small JPEG or WebP data URL.")
+      .optional(),
     activities: z
       .array(activitySchema, {
         error: (issue) =>
@@ -192,7 +224,7 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 
 const ALLOWED_KEYS: Record<string, string> = {
   trip: "title and days",
-  day: "date and activities",
+  day: "date, cover and activities",
   activity: "name, time, address and notes",
 };
 
@@ -203,7 +235,7 @@ function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
 
 // The order fields are written in, so problems can be listed the way the
 // document reads. Fields the schema does not know sort after the ones it does.
-const FIELD_ORDER = ["title", "days", "date", "activities", "name", "time", "address", "notes"];
+const FIELD_ORDER = ["title", "days", "date", "cover", "activities", "name", "time", "address", "notes"];
 
 function rank(part: PropertyKey): number {
   if (typeof part === "number") return part;
