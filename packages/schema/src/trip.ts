@@ -19,13 +19,15 @@ export type Activity = {
 export type Day = {
   /** `YYYY-MM-DD` */
   date: string;
-  /** Built-in photo id or a JPEG/WebP data URL. Omit to use the day's default. */
+  /** Older trips saved covers on individual days. Keep them intact when editing. */
   cover?: string;
   activities: Activity[];
 };
 
 export type Trip = {
   title: string;
+  /** Built-in photo ID or JPEG/WebP data URL. Omit to use the default. */
+  cover?: string;
   days: Day[];
 };
 
@@ -143,6 +145,11 @@ const activitySchema = z
     return clean;
   });
 
+const optionalCover = z
+  .string({ error: "The cover must be a photo ID or an inline image." })
+  .refine(isDayCover, "Choose a built-in cover or a small JPEG or WebP data URL.")
+  .optional();
+
 const daySchema = z.strictObject(
   {
     date: z
@@ -156,10 +163,7 @@ const daySchema = z.strictObject(
         error: (issue) =>
           `${JSON.stringify(issue.input)} is not a calendar date. Write it as YYYY-MM-DD, like 2027-05-15.`,
       }),
-    cover: z
-      .string({ error: "The cover must be a photo ID or an inline image." })
-      .refine(isDayCover, "Choose a built-in cover or a small JPEG or WebP data URL.")
-      .optional(),
+    cover: optionalCover,
     activities: z
       .array(activitySchema, {
         error: (issue) =>
@@ -187,6 +191,7 @@ export const tripSchema = z.strictObject(
       .trim()
       .min(1, "Add a title for the trip.")
       .max(LIMITS.title, `The title is longer than ${LIMITS.title} characters.`),
+    cover: optionalCover,
     days: z
       .array(daySchema, {
         error: (issue) =>
@@ -223,7 +228,7 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 }
 
 const ALLOWED_KEYS: Record<string, string> = {
-  trip: "title and days",
+  trip: "title, cover and days",
   day: "date, cover and activities",
   activity: "name, time, address and notes",
 };
@@ -235,7 +240,7 @@ function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
 
 // The order fields are written in, so problems can be listed the way the
 // document reads. Fields the schema does not know sort after the ones it does.
-const FIELD_ORDER = ["title", "days", "date", "cover", "activities", "name", "time", "address", "notes"];
+const FIELD_ORDER = ["title", "date", "cover", "days", "activities", "name", "time", "address", "notes"];
 
 function rank(part: PropertyKey): number {
   if (typeof part === "number") return part;

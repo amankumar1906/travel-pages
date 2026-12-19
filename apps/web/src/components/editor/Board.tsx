@@ -1,0 +1,277 @@
+"use client";
+
+import {
+  createContext, useEffect, useRef, useState,
+  type KeyboardEvent, type PointerEvent, type ReactNode,
+} from "react";
+import { LIMITS } from "@itinerary/schema";
+import type { DayDoc, Stop } from "@/lib/editor";
+import { DayNav } from "./DayNav";
+import { StopSummary } from "./StopSummary";
+import styles from "./editor.module.css";
+
+type Slot = { day: number; index: number };
+type Preview = { key: string; target: Slot | null };
+export const DragContext = createContext<Preview | null>(null);
+
+type Props = {
+  days: DayDoc[];
+  children: ReactNode;
+  onDrop: (key: string, day: number, index: number, keyboard: boolean) => void;
+  announce: (message: string) => void;
+};
+
+type Pointer = {
+  id: number;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  width: number;
+};
+type Move = {
+  source: Slot;
+  stop: Stop;
+  pointer?: Pointer;
+  target: Slot | null;
+  active: boolean;
+};
+
+function origin(element: Element): Slot | null {
+  const row = element.closest<HTMLElement>("[data-row]");
+  const column = row?.closest<HTMLElement>("[data-column]");
+  if (!column || !row) return null;
+  return { day: Number(column.dataset.column), index: Number(row.dataset.row) };
+}
+
+function edgeSpeed(position: number, min: number, max: number) {
+  const margin = 42;
+  const delta = position < min + margin ? position - min - margin : Math.max(0, position - max + margin);
+  return Math.max(-16, Math.min(16, delta * 0.4));
+}
+
+// Track a proposed slot while the card is in flight. Only a successful drop
+// changes the trip, so autosave never receives a half-finished move.
+export function Board({ days, children, onDrop, announce }: Props) {
+  const list = useRef<HTMLOListElement>(null);
+  const ghost = useRef<HTMLDivElement>(null);
+  const session = useRef<Move | null>(null);
+  const frame = useRef(0);
+  const suppressClick = useRef(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [floating, setFloating] = useState<Stop | null>(null);
+
+  function length(move: Move, day: number) {
+    return days[day].stops.length - Number(move.source.day === day);
+  }
+
+  function aim(move: Move, target: Slot | null) {
+    if (target && move.source.day !== target.day && length(move, target.day) >= LIMITS.activitiesPerDay) {
+      target = null;
+    }
+    if (move.active && move.target?.day === target?.day && move.target?.index === target?.index) return;
+    move.active = true;
+    move.target = target;
+    setPreview({ key: move.stop.key, target });
+    if (target) {
+      announce(move.stop.name + ", Day " + (target.day + 1) + ", position " + (target.index + 1) + ".");
+    } else {
+      announce("Move over a day with space to drop the stop.");
+    }
+  }
+
+  function finish(commit: boolean) {
+    const move = session.current;
+    session.current = null;
+    cancelAnimationFrame(frame.current);
+    if (!move?.active) return;
+    setFloating(null);
+    setPreview(null);
+    if (commit && move.target) {
+      onDrop(move.stop.key, move.target.day, move.target.index, !move.pointer);
+    } else {
+      announce("Move cancelled.");
+      if (!move.pointer) list.current?.children[move.source.day].scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
+  useEffect(() => {
+    const cancel = () => {
+      if (!session.current) return;
+      session.current = null;
+      cancelAnimationFrame(frame.current);
+      setFloating(null);
+      setPreview(null);
+    };
+    function escape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape" && session.current?.pointer) cancel();
+    }
+    window.addEventListener("keydown", escape);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, []);
+
+  function destination(move: Move, x: number, y: number): Slot | null {
+    const board = list.current!;
+    const over = document.elementFromPoint(x, y);
+    const jump = over?.closest<HTMLElement>("[data-jump]");
+    if (jump && board.parentElement?.contains(jump)) {
+      const day = Number(jump.dataset.jump);
+      return { day, index: length(move, day) };
+    }
+    // A sticky toolbar can sit over the board while a long day is open.
+    if (!over || !board.contains(over)) return null;
+    const area = board.getBoundingClientRect();
+    if (x < area.left || x > area.right || y < area.top || y > area.bottom) return null;
+    const columns = Array.from(board.children);
+    const gap = parseFloat(getComputedStyle(board).columnGap) || 0;
+    const day = columns.findIndex(column => column.getBoundingClientRect().right + gap / 2 > x);
+    if (day === -1) return null;
+    const rows = columns[day].querySelectorAll<HTMLElement>("[data-row]");
+    let index = 0;
+    for (const row of rows) {
+      if (move.source.day === day && move.source.index === Number(row.dataset.row)) continue;
+      const rect = row.getBoundingClientRect();
+      if (y < rect.top + rect.height / 2) break;
+      index++;
+    }
+    return { day, index };
+  }
+
+  function position(move: Move, pointer: Pointer) {
+    const el = ghost.current!;
+    el.style.width = pointer.width + "px";
+    el.style.transform = "translate3d(" + (pointer.x - pointer.dx) + "px," +
+      (pointer.y - pointer.dy) + "px,0) rotate(-2deg)";
+    aim(move, destination(move, pointer.x, pointer.y));
+  }
+
+  function followEdges() {
+    const move = session.current;
+    const board = list.current;
+    if (!move?.pointer || !board) return;
+    const { x, y } = move.pointer;
+    const area = board.getBoundingClientRect();
+    const horizontal = y >= area.top && y <= area.bottom ? edgeSpeed(x, area.left, area.right) : 0;
+    const vertical = edgeSpeed(y, 74, window.innerHeight);
+    if (horizontal || vertical) {
+      board.scrollLeft += horizontal;
+      window.scrollBy({ top: vertical, behavior: "instant" });
+      position(move, move.pointer);
+    }
+    frame.current = requestAnimationFrame(followEdges);
+  }
+
+  function pointerDown(event: PointerEvent<HTMLOListElement>) {
+    suppressClick.current = false;
+    if (!event.isPrimary || event.button !== 0 || session.current) return;
+    const grip = (event.target as Element).closest<HTMLElement>(
+      event.pointerType === "mouse" ? "[data-handle], [data-summary]" : "[data-handle]",
+    );
+    const source = grip && origin(grip);
+    if (!grip || !source) return;
+    const rect = grip.closest("[data-row]")!.getBoundingClientRect();
+    const { clientX: x, clientY: y } = event;
+    grip.setPointerCapture(event.pointerId);
+    session.current = {
+      source, active: false, target: null, stop: days[source.day].stops[source.index],
+      pointer: {
+        id: event.pointerId, startX: x, startY: y, x, y,
+        dx: x - rect.left, dy: y - rect.top, width: rect.width,
+      },
+    };
+  }
+
+  function pointerMove(event: PointerEvent<HTMLOListElement>) {
+    const move = session.current;
+    if (!move?.pointer || move.pointer.id !== event.pointerId) return;
+    const p = move.pointer;
+    p.x = event.clientX;
+    p.y = event.clientY;
+    if (!move.active) {
+      if (Math.hypot(p.x - p.startX, p.y - p.startY) < 6) return;
+      suppressClick.current = true;
+      setFloating(move.stop);
+      frame.current = requestAnimationFrame(followEdges);
+    }
+    position(move, p);
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLOListElement>) {
+    const handle = (event.target as Element).closest("[data-handle]");
+    const source = handle && origin(handle);
+    if (!source || session.current?.pointer) return;
+    const move = session.current;
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (move) return finish(true);
+      const start = { source, stop: days[source.day].stops[source.index], active: false, target: null };
+      session.current = start;
+      aim(start, source);
+      return;
+    }
+    if (!move) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      return finish(false);
+    }
+    if (!event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    const { day, index } = move.target ?? source;
+    const nextDay = day + Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+    if (!days[nextDay]) return;
+    if (nextDay !== source.day && length(move, nextDay) >= LIMITS.activitiesPerDay) {
+      announce("Day " + (nextDay + 1) + " is full.");
+      return;
+    }
+    const next = index + Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+    const slot = Math.min(length(move, nextDay), Math.max(0, next));
+    aim(move, { day: nextDay, index: slot });
+    const column = list.current!.children[nextDay];
+    const rows = column.querySelectorAll("[data-row]");
+    (rows[slot] ?? rows[rows.length - 1] ?? column.querySelector("header"))?.scrollIntoView({
+      block: "nearest", inline: "nearest", behavior: "instant",
+    });
+  }
+
+  return (
+    <div className={styles.board} data-count={Math.min(days.length, 5)} data-dragging={preview ? "" : undefined}>
+      <DayNav days={days} board={list} target={preview?.target?.day} />
+      <DragContext.Provider value={preview}>
+        <ol
+          ref={list} className={styles.days} aria-label="Trip itinerary"
+          onPointerDown={pointerDown} onPointerMove={pointerMove}
+          onPointerUp={event => {
+            const move = session.current;
+            if (move?.pointer?.id !== event.pointerId) return;
+            if (move.active) aim(move, destination(move, event.clientX, event.clientY));
+            finish(true);
+          }}
+          onPointerCancel={() => finish(false)}
+          onLostPointerCapture={() => { if (session.current?.pointer) finish(false); }}
+          onClickCapture={event => {
+            if (suppressClick.current && event.detail) {
+              event.preventDefault();
+              event.stopPropagation();
+              suppressClick.current = false;
+            }
+          }}
+          onKeyDown={keyDown}
+          onBlur={() => { if (session.current && !session.current.pointer) finish(false); }}
+        >
+          {children}
+        </ol>
+      </DragContext.Provider>
+      <div aria-hidden="true" ref={ghost} className={styles.ghost} hidden={!floating}>
+        {floating && <div className={styles.summary}><StopSummary stop={floating} /></div>}
+      </div>
+    </div>
+  );
+}

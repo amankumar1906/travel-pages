@@ -2,9 +2,11 @@
 
 A standalone itinerary editor. A traveller creates a trip, or pastes JSON produced by an external agent, edits the day-by-day plan and reopens it later at the same URL.
 
-Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can edit the trip and view its covers.
+Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can edit the trip and view its cover.
 
-Each day starts with a landscape cover unless the itinerary specifies a photo. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
+The workspace shows up to four days side by side. Drag a stop to reorder it or move it to another day. On a phone, swipe between days or drag a handle onto a day tab. With the keyboard, focus the handle, press Space, move with the arrow keys and press Enter. Escape cancels. The app saves the final position and keeps the stop’s time and notes.
+
+The trip has one panoramic cover. Older documents use their first saved day photo until a trip cover is chosen. Their original day photos stay in the document for compatibility. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
 
 ## Architecture
 

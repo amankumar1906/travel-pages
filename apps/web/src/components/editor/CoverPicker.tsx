@@ -3,22 +3,22 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Check, Upload, X } from "lucide-react";
 import { isDayCover, LIMITS } from "@itinerary/schema";
-import { DayPhoto, names } from "./DayPhoto";
+import { CoverPhoto, names } from "./CoverPhoto";
 import styles from "./picker.module.css";
 
-// Store a small, flattened banner with the day. Never send the original file.
+// Store a small, flattened banner with the trip. Never send the original file.
 async function makeBanner(file: File) {
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 15_000_000) {
     throw new Error("Choose a JPEG, PNG or WebP photo up to 15 MB.");
   }
   const bitmap = await createImageBitmap(file);
   try {
-    const width = Math.min(bitmap.width, bitmap.height * 2.4);
-    const height = width / 2.4;
+    const width = Math.min(bitmap.width, bitmap.height * 3.3);
+    const height = width / 3.3;
     const canvas = document.createElement("canvas");
-    for (const size of [1440, 1080, 800, 540]) {
+    for (const size of [1920, 1440, 1080, 800, 540]) {
       canvas.width = Math.min(width, size);
-      canvas.height = canvas.width / 2.4;
+      canvas.height = canvas.width / 3.3;
       const ctx = canvas.getContext("2d", { alpha: false });
       if (!ctx) break;
       ctx.drawImage(bitmap, (bitmap.width - width) / 2, (bitmap.height - height) / 2,
@@ -34,13 +34,12 @@ async function makeBanner(file: File) {
 }
 
 type Props = {
-  index: number;
   selected: string;
   onClose: () => void;
   onSelect: (value?: string) => void;
 };
 
-export function CoverPicker({ index, selected, onClose, onSelect }: Props) {
+export function CoverPicker({ selected, onClose, onSelect }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [working, setWorking] = useState(false);
@@ -71,7 +70,7 @@ export function CoverPicker({ index, selected, onClose, onSelect }: Props) {
       onCancel={onClose} onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
       <div className={styles.inner}>
         <div className={styles.head}>
-          <h2 id="picker-title">Day {index + 1} cover</h2>
+          <h2 id="picker-title">Trip cover</h2>
           <button className={styles.close} aria-label="Close" onClick={onClose}><X size={21}/></button>
         </div>
         <button className={"btn btn-quiet " + styles.upload} onClick={() => file.current?.click()} disabled={working}>
@@ -89,7 +88,7 @@ export function CoverPicker({ index, selected, onClose, onSelect }: Props) {
           {Object.entries(names).map(([id, label]) => (
             <button key={id} aria-label={label} title={label} aria-pressed={selected === id}
               onClick={() => onSelect(id)} disabled={working}>
-              <DayPhoto cover={id} sizes="140px" />
+              <CoverPhoto cover={id} sizes="140px" />
               {selected === id && <Check size={22} strokeWidth={3} />}
             </button>
           ))}

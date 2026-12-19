@@ -1,58 +1,61 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { formatDay } from "@itinerary/schema";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { DayDoc } from "@/lib/editor";
-import { dayCover, DayPhoto } from "./DayPhoto";
+import { formatDay } from "@itinerary/schema";
 import styles from "./editor.module.css";
 
-export function DayNav({ days }: { days: DayDoc[] }) {
+type Props = {
+  days: DayDoc[];
+  board: RefObject<HTMLOListElement | null>;
+  target?: number;
+};
+
+export function DayNav({ days, board, target }: Props) {
   const [active, setActive] = useState(0);
   const nav = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const container = nav.current!;
-    const sections = Array.from(container.parentElement!.querySelectorAll("li[id^='day-']"));
-    let frame = 0;
-    function update() {
-      frame = 0;
-      const end = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-      const next = sections.findIndex(el => el.getBoundingClientRect().top > Math.max(158, window.innerHeight * 0.34));
-      setActive(end || next === -1 ? sections.length - 1 : Math.max(0, next - 1));
+    const list = board.current!;
+    function track() {
+      if (list.children.length < 2) return;
+      const step = list.children[1].getBoundingClientRect().left - list.children[0].getBoundingClientRect().left;
+      const end = list.scrollLeft > 0 && list.scrollLeft + list.clientWidth >= list.scrollWidth - 2;
+      setActive(end ? list.children.length - 1 : Math.round(list.scrollLeft / step) || 0);
     }
-    function schedule() {
-      if (!frame) frame = requestAnimationFrame(update);
-    }
-    const observer = new ResizeObserver(schedule);
-    for (const section of sections) observer.observe(section);
-    window.addEventListener("scroll", schedule, { passive: true });
+    const observer = new ResizeObserver(track);
+    observer.observe(list);
+    list.addEventListener("scroll", track, { passive: true });
     return () => {
-      window.removeEventListener("scroll", schedule);
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      list.removeEventListener("scroll", track);
     };
-  }, []);
+  }, [board]);
 
   useEffect(() => {
     const list = nav.current!;
-    const link = list.querySelector<HTMLElement>("[aria-current]");
+    const link = list.children[active] as HTMLElement | undefined;
     if (!link) return;
-    // Keep a long strip of days in view without moving the document.
     if (link.offsetLeft < list.scrollLeft || link.offsetLeft + link.offsetWidth > list.scrollLeft + list.clientWidth) {
       list.scrollLeft = link.offsetLeft - 12;
-    }
-    if (link.offsetTop < list.scrollTop || link.offsetTop + link.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = link.offsetTop - 12;
     }
   }, [active]);
 
   return (
     <nav aria-label="Itinerary days" ref={nav} className={styles.nav}>
-      <p>Itinerary</p>
-      {days.map((day, i) => (
-        <a key={i} href={"#day-" + (i + 1)} aria-current={i === active ? "location" : undefined}>
-          <span className={styles.thumbnail}><DayPhoto cover={dayCover(i, day.cover)} sizes="56px" /></span>
-          <span>Day {i + 1}<time dateTime={day.date}>{formatDay(day.date)}</time></span>
+      {days.map(({date}, i) => (
+        <a key={i} href={"#day-" + (i + 1)} data-jump={i}
+          data-over={target === i || undefined}
+          aria-label={"Day " + (i + 1) + " " + formatDay(date)}
+          aria-current={i === active ? "location" : undefined}
+          onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+            event.preventDefault();
+            const el = board.current!.children[i].querySelector("header");
+            el?.scrollIntoView({ block: "nearest", inline: "start" });
+          }}
+        >
+          Day {i + 1}
         </a>
       ))}
     </nav>

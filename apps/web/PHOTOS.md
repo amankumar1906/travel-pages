@@ -11,7 +11,7 @@ The sample trip and cover picker use the following photos under the [Unsplash Li
 | spring.webp | [James Pere](https://unsplash.com/photos/a-train-going-over-a-bridge-tkibRDrliA0) |
 | river.webp | [Shoham Avisrur](https://unsplash.com/photos/boats-on-a-lake-with-cherry-blossoms-and-mountains-rQvzlmBMwTc) |
 | blossom.webp | [Amy Tran](https://unsplash.com/photos/white-cherry-blossom-under-blue-sky-during-daytime-OsdgKmihgOA) |
-| kiyomizu.webp | [Nathalie Lays](https://unsplash.com/photos/traditional-japanese-temple-with-cherry-blossoms-at-sunset-4Q-Rbu8Ipcg) |
+| kiyomizu.webp, kyoto-panorama.webp | [Nathalie Lays](https://unsplash.com/photos/traditional-japanese-temple-with-cherry-blossoms-at-sunset-4Q-Rbu8Ipcg) |
 | lantern.webp | [Sei](https://unsplash.com/photos/a-dark-alley-with-a-lit-up-sign-on-the-side-of-it-nc1n8BOaW_8) |
 | street.webp | [Sorasak](https://unsplash.com/photos/two-women-in-purple-and-pink-kimono-standing-on-street-_UIN-pFfJ7c) |
 | garden.webp | [Zhaoli JIN](https://unsplash.com/photos/a-tree-with-pink-flowers-in-front-of-a-building-RRHVdVKrKVA) |

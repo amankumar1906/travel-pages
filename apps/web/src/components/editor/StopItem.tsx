@@ -3,15 +3,19 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Stop, StopFields } from "@/lib/editor";
 import { LIMITS, normalizeTime } from "@itinerary/schema";
-import { MapPin } from "lucide-react";
+import { GripVertical, ChevronUp } from "lucide-react";
+import { StopSummary } from "./StopSummary";
 import { AutoTextarea } from "./AutoTextarea";
-import { ArrowDown, ArrowUp, ChevronDown, Note, Trash } from "./icons";
+import { ArrowDown, ArrowUp, ChevronDown, Trash } from "./icons";
 import styles from "./editor.module.css";
 
-export type FocusTarget = "toggle" | "up" | "down";
+export type FocusTarget = "toggle" | "up" | "down" | "handle";
 
 type Props = {
   stop: Stop;
+  index: number;
+  lifted: boolean;
+  insertBefore: boolean;
   isFirst: boolean;
   isLast: boolean;
   /** Days this stop could move to, the current day left out. */
@@ -29,6 +33,9 @@ type Props = {
 
 export function StopItem({
   stop,
+  index,
+  lifted,
+  insertBefore,
   isFirst,
   isLast,
   otherDays,
@@ -42,6 +49,7 @@ export function StopItem({
   onDelete,
 }: Props) {
   const uid = useId();
+  const handleRef = useRef<HTMLButtonElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const upRef = useRef<HTMLButtonElement>(null);
   const downRef = useRef<HTMLButtonElement>(null);
@@ -53,48 +61,68 @@ export function StopItem({
 
   useEffect(() => {
     if (!focusTarget) return;
-    const wanted =
+    const wanted = focusTarget === "handle" ? handleRef.current :
       focusTarget === "up" ? upRef.current : focusTarget === "down" ? downRef.current : null;
     const target = wanted && !wanted.disabled ? wanted : toggleRef.current;
-    target?.focus();
-    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
     onFocused();
   }, [focusTarget, onFocused]);
+
+  useEffect(() => {
+    if (!open) return;
+    const card = toggleRef.current?.closest("li");
+    if (card && card.getBoundingClientRect().bottom > window.innerHeight - 16) {
+      card.scrollIntoView({ block: "start", inline: "nearest" });
+    }
+  }, [open]);
+
+  function closeDetails() {
+    onToggle();
+    toggleRef.current?.focus({ preventScroll: true });
+    toggleRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 
   const detailsId = `${uid}-details`;
 
   return (
-    <li className={styles.stop} data-open={open || undefined}>
+    <li
+      className={styles.stop}
+      data-row={index}
+      data-open={open || undefined}
+      data-lifted={lifted || undefined}
+      data-before={insertBefore || undefined}
+      onKeyDown={event => {
+        if (open && !lifted && event.key === "Escape") closeDetails();
+      }}
+    >
       <button
         ref={toggleRef}
         type="button"
         className={styles.summary}
+        data-summary=""
         aria-expanded={open}
         aria-controls={detailsId}
         onClick={onToggle}
       >
-        {stop.time ? (
-          <span className={styles.time}>{stop.time}</span>
-        ) : (
-          <span className={styles.time} data-untimed>
-            Anytime
-          </span>
-        )}
-        <span className={styles.what}>
-          <span className={styles.name}>
-            {stop.name}
-            {stop.notes && !open && (
-              <span className={styles.hasNotes}>
-                <Note /><span className="visually-hidden">Notes</span>
-              </span>
-            )}
-          </span>
-          {stop.address && (
-            <span className={styles.address}><MapPin size={14} />{stop.address}</span>
-          )}
-        </span>
-        <ChevronDown className={styles.chevron} />
+        <StopSummary stop={stop} />
       </button>
+      <button
+        type="button"
+        ref={handleRef}
+        className={styles.grip}
+        data-handle=""
+        onClick={onToggle}
+        title="Drag to move, or press Space and use the arrow keys"
+        aria-label={"Drag " + stop.name}
+        aria-pressed={lifted}
+        aria-describedby={uid + "-drag"}
+      >
+        <GripVertical size={18} aria-hidden="true" />
+      </button>
+      <span className="visually-hidden" id={uid + "-drag"}>
+        Space to pick up. Left or right to change day. Up or down to reorder. Enter to drop. Escape to cancel.
+      </span>
 
       {open && (
         <div id={detailsId} className={styles.details} role="group" aria-label={`${stop.name} details`}>
@@ -253,13 +281,17 @@ export function StopItem({
             <button
               type="button"
               className={`btn btn-small ${styles.danger}`}
+              title="Delete stop"
               aria-label={`Delete ${stop.name}`}
               onClick={onDelete}
             >
               <Trash />
-              Delete
+              <span className="visually-hidden">Delete</span>
             </button>
           </div>
+          <button className={styles.closeDetails} type="button" onClick={closeDetails}>
+            <ChevronUp size={16} /> Done
+          </button>
         </div>
       )}
     </li>

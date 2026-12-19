@@ -181,7 +181,7 @@ describe("parseTrip", () => {
     ).toEqual([
       { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address and notes.' },
       { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover and activities.' },
-      { path: "currency", message: '"currency" is not a field here. The fields are title and days.' },
+      { path: "currency", message: '"currency" is not a field here. The fields are title, cover and days.' },
     ]);
   });
 
@@ -236,10 +236,11 @@ describe("parseTrip", () => {
   });
 });
 
-describe("day covers", () => {
+describe("trip covers", () => {
   const withCover = (cover: unknown) => ({
     title: "Lisbon",
-    days: [{ date: "2027-05-15", cover, activities: [] }],
+    cover,
+    days: [{ date: "2027-05-15", activities: [] }],
   });
   const webp = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vfwgAA=";
   const jpeg = "data:image/jpeg;base64,/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALKAD//Z";
@@ -258,7 +259,7 @@ describe("day covers", () => {
       jpeg.replace("jpeg", "webp"), webp.replace("webp", "jpeg"),
       webp.slice(0, -1), webp + "\n", jpeg.replace("2wBD", "!!!?"),
     ]) {
-      expect(issuesOf(withCover(cover)), String(cover)).toMatchObject([{ path: "days[0].cover" }]);
+      expect(issuesOf(withCover(cover)), String(cover)).toMatchObject([{ path: "cover" }]);
     }
   });
 
@@ -267,7 +268,19 @@ describe("day covers", () => {
     const byteLimit = Math.floor((LIMITS.cover - prefix.length) / 4) * 3;
     const image = (size: number) => prefix + btoa("\xff\xd8\xff" + "a".repeat(size - 5) + "\xff\xd9");
     expect(parseTrip(withCover(image(byteLimit))).ok).toBe(true);
-    expect(issuesOf(withCover(image(byteLimit + 1)))).toMatchObject([{ path: "days[0].cover" }]);
+    expect(issuesOf(withCover(image(byteLimit + 1)))).toMatchObject([{ path: "cover" }]);
+  });
+
+  it("preserves and validates legacy day covers independently of the trip cover", () => {
+    const days = [{ date: "2027-05-15", cover: webp, activities: [] }];
+    for (const trip of [{ title: "Lisbon", days }, { title: "Lisbon", cover: "coast", days }]) {
+      expect(parseTripJson(JSON.stringify(trip))).toEqual({ ok: true, trip });
+    }
+    expect(issuesOf({
+      title: "Lisbon",
+      cover: "unknown",
+      days: [{ ...days[0], cover: "https://example.org/photo.jpeg" }],
+    }).map((issue) => issue.path)).toEqual(["cover", "days[0].cover"]);
   });
 });
 

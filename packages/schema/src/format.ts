@@ -3,6 +3,7 @@ import { COVER_IDS, LIMITS } from "./trip.ts";
 /** A small, complete itinerary in the import format. */
 export const FORMAT_EXAMPLE = `{
   "title": "Lisbon",
+  "cover": "coast",
   "days": [
     {
       "date": "2027-05-15",
@@ -25,9 +26,9 @@ ${FORMAT_EXAMPLE}
 
 Rules:
 - "title" is required.
+- "cover" is optional and belongs at the top level beside "title". Omit it for the default trip photo, or choose one of these built-in IDs: ${COVER_IDS.join(", ")}.
 - "days" is required: one entry per day, in the order to show them. Up to ${LIMITS.days} days.
 - Each day needs "date" written YYYY-MM-DD and an "activities" list. Use [] for a day with nothing planned.
-- Leave out "cover" for the default photo. To choose a built-in cover, use one of these IDs: ${COVER_IDS.join(", ")}.
 - Each activity needs "name". "time" (24-hour HH:MM), "address" and "notes" are optional: leave them out when unknown.
 - Activities stay in the order given. Up to ${LIMITS.activitiesPerDay} per day.
 - Do not add any other fields.

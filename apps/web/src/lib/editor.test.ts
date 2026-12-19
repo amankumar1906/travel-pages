@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Doc, findStop, fromTrip, insertIndex, reduce, toTrip } from "./editor";
-import { parseTrip, type Trip } from "@itinerary/schema";
+import { LIMITS, parseTrip, type Trip } from "@itinerary/schema";
 
 const TRIP: Trip = {
   title: "Lisbon",
@@ -43,36 +43,40 @@ describe("fromTrip and toTrip", () => {
   });
 });
 
-describe("day covers", () => {
-  it("changes a single cover without touching stops, then resets it to the default", () => {
+describe("trip covers", () => {
+  it("sets a trip cover without touching days, then resets it to the default", () => {
     const original = fromTrip(TRIP);
-    const updated = reduce(original, { type: "cover", day: 0, cover: "coast" });
-    expect(updated.days[0].stops).toBe(original.days[0].stops);
-    expect(updated.days[1]).toBe(original.days[1]);
-    expect(toTrip(updated).days[0].cover).toBe("coast");
-    const reset = reduce(updated, { type: "cover", day: 0 });
-    expect(reset.days[0]).not.toHaveProperty("cover");
+    const updated = reduce(original, { type: "cover", cover: "coast" });
+    expect(updated.days).toBe(original.days);
+    expect(toTrip(updated)).toStrictEqual({ ...TRIP, cover: "coast" });
+    const reset = reduce(updated, { type: "cover" });
+    expect(reset).not.toHaveProperty("cover");
     expect(toTrip(reset)).toStrictEqual(TRIP);
   });
 
-  it("keeps imported covers on their days when stops change position or day", () => {
+  it("preserves legacy day photos through stop moves and changes to the trip cover", () => {
     const photo = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vfwgAA=";
     let doc = fromTrip({
       ...TRIP,
-      days: [{ ...TRIP.days[0], cover: photo }, { ...TRIP.days[1], cover: "river" }],
+      cover: photo,
+      days: [{ ...TRIP.days[0], cover: "street" }, { ...TRIP.days[1], cover: "river" }],
     });
     doc = reduce(doc, { type: "move", key: keyOf(doc, "Wander"), by: -1 });
     doc = reduce(doc, { type: "moveToDay", key: keyOf(doc, "Lunch"), day: 1 });
-    const saved = toTrip(doc);
-    expect(saved.days.map((day) => day.cover)).toEqual([photo, "river"]);
-    expect(parseTrip(saved)).toEqual({ ok: true, trip: saved });
+    expect(toTrip(doc).cover).toBe(photo);
+    for (const cover of ["grove", undefined]) {
+      doc = reduce(doc, { type: "cover", cover });
+      const saved = toTrip(doc);
+      expect(saved.cover).toBe(cover);
+      expect(saved.days.map((day) => day.cover)).toEqual(["street", "river"]);
+      expect(parseTrip(saved)).toEqual({ ok: true, trip: saved });
+    }
   });
 
-  it("ignores an invalid day or cover and redundant selections", () => {
-    const doc = fromTrip(TRIP);
-    expect(reduce(doc, { type: "cover", day: -1, cover: "plain" })).toBe(doc);
-    expect(reduce(doc, { type: "cover", day: 0, cover: "https://example.org/a.jpg" })).toBe(doc);
-    expect(reduce(doc, { type: "cover", day: 0 })).toBe(doc);
+  it("ignores an invalid cover or a redundant selection", () => {
+    const doc = fromTrip({ ...TRIP, cover: "island" });
+    expect(reduce(doc, { type: "cover", cover: "https://example.org/a.jpg" })).toBe(doc);
+    expect(reduce(doc, { type: "cover", cover: "island" })).toBe(doc);
   });
 });
 
@@ -159,6 +163,61 @@ describe("moving stops", () => {
     expect(names(doc, 0)).toEqual(["Coffee", "Lunch"]);
     expect(names(doc, 1)).toEqual(["Wander"]);
     expect(findStop(doc, key)).toMatchObject({ day: 1, index: 0 });
+  });
+});
+
+describe("dropping stops", () => {
+  it("uses the final index in either direction within a day, regardless of time", () => {
+    const original = fromTrip(TRIP);
+    const key = keyOf(original, "Coffee");
+    let doc = reduce(original, { type: "drop", key, day: 0, index: 2 });
+    expect(names(doc, 0)).toEqual(["Lunch", "Wander", "Coffee"]);
+    expect(names(original, 0)).toEqual(["Coffee", "Lunch", "Wander"]);
+    expect(doc.days[1]).toBe(original.days[1]);
+    doc = reduce(doc, { type: "drop", key, day: 0, index: 1 });
+    expect(names(doc, 0)).toEqual(["Lunch", "Coffee", "Wander"]);
+    doc = reduce(doc, { type: "drop", key, day: 0, index: 0 });
+    expect(toTrip(doc)).toStrictEqual(TRIP);
+  });
+
+  it("drops into an empty day, at the end and between stops without losing metadata", () => {
+    const original = fromTrip({
+      ...TRIP,
+      cover: "coast",
+      days: [{ ...TRIP.days[0], cover: "street" }, { ...TRIP.days[1], cover: "garden" }],
+    });
+    const [coffee, lunch, wander] = original.days[0].stops;
+    let doc = reduce(original, { type: "drop", key: coffee.key, day: 1, index: 0 });
+    doc = reduce(doc, { type: "drop", key: wander.key, day: 1, index: 1 });
+    doc = reduce(doc, { type: "drop", key: lunch.key, day: 1, index: 1 });
+    expect(doc.days[0].stops).toEqual([]);
+    expect(doc.days[1].stops).toEqual([coffee, lunch, wander]);
+    expect(doc.days[1].stops[1]).toBe(lunch);
+    expect(names(original, 1)).toEqual([]);
+    const saved = toTrip(doc);
+    expect(saved.cover).toBe("coast");
+    expect(saved.days.map((day) => day.cover)).toEqual(["street", "garden"]);
+    expect(saved.days[1].activities).toEqual(TRIP.days[0].activities);
+  });
+
+  it("ignores missing stops, unchanged positions and invalid insertion points", () => {
+    const doc = fromTrip(TRIP);
+    const key = keyOf(doc, "Lunch");
+    for (const [day, index] of [
+      [0, 1], [0, 3], [0, -1], [0, 1.5], [0, NaN], [1, 1], [-1, 0], [2, 0], [0.5, 1],
+    ]) {
+      expect(reduce(doc, { type: "drop", key, day, index })).toBe(doc);
+    }
+    expect(reduce(doc, { type: "drop", key: "missing", day: 0, index: 0 })).toBe(doc);
+  });
+
+  it("allows reordering a full day and refuses to overfill it from another day", () => {
+    const activities = Array.from({ length: LIMITS.activitiesPerDay }, (_, i) => ({ name: String(i) }));
+    const doc = fromTrip({ ...TRIP, days: [TRIP.days[0], { ...TRIP.days[1], activities }] });
+    expect(reduce(doc, { type: "drop", key: keyOf(doc, "Coffee"), day: 1, index: 0 })).toBe(doc);
+    const moved = reduce(doc, { type: "drop", key: keyOf(doc, "1"), day: 1, index: 0 });
+    expect(names(moved, 1).slice(0, 2)).toEqual(["1", "0"]);
+    expect(moved.days[1].stops).toHaveLength(LIMITS.activitiesPerDay);
   });
 });
 

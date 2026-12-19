@@ -8,6 +8,8 @@ describe("the copied format", () => {
     const result = parseTripJson(FORMAT_EXAMPLE);
     expect(result.ok).toBe(true);
     if (result.ok) {
+      expect(result.trip.cover).toBe("coast");
+      expect(result.trip.days.every((day) => day.cover === undefined)).toBe(true);
       expect(result.trip.days).toHaveLength(2);
       expect(result.trip.days[0].activities[1]).toEqual({ name: "Walk through Alfama" });
     }

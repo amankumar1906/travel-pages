@@ -78,7 +78,7 @@ describe("POST /api/trips", () => {
     // The schema is strict, so the unknown field is named instead of dropped.
     expect(response.statusCode).toBe(422);
     expect(response.json().issues).toEqual([
-      { path: "id", message: '"id" is not a field here. The fields are title and days.' },
+      { path: "id", message: '"id" is not a field here. The fields are title, cover and days.' },
     ]);
     expect(await countTrips(pool)).toBe(0);
   });

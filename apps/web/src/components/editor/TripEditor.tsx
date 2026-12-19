@@ -19,9 +19,10 @@ import {
   type StopFields,
   toTrip,
 } from "@/lib/editor";
-import { CalendarDays } from "lucide-react";
-import { DayNav } from "./DayNav";
-import { dayCover } from "./DayPhoto";
+import { CalendarDays, Image as ImageIcon } from "lucide-react";
+import { Postmark } from "@/components/Postmark";
+import { Board } from "./Board";
+import { CoverPhoto } from "./CoverPhoto";
 import { CoverPicker } from "./CoverPicker";
 import { AutoTextarea } from "./AutoTextarea";
 import { DaySection, type FocusRequest } from "./DaySection";
@@ -40,15 +41,24 @@ type Props = {
   notice?: React.ReactNode;
 };
 
-type Deleted = { day: number; index: number; stop: Stop };
+type Undo = {
+  day: number;
+  index: number;
+  stop: Stop;
+  // Deletions have no destination.
+  movedTo?: number;
+};
 
 export function TripEditor({ initialTrip, onChange, status, notice, busy }: Props) {
   const uid = useId();
   const [doc, dispatch] = useReducer(reduce, initialTrip, fromTrip);
-  const [picking, setPicking] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false);
+  // A legacy trip keeps its day photos. Use the first one until a trip cover is chosen.
+  const legacyCover = doc.days.find(day => day.cover !== undefined)?.cover;
+  const cover = doc.cover ?? legacyCover ?? "alpine";
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<FocusRequest | null>(null);
-  const [deleted, setDeleted] = useState<Deleted | null>(null);
+  const [undo, setUndo] = useState<Undo | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
 
@@ -64,6 +74,12 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
     document.title = `${doc.title.trim()} · Travel Pages`;
   }, [doc.title]);
 
+  useEffect(() => {
+    if (undo?.movedTo === undefined) return;
+    const timeout = setTimeout(() => setUndo(null), 8000);
+    return () => clearTimeout(timeout);
+  }, [undo]);
+
   const clearFocus = useCallback(() => setFocus(null), []);
 
   const dayLabels = doc.days.map(
@@ -77,22 +93,33 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
 
   /** Any edit other than Undo retires the pending Undo. */
   function edit(action: Action) {
-    setDeleted(null);
+    setUndo(null);
     dispatch(action);
   }
 
   function selectCover(cover?: string) {
-    if (picking === null) return;
-    const action: Action = { type: "cover", day: picking, cover };
+    const action: Action = { type: "cover", cover: cover ?? (legacyCover ? "alpine" : undefined) };
     if (cover?.startsWith("data:")) {
       const bytes = new Blob([JSON.stringify(toTrip(reduce(doc, action)))]).size;
       if (bytes > MAX_BODY_BYTES - 8000) {
-        throw new Error("This trip is almost full. Pick a gallery photo or remove an uploaded photo first.");
+        throw new Error("This trip is almost full. Pick a gallery photo instead.");
       }
     }
     edit(action);
-    setPicking(null);
-    setAnnouncement("Updated the cover for " + dayLabels[picking] + ".");
+    setPicking(false);
+    setAnnouncement("Trip cover updated.");
+  }
+
+  function drop(key: string, day: number, index: number, keyboard: boolean) {
+    const found = findStop(doc, key);
+    if (!found || (found.day === day && found.index === index)) {
+      setAnnouncement("The stop stayed in place.");
+      return;
+    }
+    dispatch({ type: "drop", key, day, index });
+    setUndo({ ...found, movedTo: day });
+    if (keyboard) setFocus({ kind: "stop", key, target: "handle" });
+    setAnnouncement("Moved " + found.stop.name + " to " + dayLabels[day] + ", position " + (index + 1) + ". Undo is available.");
   }
 
   function toggle(key: string) {
@@ -131,7 +158,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
     const found = findStop(doc, key);
     if (!found) return;
     dispatch({ type: "delete", key });
-    setDeleted(found);
+    setUndo(found);
     setOpenKeys((current) => {
       const next = new Set(current);
       next.delete(key);
@@ -148,83 +175,87 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
     setAnnouncement(`Deleted ${found.stop.name}. Undo is available.`);
   }
 
-  function undoDelete() {
-    if (!deleted) return;
-    dispatch({ type: "restore", ...deleted });
-    setDeleted(null);
-    setFocus({ kind: "stop", key: deleted.stop.key, target: "toggle" });
-    setAnnouncement(`Restored ${deleted.stop.name}.`);
+  function undoChange() {
+    if (!undo) return;
+    const { day, index, stop, movedTo } = undo;
+    if (movedTo === undefined) dispatch({ type: "restore", day, index, stop });
+    else dispatch({ type: "drop", key: stop.key, day, index });
+    setUndo(null);
+    setFocus({ kind: "stop", key: stop.key, target: "toggle" });
+    setAnnouncement("Restored " + stop.name + " to " + dayLabels[day] + ".");
   }
 
   return (
     <EditorFrame status={status} notice={notice} busy={busy}>
-      <div className={styles.titleBlock}>
-        <h1 className="visually-hidden">{doc.title.trim()}</h1>
-        <AutoTextarea
-          className={styles.title}
-          aria-label="Trip title"
-          rows={1}
-          maxLength={LIMITS.title}
-          spellCheck={false}
-          value={titleDraft ?? doc.title}
-          onChange={(event) => {
-            // A title is one line, so pasted line breaks become spaces.
-            const value = event.target.value.replace(/\s*\n\s*/g, " ");
-            if (!value.trim()) {
-              setTitleDraft(value);
-              return;
-            }
-            setTitleDraft(null);
-            edit({ type: "title", title: value });
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={() => setTitleDraft(null)}
-          aria-invalid={titleDraft !== null ? true : undefined}
-          aria-describedby={titleDraft !== null ? `${uid}-title-error` : undefined}
-        />
-        {titleDraft !== null && (
-          <p id={`${uid}-title-error`} className="error">
-            A trip needs a title. Still saved as “{doc.title.trim()}”.
-          </p>
-        )}
-        <p className={styles.meta}><CalendarDays size={17} />{meta}</p>
-      </div>
+      <header className={styles.cover} data-cover={cover.startsWith("data:") ? "upload" : cover}>
+        <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
+        {cover === "kiyomizu" && <Postmark className={styles.stamp} />}
+        <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}>
+          <ImageIcon size={16} /><span>Change cover</span>
+        </button>
+        <div className={styles.titleBlock}>
+          <h1 className="visually-hidden">{doc.title.trim()}</h1>
+          <AutoTextarea
+            className={styles.title}
+            aria-label="Trip title"
+            rows={1}
+            maxLength={LIMITS.title}
+            spellCheck={false}
+            value={titleDraft ?? doc.title}
+            onChange={(event) => {
+              // A title is one line, so pasted line breaks become spaces.
+              const value = event.target.value.replace(/\s*\n\s*/g, " ");
+              if (!value.trim()) {
+                setTitleDraft(value);
+                return;
+              }
+              setTitleDraft(null);
+              edit({ type: "title", title: value });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={() => setTitleDraft(null)}
+            aria-invalid={titleDraft !== null ? true : undefined}
+            aria-describedby={titleDraft !== null ? `${uid}-title-error` : undefined}
+          />
+          {titleDraft !== null && (
+            <p id={`${uid}-title-error`} className="error">
+              A trip needs a title. Still saved as “{doc.title.trim()}”.
+            </p>
+          )}
+          <p className={styles.meta}><CalendarDays size={17} />{meta}</p>
+        </div>
+      </header>
 
-      <div className={styles.layout}>
-        <DayNav days={doc.days} />
-        <ol className={styles.days}>
-          {doc.days.map((day, index) => (
-            <DaySection
-              key={index}
-              day={day}
-              index={index}
-              onCover={() => setPicking(index)}
-              otherDays={dayLabels
-                .map((label, other) => ({ index: other, label }))
-                .filter((other) => other.index !== index)}
-              openKeys={openKeys}
-              focus={focus}
-              onFocused={clearFocus}
-              onToggle={toggle}
-              onAdd={(fields) => add(index, fields)}
-              onUpdate={(key, patch) => edit({ type: "update", key, patch })}
-              onMove={move}
-              onMoveToDay={moveToDay}
-              onDelete={remove}
-            />
-          ))}
-        </ol>
-      </div>
-      {picking !== null && (
+      <Board days={doc.days} onDrop={drop} announce={setAnnouncement}>
+        {doc.days.map((day, index) => (
+          <DaySection
+            key={index}
+            day={day}
+            index={index}
+            otherDays={dayLabels
+              .map((label, other) => ({ index: other, label }))
+              .filter((other) => other.index !== index)}
+            openKeys={openKeys}
+            focus={focus}
+            onFocused={clearFocus}
+            onToggle={toggle}
+            onAdd={(fields) => add(index, fields)}
+            onUpdate={(key, patch) => edit({ type: "update", key, patch })}
+            onMove={move}
+            onMoveToDay={moveToDay}
+            onDelete={remove}
+          />
+        ))}
+      </Board>
+      {picking && (
         <CoverPicker
-          index={picking}
-          selected={dayCover(picking, doc.days[picking].cover)}
-          onClose={() => setPicking(null)}
+          selected={cover}
+          onClose={() => setPicking(false)}
           onSelect={selectCover}
         />
       )}
@@ -233,17 +264,23 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy }: Prop
         {announcement}
       </p>
 
-      {deleted && (
+      {undo && (
         <div className={styles.undo}>
-          <span className={styles.undoText}>Deleted “{deleted.stop.name.trim()}”</span>
-          <button type="button" className={styles.undoButton} onClick={undoDelete}>
+          <span className={styles.undoText}>
+            {undo.movedTo === undefined
+              ? "Deleted “" + undo.stop.name.trim() + "”"
+              : undo.movedTo === undo.day
+                ? "Reordered Day " + (undo.day + 1)
+                : "Moved to Day " + (undo.movedTo + 1)}
+          </span>
+          <button type="button" className={styles.undoButton} onClick={undoChange}>
             Undo
           </button>
           <button
             type="button"
             className={styles.undoDismiss}
             aria-label="Dismiss"
-            onClick={() => setDeleted(null)}
+            onClick={() => setUndo(null)}
           >
             <Close />
           </button>
