@@ -62,6 +62,16 @@ if [[ "${1:-}" != "--yes" ]]; then
   [[ "$answer" == "y" || "$answer" == "Y" ]] || { echo "Nothing changed."; exit 1; }
 fi
 
+echo "==> Azure CLI extension and resource providers"
+az extension show --name containerapp --output none 2>/dev/null ||
+  az extension add --name containerapp --only-show-errors
+# A subscription has to be registered for each kind of resource once.
+for namespace in Microsoft.DBforPostgreSQL Microsoft.ContainerRegistry Microsoft.App \
+  Microsoft.OperationalInsights Microsoft.ManagedIdentity; do
+  state="$(az provider show --namespace "$namespace" --query registrationState --output tsv)"
+  [[ "$state" == "Registered" ]] || az provider register --namespace "$namespace" --wait --output none
+done
+
 echo "==> Resource group"
 az group create --name "$GROUP" --location "$LOCATION" --tags "${TAGS[@]}" --output none
 
@@ -95,14 +105,19 @@ az acr build --registry "$REGISTRY" --image "itinerary-web:${IMAGE_TAG}" \
   --file apps/web/Dockerfile . --output none
 
 echo "==> Identity the apps pull images with"
-az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --output none 2>/dev/null ||
+NEW_IDENTITY=false
+if ! az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --output none 2>/dev/null; then
   az identity create --resource-group "$GROUP" --name "$PULL_IDENTITY" --location "$LOCATION" \
     --tags "${TAGS[@]}" --output none
+  NEW_IDENTITY=true
+fi
 IDENTITY_ID="$(az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --query id --output tsv)"
 IDENTITY_PRINCIPAL="$(az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --query principalId --output tsv)"
 REGISTRY_ID="$(az acr show --resource-group "$GROUP" --name "$REGISTRY" --query id --output tsv)"
 az role assignment create --assignee-object-id "$IDENTITY_PRINCIPAL" \
   --assignee-principal-type ServicePrincipal --role AcrPull --scope "$REGISTRY_ID" --output none
+# A new role takes a moment to reach the registry. Pulling too early is refused.
+if [[ "$NEW_IDENTITY" == true ]]; then sleep 60; fi
 
 echo "==> Container Apps environment"
 az containerapp env show --resource-group "$GROUP" --name "$ENVIRONMENT" --output none 2>/dev/null ||
@@ -146,9 +161,12 @@ else
 fi
 
 echo "==> Web"
-# Apps in one environment reach each other by name.
+# The API's address inside the environment. HTTPS on purpose: plain HTTP is
+# answered with a redirect, and a redirected POST or PUT loses its body.
+API_HOST="$(az containerapp show --resource-group "$GROUP" --name "$API_APP" \
+  --query properties.configuration.ingress.fqdn --output tsv)"
 deploy "$WEB_APP" "${REGISTRY_SERVER}/itinerary-web:${IMAGE_TAG}" external 3000 \
-  "API_URL=http://${API_APP}"
+  "API_URL=https://${API_HOST}"
 
 WEB_HOST="$(az containerapp show --resource-group "$GROUP" --name "$WEB_APP" \
   --query properties.configuration.ingress.fqdn --output tsv)"
