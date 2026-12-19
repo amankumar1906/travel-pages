@@ -28,8 +28,8 @@ async function itinerary(doc: Doc, signal: AbortSignal) {
   const request: PlayRequest = {
     days: doc.days.map(day => ({
       overnight: day.overnight,
-      stops: day.stops.map(({ name, address, travel }) =>
-        ({ name, address: address || undefined, mode: travel?.mode })),
+      stops: day.stops.map(({ name, address, pin, travel }) =>
+        ({ name, address: address || undefined, pin, mode: travel?.mode })),
     })),
   };
   const response = await fetch("/api/play-trip", {

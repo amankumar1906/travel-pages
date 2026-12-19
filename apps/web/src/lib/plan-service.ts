@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isIsoDate, LIMITS, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
+import { isIsoDate, LIMITS, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
 import { routeTravel, tripWeather } from "./azure-maps";
 import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
@@ -8,6 +8,7 @@ import { countStops, TOOL_LIMITS } from "./trip-tool-limits";
 const location = z.strictObject({
   name: z.string().trim().min(1).max(LIMITS.name),
   address: z.string().trim().max(LIMITS.address).optional(),
+  pin: pinSchema.optional(),
 });
 const stop = location.extend({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
@@ -89,9 +90,14 @@ export async function requestAzure(payload: object, signal: AbortSignal, effort:
   return response;
 }
 
+// Coordinates belong to the server-side Maps tools, not to language model prompts.
+export function modelContext(input: object) {
+  return JSON.stringify(input, (key, value) => key === "pin" ? undefined : value);
+}
+
 async function generate<T extends z.ZodType>(input: object, instructions: string, output: T, tokens: number, signal: AbortSignal): Promise<z.infer<T>> {
   const response = await requestAzure({
-    instructions: safety + "\n" + instructions, input: JSON.stringify(input), max_output_tokens: tokens,
+    instructions: safety + "\n" + instructions, input: modelContext(input), max_output_tokens: tokens,
     text: { format: { type: "json_schema", name: "itinerary", strict: true, schema: z.toJSONSchema(output) } },
   }, signal);
   const result = await response.json();
@@ -119,7 +125,7 @@ async function estimate(input: Extract<PlanInput, { task: "estimate" }>, signal:
   const { from, to, mode } = input;
   if (!input.ai && (mode === "walk" || mode === "drive")) {
     const route = await routeTravel(from, to, mode, signal);
-    if (!route) throw new PlanningError("Couldn’t find a route. Include the city and street at both stops or enter your own estimate.");
+    if (!route) throw new PlanningError("Couldn’t find a route. Check the pins or addresses, or enter your own estimate.");
     return route;
   }
   const result = await generate(input, `Give a rough typical journey duration in whole minutes and distance in km for the specified mode.

@@ -31,11 +31,24 @@ export const travelSchema = z.strictObject(
 export type Travel = z.infer<typeof travelSchema>;
 export type TravelMode = Travel["mode"];
 
+/** Coordinates in degrees. A meeting point may have no postal address. */
+export const pinSchema = z.strictObject({
+  lat: z.number().min(-90).max(90),
+  lon: z.number().min(-180).max(180),
+  source: z.enum(["search", "manual", "auto"]),
+});
+export type Pin = z.infer<typeof pinSchema>;
+
+export function samePin(a?: Pin, b?: Pin): boolean {
+  return a?.lat === b?.lat && a?.lon === b?.lon && a?.source === b?.source;
+}
+
 export type Activity = {
   name: string;
   /** 24-hour `HH:MM`. Absent for a stop with no set time. */
   time?: string;
   address?: string;
+  pin?: Pin;
   notes?: string;
   /** How to get here from the previous activity on this day. */
   travel?: Travel;
@@ -142,6 +155,7 @@ export const overnightSchema = z.discriminatedUnion("kind", [
     name: z.string({ error: "Add a place to stay." }).trim().min(1, "Add a place to stay.")
       .max(LIMITS.name, `The name is longer than ${LIMITS.name} characters.`),
     address: optionalText("address", LIMITS.address).optional(),
+    pin: pinSchema.optional(),
     arrival: travelSchema.shape.mode.optional(),
     departure: travelSchema.shape.mode.optional(),
   }),
@@ -161,7 +175,7 @@ export function sameOvernight(a?: Overnight, b?: Overnight): boolean {
   if (a === b) return true;
   if (a?.kind === "transit") return b?.kind === "transit" && a.mode === b.mode;
   return a?.kind === "stay" && b?.kind === "stay" && a.name === b.name && a.address === b.address
-    && a.arrival === b.arrival && a.departure === b.departure;
+    && samePin(a.pin, b.pin) && a.arrival === b.arrival && a.departure === b.departure;
 }
 
 const optionalTime = z
@@ -190,6 +204,7 @@ const activitySchema = z
         .max(LIMITS.name, `The name is longer than ${LIMITS.name} characters.`),
       time: optionalTime,
       address: optionalText("address", LIMITS.address),
+      pin: pinSchema.optional(),
       notes: optionalText("notes", LIMITS.notes),
       travel: travelSchema.optional(),
     },
@@ -199,6 +214,7 @@ const activitySchema = z
     const clean: Activity = { name: activity.name };
     if (activity.time) clean.time = activity.time;
     if (activity.address) clean.address = activity.address;
+    if (activity.pin) clean.pin = activity.pin;
     if (activity.notes) clean.notes = activity.notes;
     if (activity.travel) clean.travel = activity.travel;
     return clean;
@@ -301,13 +317,15 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 const ALLOWED_KEYS: Record<string, string> = {
   trip: "title, cover and days",
   day: "date, cover, activities and overnight",
-  overnight: "kind, name, address, arrival and departure for a stay, or kind and mode for transit",
-  activity: "name, time, address, notes and travel",
+  overnight: "kind, name, address, pin, arrival and departure for a stay, or kind and mode for transit",
+  activity: "name, time, address, pin, notes and travel",
+  pin: "lat, lon and source",
   travel: "mode, minutes, km and source",
 };
 
 function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
   if (path.length === 0) return "trip";
+  if (path.at(-1) === "pin") return "pin";
   if (path.at(-1) === "travel") return "travel";
   if (path.at(-1) === "overnight") return "overnight";
   return path.length === 2 ? "day" : "activity";
@@ -316,7 +334,7 @@ function ownerOf(path: ReadonlyArray<PropertyKey>): keyof typeof ALLOWED_KEYS {
 // The order fields are written in, so problems can be listed the way the
 // document reads. Fields the schema does not know sort after the ones it does.
 const FIELD_ORDER = [
-  "title", "date", "cover", "days", "activities", "name", "time", "address", "notes",
+  "title", "date", "cover", "days", "activities", "name", "time", "address", "pin", "lat", "lon", "notes",
   "travel", "mode", "minutes", "km", "source", "overnight", "kind", "arrival", "departure",
 ];
 

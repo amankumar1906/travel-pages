@@ -3,8 +3,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Trash2, X } from "lucide-react";
-import { LIMITS, normalizeTime } from "@itinerary/schema";
+import { LIMITS, normalizeTime, samePin, type Pin } from "@itinerary/schema";
 import type { Stop, StopFields } from "@/lib/editor";
+import { LocationField } from "./LocationField";
 import styles from "./stop-dialog.module.css";
 
 type Props = {
@@ -23,6 +24,8 @@ export function StopDialog({ anchor, stop, dayLabel, onSave, onDelete, onClose }
   const time = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<"name" | "time" | null>(null);
   const [hasTime, setHasTime] = useState(Boolean(stop?.time));
+  const [address, setAddress] = useState(stop?.address ?? "");
+  const [pin, setPin] = useState<Pin | undefined>(stop?.pin);
 
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -52,11 +55,12 @@ export function StopDialog({ anchor, stop, dayLabel, onSave, onDelete, onClose }
     const fields = {
       name: title,
       time: at,
-      address: String(form.get("address")).trim(),
+      address: address.trim(),
       notes: String(form.get("notes")).trim(),
     };
-    if (!stop || Object.entries(fields).some(([key, value]) => value !== (stop[key as keyof StopFields] ?? ""))) {
-      onSave(fields);
+    const changedPin = !samePin(pin, stop?.pin);
+    if (!stop || changedPin || Object.entries(fields).some(([key, value]) => value !== (stop[key as keyof StopFields] ?? ""))) {
+      onSave(changedPin || (pin && stop?.address !== fields.address) ? { ...fields, pin: pin ?? null } : fields);
     }
     onClose();
   }
@@ -97,7 +101,10 @@ export function StopDialog({ anchor, stop, dayLabel, onSave, onDelete, onClose }
               defaultValue={stop?.name}
               aria-invalid={error === "name" || undefined}
               aria-describedby={error === "name" ? uid + "-name-error" : undefined}
-              onChange={() => { if (error === "name") setError(null); }}
+              onChange={() => {
+                if (error === "name") setError(null);
+                if (pin?.source === "auto") setPin(undefined);
+              }}
             />
             {error === "name" && (
               <p className="error" id={uid + "-name-error"} role="alert">
@@ -145,19 +152,12 @@ export function StopDialog({ anchor, stop, dayLabel, onSave, onDelete, onClose }
           </div>
         </div>
 
-        <div className="field">
-          <label className="label" htmlFor={uid + "-address"}>
-            Address <span className="optional">(optional)</span>
-          </label>
-          <input
-            className="input"
-            id={uid + "-address"}
-            name="address"
-            autoComplete="off"
-            maxLength={LIMITS.address}
-            defaultValue={stop?.address}
-          />
-        </div>
+        <LocationField stop={stop} name={name} address={address} pin={pin}
+          onName={value => {
+            if (name.current) name.current.value = value.slice(0, LIMITS.name);
+            setError(null);
+          }}
+          onChange={(text, next) => { setAddress(text); setPin(next); }} />
         <div className="field">
           <label className="label" htmlFor={uid + "-notes"}>
             Notes <span className="optional">(optional)</span>

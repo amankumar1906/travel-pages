@@ -12,9 +12,13 @@ Click a stop to edit its name, time, address and notes in a dialog. Save commits
 
 ## Play trip
 
+Search **Address** in a stop or overnight stay and choose a result, or select **Drop a pin** to mark a meeting point. A city match only centers the map. You can save free text at any time and revisit unpinned stops under **Review trip → Check locations**. Changing an address clears its pin. Travelbot drafts try to match each place through Maps or the Kyoto dataset and leave uncertain places unpinned.
+
+The shared trip can store a `pin` with numeric `lat` and `lon` and a `source` of `search`, `manual` or `auto`. Map tools use saved points before looking up an address. The server keeps these coordinates out of model prompts. Search uses `POST /api/places` with the search text and optional nearby stop context. Older tabs must refresh before saving changes that could remove pins.
+
 Open [the Kyoto example](https://itinerary-web.blackbush-234f04fb.westus3.azurecontainerapps.io/example) and press **Play trip** on the cover. Choose **All days** to see the whole route, pick a day, or pause the tour and explore the map. Select the current stop card to return to it on the board. Escape closes the player. With reduced motion enabled playback starts paused at the first stop.
 
-This is a private preview of the board as you opened it. Your group can keep editing. The board catches up after you close the player. Playback never writes to the trip or chat. The browser loads MapLibre on demand and sends one request to `POST /api/play-trip` with stop and accommodation names, addresses and travel modes. Notes, trip ID, photos and conversations stay out of the request. Preview up to 100 activities and 31 days per trip. Overnight stays do not count against the activity limit.
+This is a private preview of the board as you opened it. Your group can keep editing. The board catches up after you close the player. Playback never writes to the trip or chat. The browser loads MapLibre on demand and sends one request to `POST /api/play-trip` with stop and accommodation names, addresses, pins and travel modes. Notes, trip ID, photos and conversations stay out of the request. Preview up to 100 activities and 31 days per trip. Overnight stays do not count against the activity limit.
 
 Each day except the last has an optional **Add stay or overnight travel** button. Select a stay for one or more nights, with optional travel modes to the hotel and to the first stop the next morning. Choose overnight travel for a direct transfer such as a sleeper train. The shared document and PDF keep these plans separate from activities.
 

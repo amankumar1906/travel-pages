@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrip, COVER_IDS, LIMITS, normalizeTime, parseTrip, parseTripJson, TRAVEL_MODES } from "./trip.ts";
+import { buildTrip, COVER_IDS, LIMITS, normalizeTime, parseTrip, parseTripJson, samePin, TRAVEL_MODES } from "./trip.ts";
 
 const EXAMPLE = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[
   {"name":"Lunch","time":"13:00","address":"Market Hall","notes":"Meet outside"}
@@ -179,7 +179,7 @@ describe("parseTrip", () => {
         days: [{ date: "2027-05-15", stops: [], activities: [{ name: "Lunch", location: "Market Hall" }] }],
       }),
     ).toEqual([
-      { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address, notes and travel.' },
+      { path: "days[0].activities[0].location", message: '"location" is not a field here. The fields are name, time, address, pin, notes and travel.' },
       { path: "days[0].stops", message: '"stops" is not a field here. The fields are date, cover, activities and overnight.' },
       { path: "currency", message: '"currency" is not a field here. The fields are title, cover and days.' },
     ]);
@@ -237,6 +237,17 @@ describe("parseTrip", () => {
 });
 
 describe("overnights between days", () => {
+  it("allows a pin for accommodation only", () => {
+    const trip = buildTrip("Weekend", "2027-05-15", "2027-05-16");
+    const pin = { lat: 38.7, lon: -9.1, source: "manual" } as const;
+    trip.days[0].overnight = { kind: "stay", name: "Apartment", pin };
+    expect(parseTripJson(JSON.stringify(trip))).toStrictEqual({ ok: true, trip });
+    trip.days[0].overnight.pin = { ...pin, lon: -181 };
+    expect(issuesOf(trip)[0].path).toEqual("days[0].overnight.pin.lon");
+    Object.assign(trip.days[0], { overnight: { kind: "transit", mode: "train", pin } });
+    expect(issuesOf(trip)[0].path).toEqual("days[0].overnight.pin");
+  });
+
   it("keeps only nights between days, trims the place, and never changes the input", () => {
     const trip = buildTrip("Portugal", "2027-05-15", "2027-05-16");
     trip.days[0].overnight = { kind: "stay", name: " Casa do Sol ", address: " " };
@@ -269,6 +280,46 @@ describe("overnights between days", () => {
     };
     trip.days[1].overnight = { kind: "transit", mode: "train" };
     expect(parseTripJson(JSON.stringify(trip))).toStrictEqual({ ok: true, trip });
+  });
+});
+
+describe("location pins", () => {
+  const withPin = (pin: unknown) => ({
+    title: "Trip", days: [{ date: "2027-05-15", activities: [{ name: "Meet here", pin }] }],
+  });
+
+  it("keeps precise coordinates, including zero, even without a street address", () => {
+    for (const pin of [
+      { lat: 0, lon: 0, source: "manual" },
+      { lat: -90, lon: 180, source: "search" },
+      { lat: 90, lon: -180, source: "auto" },
+      { lat: 38.71234567, lon: -9.1234567, source: "search" },
+    ]) {
+      const trip = withPin(pin);
+      expect(parseTripJson(JSON.stringify(trip))).toStrictEqual({ ok: true, trip });
+    }
+  });
+
+  it("requires both numbers to be finite and in range, and a known source", () => {
+    const pin = { lat: 0, lon: 0, source: "manual" };
+    for (const invalid of [
+      null, {}, { lat: 0, lon: 0 }, { ...pin, source: "guessed" }, { ...pin, lat: 90.1 },
+      { ...pin, lon: -181 }, { ...pin, lat: "10" }, { ...pin, lat: Infinity }, { ...pin, lon: NaN },
+    ]) {
+      expect(issuesOf(withPin(invalid))[0].path).toMatch(/^days\[0\]\.activities\[0\]\.pin\b/);
+    }
+    expect(issuesOf(withPin({ ...pin, label: "extra" }))).toEqual([{
+      path: "days[0].activities[0].pin.label",
+      message: '"label" is not a field here. The fields are lat, lon and source.',
+    }]);
+  });
+
+  it("compares each field regardless of JSON key order", () => {
+    const pin = { lat: 0, lon: 3, source: "auto" } as const;
+    expect(samePin(pin, { lon: 3, source: "auto", lat: 0 })).toBe(true);
+    expect(samePin(pin, { ...pin, source: "manual" })).toBe(false);
+    expect(samePin(pin, undefined)).toBe(false);
+    expect(samePin()).toBe(true);
   });
 });
 

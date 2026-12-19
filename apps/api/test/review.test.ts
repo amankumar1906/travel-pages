@@ -65,6 +65,23 @@ function edit(id: string, trip: Trip, expected?: string) {
 }
 
 describe("itinerary conversations", () => {
+  it("allows a thread-only update but never commits a review that silently drops a pin", async () => {
+    const pinned = structuredClone(plan);
+    pinned.days[0].activities[0].pin = { lat: 38.71, lon: -9.14, source: "search" };
+    const created = await app.inject({ method: "POST", url: "/api/trips", payload: pinned });
+    const { id, updatedAt } = created.json();
+    const proposed = await save(id, "POST", { expected: updatedAt, thread: pending });
+    expect(proposed.statusCode).toBe(200);
+    const payload = { expected: proposed.json().updatedAt, thread: conversation, trip: plan };
+    expect((await save(id, "PUT", payload)).statusCode).toBe(428);
+    expect(await load(id)).toEqual(proposed.json());
+    const confirmed = await app.inject({
+      method: "PUT", url: "/api/trips/" + id + "/review", headers: { "x-trip-pins": "1" }, payload,
+    });
+    expect(confirmed.statusCode).toBe(200);
+    expect(await load(id)).toMatchObject({ trip: plan, thread: conversation });
+  });
+
   it("keeps each thread attached to its own trip, including across a new connection", async () => {
     const first = await create();
     const second = await create();

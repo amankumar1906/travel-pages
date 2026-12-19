@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../app/api/plan/route";
 import { draftEvent, type DraftInput } from "./draft";
 import { streamDraft } from "./draft-service";
+import { resolvePlace } from "./place-search";
+
+vi.mock("./place-search", () => ({ resolvePlace: vi.fn() }));
 
 const plan = {
   title: "Kyoto", cover: "kiyomizu" as const, preferences: "Go slowly.",
@@ -23,6 +26,7 @@ function day(number: number) {
 
 const mock = vi.fn<typeof fetch>();
 beforeEach(() => {
+  vi.mocked(resolvePlace).mockResolvedValue(null);
   vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://test.invalid/");
   vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "test");
   vi.stubEnv("AZURE_OPENAI_API_KEY", "test-key");
@@ -46,6 +50,36 @@ const complete = encode({ type: "response.completed", response: { status: "compl
 function parse(text: string) {
   return text.trim().split("\n").map(line => draftEvent.parse(JSON.parse(line)));
 }
+
+it("pins only matched stops in a new draft, even when another lookup fails", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce({ lat: 35.01, lon: 135.72 })
+    .mockRejectedValueOnce(new Error("Search unavailable"));
+  const input = { ...draft, from: 3, previous: [["Temple"], ["River"], ["Shrine"]] };
+  const body = new Blob([chunk(JSON.stringify({ days: [day(4)] })), complete]);
+  mock.mockResolvedValueOnce(new Response(body));
+  const response = await streamDraft(input, new AbortController().signal);
+  const [result, done] = parse(await response.text());
+  if (result.type !== "day") throw new Error("Missing day");
+  expect(result.activities[0].pin).toEqual({ lat: 35.01, lon: 135.72, source: "auto" });
+  expect(result.activities[1]).not.toHaveProperty("pin");
+  expect(vi.mocked(resolvePlace).mock.calls[1][0]).toEqual({ name: "Tea", address: "Kyoto" });
+  expect(done.type).toBe("done");
+  // Legacy tabs validate a strict event shape and cannot consume coordinates.
+  mock.mockResolvedValueOnce(new Response(body));
+  const legacy = await streamDraft(input, new AbortController().signal, false);
+  expect(await legacy.text()).not.toContain('"pin"');
+  expect(resolvePlace).toHaveBeenCalledTimes(2);
+});
+
+it("rejects coordinates invented by the model before trying a map lookup", async () => {
+  const input = { ...draft, from: 3, previous: [["Temple"], ["River"], ["Shrine"]] };
+  const fake = day(4);
+  Object.assign(fake.activities[0], { pin: { lat: 35, lon: 135, source: "auto" } });
+  mock.mockResolvedValueOnce(new Response(new Blob([chunk(JSON.stringify({ days: [fake] })), complete])));
+  const response = await streamDraft(input, new AbortController().signal);
+  expect(parse(await response.text())).toEqual([{ type: "error", message: expect.any(String) }]);
+  expect(resolvePlace).not.toHaveBeenCalled();
+});
 
 it("clarifies an incomplete request and validates exact dates before handing the plan to the browser", async () => {
   for (const candidate of [null, plan, { ...plan, end: "2027-04-05" }]) {

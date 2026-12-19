@@ -15,7 +15,8 @@ const days = [
   {
     type: "day", index: 0, reason: "The first two stops are both in Alfama.",
     activities: [
-      { name: "Portas do Sol", time: "10:00", address: "Alfama, Lisbon", notes: "Enjoy the view." },
+      { name: "Portas do Sol", time: "10:00", address: "Alfama, Lisbon", notes: "Enjoy the view.",
+        pin: { lat: 38.712, lon: -9.13, source: "auto" } },
       { name: "Fado Museum", time: "11:30", address: "Largo do Chafariz, Lisbon",
         travel: { mode: "walk", minutes: 12, km: 0.7, source: "estimate" } },
     ],
@@ -165,6 +166,8 @@ test("confirms a multi-turn brief, saves days in order and continues in Travelbo
     expect.objectContaining({ question: dates, answer: ready }),
   ]));
   expect(JSON.stringify(saved.thread.turns)).toContain(days[3].reason);
+  expect(JSON.stringify(saved.thread.turns)).toContain("4 stops need a map pin");
+  expect(saved.trip.days[0].activities).toEqual(days[0].activities);
 
   await page.reload();
   await expect(titleField(page)).toHaveValue(plan.title);

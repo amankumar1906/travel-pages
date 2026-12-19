@@ -47,6 +47,20 @@ describe("per-trip review", () => {
     expect(body.history.at(-2)?.text).toBe("Question 39");
   });
 
+  it("retains the same chat history when the map has a pin for every stop", () => {
+    const pin = { lat: 35.66, lon: 139.7, source: "manual" as const };
+    const trip = (pinned: boolean) => fromTrip({ title: "Trip", days: [{
+      date: "2027-03-04", activities: Array.from({ length: 100 }, () => ({
+        name: "Garden", address: "x".repeat(228), ...(pinned && { pin }),
+      })),
+    }] });
+    const thread = { ...emptyThread(), turns: [{ question: "What next?", answer: "Dinner." }] };
+    const pinned = chatInput(trip(true), thread, "Change it");
+    expect(pinned.days[0].stops[99].pin).toEqual(pin);
+    expect(pinned.history).toHaveLength(2);
+    expect(pinned.history).toEqual(chatInput(trip(false), thread, "Change it").history);
+  });
+
   it("passes tool activity to the UI separately from the saved answer", async () => {
     const progress = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async () => new Response([

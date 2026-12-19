@@ -24,7 +24,11 @@ async function request(path: string, init: RequestInit = {}): Promise<StoredTrip
   try {
     response = await fetch(path, {
       ...init,
-      headers: { Accept: "application/json", "Content-Type": "application/json", ...init.headers },
+      headers: {
+        Accept: "application/json", "Content-Type": "application/json",
+        ...(init.method === "PUT" && { "X-Trip-Pins": "1" }),
+        ...init.headers,
+      },
     });
   } catch (error) {
     if (init.signal?.aborted) throw error;

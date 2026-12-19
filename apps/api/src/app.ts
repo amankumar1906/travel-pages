@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
-import { buildTrip, matchesProgress, startDraftSchema, formatPath, isTripId, MAX_BODY_BYTES, parseTrip, threadSchema, type TripIssue } from "@itinerary/schema";
+import {
+  buildTrip, matchesProgress, startDraftSchema, formatPath, isTripId, MAX_BODY_BYTES,
+  parseTrip, threadSchema, type Thread, type Trip, type TripIssue,
+} from "@itinerary/schema";
 import { StorageError, type SaveResult, type TripStore } from "./store.ts";
 
 /** Every error response has this shape. */
@@ -10,6 +13,7 @@ export type ErrorBody = {
     | "invalid_trip"
     | "invalid_review"
     | "version_conflict"
+    | "pin_support_required"
     | "too_large"
     | "unsupported_media_type"
     | "not_found"
@@ -48,6 +52,15 @@ const invalidTrip = (issues: TripIssue[]): ErrorBody => ({
   message: "The itinerary is not valid.",
   issues,
 });
+
+function pinCount(trip: Trip) {
+  let count = 0;
+  for (const day of trip.days) {
+    if (day.overnight?.kind === "stay" && day.overnight.pin) count++;
+    for (const stop of day.activities) if (stop.pin) count++;
+  }
+  return count;
+}
 
 /** Build the HTTP app around a store. Nothing listens until `listen()`. */
 export function buildApp({ store, logger = false }: AppOptions): FastifyInstance {
@@ -138,6 +151,27 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     return stored ?? reply.code(404).send(NOT_FOUND);
   });
 
+  async function saveDocument(
+    request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply,
+    expected: string, trip: Trip, thread?: Thread,
+  ) {
+    const { id } = request.params;
+    // Older tabs rebuild the document from known fields, dropping map pins.
+    // Only those clients need a read. The write still checks the version atomically.
+    if (request.headers["x-trip-pins"] !== "1") {
+      const current = await store.get(id);
+      if (!current) return respondToSave(reply, null);
+      if (current.updatedAt !== expected) return respondToSave(reply, "conflict");
+      if (pinCount(trip) < pinCount(current.trip)) {
+        return reply.code(428).send({
+          error: "pin_support_required",
+          message: "This tab would erase saved map pins. Copy your unsaved edits and refresh the page.",
+        });
+      }
+    }
+    return respondToSave(reply, await store.save(id, thread ? { expected, trip, thread } : { expected, trip }));
+  }
+
   app.put<{ Params: { id: string } }>("/api/trips/:id", async (request, reply) => {
     const { id } = request.params;
     if (!isTripId(id)) return reply.code(404).send(NOT_FOUND);
@@ -152,7 +186,7 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     if (!expected.success) {
       return reply.code(422).send({ error: "bad_request", message: "Use the saved updatedAt value as x-trip-version." });
     }
-    return respondToSave(reply, await store.save(id, { trip: result.trip, expected: expected.data }));
+    return saveDocument(request, reply, expected.data, result.trip);
   });
 
   async function review(request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
@@ -187,7 +221,7 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     if (Buffer.byteLength(JSON.stringify(result.trip)) > MAX_BODY_BYTES) {
       return reply.code(413).send({ error: "too_large", message: `The itinerary is larger than ${MAX_BODY_BYTES / 1000} kB.` });
     }
-    return respondToSave(reply, await store.save(id, { expected, trip: result.trip, thread }));
+    return saveDocument(request, reply, expected, result.trip, thread);
   }
 
   app.post("/api/trips/:id/review", { bodyLimit: REVIEW_BODY_BYTES }, review);

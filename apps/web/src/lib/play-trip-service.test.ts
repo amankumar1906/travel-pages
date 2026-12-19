@@ -75,6 +75,22 @@ describe("Play trip routing", () => {
     expect(result.days[1].stops[0].path).toBeNull();
   });
 
+  it("uses the saved hotel pin for both the evening arrival and morning departure", async () => {
+    vi.mocked(kyotoPoint).mockReturnValueOnce(a).mockReturnValueOnce(b);
+    vi.mocked(kyotoWalk).mockResolvedValueOnce([a, turn]).mockResolvedValueOnce([turn, b]);
+    const result = await playTrip({ days: [
+      { stops: [{ name: "Dinner" }], overnight: {
+        kind: "stay", name: "Inn", arrival: "walk", departure: "walk",
+        pin: { lon: turn[0], lat: turn[1], source: "manual" },
+      } },
+      { stops: [{ name: "Museum" }] },
+    ] }, signal);
+    expect(result.days[0].stay).toEqual({ point: turn, path: [a, turn], mode: "walk" });
+    expect(result.days[1].stops[0]).toEqual({ point: b, path: [turn, b], mode: "walk" });
+    expect(kyotoPoint).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("maps both sides of a stay and keeps the first activity independent of the stay", async () => {
     vi.mocked(kyotoPoint).mockReturnValueOnce(a).mockReturnValueOnce(turn).mockReturnValueOnce(b);
     vi.mocked(kyotoWalk).mockResolvedValueOnce([a, turn]).mockResolvedValueOnce([turn, b]);
@@ -199,6 +215,33 @@ describe("Play trip routing", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("uses distinct saved pins for identical stop labels, even without addresses or Maps access", async () => {
+    vi.stubEnv("AZURE_MAPS_KEY", "");
+    vi.mocked(kyotoWalk).mockResolvedValueOnce([a, turn, b]);
+    const result = await playTrip({ days: [{ stops: [
+      { name: "Bench", pin: { lon: a[0], lat: a[1], source: "manual" } },
+      { name: "Bench", pin: { lon: b[0], lat: b[1], source: "search" } },
+    ] }] }, signal);
+    expect(result.days[0].stops).toEqual([
+      { point: a, path: null }, { point: b, path: [a, turn, b], mode: "walk" },
+    ]);
+    expect(kyotoPoint).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not lose a pinned stop when a legacy lookup exhausts the playback budget", async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementation(async () => {
+      controller.abort();
+      throw new Error("Closed");
+    });
+    const result = await playTrip({ days: [{ stops: [
+      { name: "Cafe", address: "Old address" },
+      { name: "Museum", pin: { lon: b[0], lat: b[1], source: "auto" } },
+    ] }] }, controller.signal);
+    expect(result.days[0].stops[1]).toEqual({ point: b, path: null });
+  });
+
   it("limits concurrency and stops scheduling work when the player closes", async () => {
     const controller = new AbortController();
     const input = { days: [{ stops: Array.from({ length: 20 }, (_, i) => ({ name: "Stop " + i })) }] };
@@ -230,6 +273,22 @@ describe("Play trip endpoint", () => {
     expect(response.status).toBe(400);
     expect((await response.json()).error).toContain("100 stops");
     expect((await post({ days: Array(32).fill(day) })).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts only valid pins and allows their exact overhead outside the 100 kB map limit", async () => {
+    const pin = { lat: 48, lon: 2.3, source: "manual" };
+    for (const bad of [{ ...pin, lat: -91 }, { ...pin, lon: 181 }, { ...pin, notes: "private" }]) {
+      expect((await post({ days: [{ stops: [{ name: "Place", pin: bad }] }] })).status).toBe(400);
+    }
+    const stops = Array.from({ length: 100 }, () => ({ name: "旅".repeat(196), address: "旅".repeat(126), pin }));
+    const body = { days: [{ stops }] };
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(100_000);
+    const response = await post(body, { "x-forwarded-for": "203.0.113.4" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).days[0].stops[0].point).toEqual([2.3, 48]);
+    stops.forEach(s => { s.address += "旅".repeat(8); });
+    expect((await post(body)).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

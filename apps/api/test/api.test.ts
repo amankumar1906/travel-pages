@@ -189,6 +189,57 @@ describe("GET /api/trips/:id", () => {
 });
 
 describe("PUT /api/trips/:id", () => {
+  it("protects pinned stops and stays from an old tab while allowing deliberate removal", async () => {
+    const trip = structuredClone(LISBON);
+    const pin = { lat: 38.71, lon: -9.14, source: "manual" } as const;
+    trip.days[0].activities[0].pin = pin;
+    trip.days[0].overnight = { kind: "stay", name: "Hotel", pin };
+    const stored = await create(trip);
+    const url = "/api/trips/" + stored.id;
+    const headers = { "x-trip-version": stored.updatedAt };
+    delete trip.days[0].activities[0].pin;
+    const legacy = await app.inject({ method: "PUT", url, headers, payload: trip });
+    expect(legacy.statusCode).toBe(428);
+    expect(legacy.json().error).toBe("pin_support_required");
+    expect((await app.inject({ method: "GET", url })).json()).toEqual(stored);
+
+    const intentional = await app.inject({
+      method: "PUT", url, headers: { ...headers, "x-trip-pins": "1" }, payload: trip,
+    });
+    expect(intentional.statusCode).toBe(200);
+    expect(intentional.json().trip).toEqual(trip);
+    delete trip.days[0].overnight.pin;
+    const stale = await app.inject({ method: "PUT", url, headers, payload: trip });
+    expect(stale.statusCode).toBe(409);
+    const stripped = await app.inject({
+      method: "PUT", url, headers: { "x-trip-version": intentional.json().updatedAt }, payload: trip,
+    });
+    expect(stripped.statusCode).toBe(428);
+  });
+
+  it("round-trips a chosen pin and rejects invalid coordinates without changing the saved trip", async () => {
+    const trip = structuredClone(LISBON);
+    const stop = trip.days[0].activities[0];
+    stop.pin = { lat: 38.71, lon: -9.14, source: "search" };
+    const created = await create(trip);
+    expect(created.trip).toEqual(trip);
+    const url = "/api/trips/" + created.id;
+    const save = (version: string) => app.inject({
+      method: "PUT", url, payload: trip, headers: { "x-trip-version": version },
+    });
+    stop.pin = { lat: 38.711234, lon: -9.142345, source: "manual" };
+    const updated = await save(created.updatedAt);
+    expect(updated.statusCode).toBe(200);
+    const stored: StoredTrip = updated.json();
+    expect(stored.trip).toEqual(trip);
+    stop.pin.lat = 138;
+    const invalid = await save(stored.updatedAt);
+    expect(invalid.statusCode).toBe(422);
+    expect(invalid.json().issues[0].path).toBe("days[0].activities[0].pin.lat");
+    const reloaded = await app.inject({ method: "GET", url });
+    expect(reloaded.json()).toEqual(stored);
+  });
+
   it("replaces the document and leaves other trips alone", async () => {
     const lisbon = await create();
     const porto = await create({ title: "Porto", days: [{ date: "2027-06-01", activities: [] }] });

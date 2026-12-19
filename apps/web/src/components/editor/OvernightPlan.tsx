@@ -5,6 +5,7 @@ import {
   countDays, formatDay, LIMITS, sameOvernight, TRAVEL_MODES, type Overnight, type TravelMode,
 } from "@itinerary/schema";
 import type { DayDoc } from "@/lib/editor";
+import { LocationField } from "./LocationField";
 import modal from "./stop-dialog.module.css";
 import styles from "./overnight.module.css";
 
@@ -83,6 +84,8 @@ function NightDialog({ days, index, onSave, onClose }: Props & { onClose: () => 
   const { overnight: plan, date } = days[index];
   const stay = plan?.kind === "stay" ? plan : undefined;
   const dates = checkouts(days, index);
+  const [address, setAddress] = useState(stay?.address ?? "");
+  const [pin, setPin] = useState(stay?.pin);
   const [kind, setKind] = useState<Overnight["kind"]>(plan?.kind ?? "stay");
   const [error, setError] = useState(false);
 
@@ -105,11 +108,10 @@ function NightDialog({ days, index, onSave, onClose }: Props & { onClose: () => 
         name.current?.focus();
         return;
       }
-      const address = String(form.get("address")).trim();
       const arrival = form.get("arrival") as TravelMode | "";
       const departure = form.get("departure") as TravelMode | "";
       next = {
-        kind, name: place, ...(address && { address }),
+        kind, name: place, ...(address.trim() && { address: address.trim() }), ...(pin && { pin }),
         ...(arrival && { arrival }), ...(departure && { departure }),
       };
       through += Number(form.get("nights") ?? 1) - 1;
@@ -155,14 +157,18 @@ function NightDialog({ days, index, onSave, onClose }: Props & { onClose: () => 
             <input ref={name} id={uid + "-name"} name="name" className="input" autoComplete="off"
               maxLength={LIMITS.name} defaultValue={stay?.name} required placeholder="Hotel, rental or host"
               aria-invalid={error || undefined} aria-describedby={error ? uid + "-error" : undefined}
-              onChange={() => setError(false)} />
+              onChange={() => {
+                setError(false);
+                if (pin?.source === "auto") setPin(undefined);
+              }} />
             {error && <p className="error" role="alert" id={uid + "-error"}>Enter a place to stay.</p>}
           </div>
-          <label className="field">
-            <span className="label">Address <span className="optional">(optional)</span></span>
-            <input name="address" className="input" autoComplete="off" maxLength={LIMITS.address}
-              defaultValue={stay?.address} />
-          </label>
+          <LocationField name={name} address={address} pin={pin}
+            onName={value => {
+              if (name.current) name.current.value = value.slice(0, LIMITS.name);
+              setError(false);
+            }}
+            onChange={(text, next) => { setAddress(text); setPin(next); }} />
           {dates.length > 1 && (
             <label className="field">
               <span className="label">Length of stay</span>

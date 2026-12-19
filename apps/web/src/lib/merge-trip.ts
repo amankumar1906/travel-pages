@@ -1,11 +1,12 @@
-import { LIMITS, sameOvernight, type Activity, type Travel, type Trip } from "@itinerary/schema";
+import { LIMITS, sameOvernight, samePin, type Activity, type Travel, type Trip } from "@itinerary/schema";
+import { sameTravelEndpoint } from "./editor";
 
 function sameTravel(a?: Travel, b?: Travel) {
   return a?.mode === b?.mode && a?.minutes === b?.minutes && a?.km === b?.km && a?.source === b?.source;
 }
 
-function samePlace(a?: Activity, b?: Activity) {
-  return a?.name === b?.name && a?.address === b?.address;
+function samePlace(a: Activity, b: Activity) {
+  return a.name === b.name && a.address === b.address && samePin(a.pin, b.pin);
 }
 
 function sameStop(a: Activity, b: Activity) {
@@ -178,11 +179,18 @@ export function mergeTrip(base: Trip, mine: Trip, latest: Trip): { trip: Trip; c
       const stop = { ...row };
       const prefix = label + " · " + row.name + " · ";
       if (before && a && b) {
-        for (const field of ["time", "address", "notes"] as const) {
+        for (const field of ["time", "notes"] as const) {
           const value = choose(prefix + field[0].toUpperCase() + field.slice(1), before[field], a[field], b[field]);
           if (value === undefined) delete stop[field];
           else stop[field] = value;
         }
+        // An address and pin describe one location. Never pair coordinates
+        // picked by one visitor with an address entered by another.
+        const place = choose(prefix + "Location", before, a, b, samePlace);
+        if (place.address !== undefined) stop.address = place.address;
+        else delete stop.address;
+        if (place.pin) stop.pin = place.pin;
+        else delete stop.pin;
         const travel = choose(prefix + "Travel", before.travel, a.travel, b.travel, sameTravel);
         if (travel) stop.travel = travel;
         else delete stop.travel;
@@ -192,8 +200,8 @@ export function mergeTrip(base: Trip, mine: Trip, latest: Trip): { trip: Trip; c
       // A merged address or an insertion can invalidate even a fresh estimate.
       if (stop.travel) {
         const from = activities.at(-1);
-        const fits = (list: Activity[], index: number) => index > 0 && samePlace(stop, list[index]) &&
-          samePlace(from, list[index - 1]) && sameTravel(stop.travel, list[index].travel);
+        const fits = (list: Activity[], index: number) => index > 0 && from && sameTravelEndpoint(stop, list[index]) &&
+          sameTravelEndpoint(from, list[index - 1]) && sameTravel(stop.travel, list[index].travel);
         const inherited = before && sameTravel(stop.travel, before.travel);
         if (!from || (inherited ? !fits(original, i)
           : !fits(local, j < 0 ? local.indexOf(row) : j) && !fits(remote, k < 0 ? remote.indexOf(row) : k))) {

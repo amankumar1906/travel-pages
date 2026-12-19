@@ -1,9 +1,9 @@
 import type { TravelMode } from "@itinerary/schema";
 import { mapPath, mapWaypoint } from "./azure-maps";
 import { kyotoPoint, kyotoWalk } from "./kyoto-routes";
-import type { PlayRequest, PlayStop, PlayTrip, Point } from "./play-trip";
+import { pinPoint, type PlayRequest, type PlayStop, type PlayTrip, type Point } from "./play-trip";
 
-type Pin = { point: Point; city?: string; cityOnly?: boolean } | null;
+type Waypoint = { point: Point; city?: string; cityOnly?: boolean } | null;
 type RoadMode = "walk" | "drive";
 
 function km(a: Point, b: Point) {
@@ -47,16 +47,16 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
   const visits = input.days.map(({ stops, overnight }, d) => {
     const previous = input.days[d - 1]?.overnight;
     const fromNight = previous?.kind === "stay" ? previous.departure : previous?.mode;
-    const places = stops.map(({ name, address, mode }, i) => ({
-      name, address, mode: i ? mode : fromNight,
-    }));
+    const places = stops.map((stop, i) => ({ ...stop, mode: i ? stop.mode : fromNight }));
     if (overnight?.kind === "stay") {
-      places.push({ name: overnight.name, address: overnight.address, mode: overnight.arrival });
+      places.push({ name: overnight.name, address: overnight.address, pin: overnight.pin, mode: overnight.arrival });
     }
     return places;
   });
   const days = visits.map(stops => ({
-    stops: stops.map(({ mode }): PlayStop => ({ point: null, path: null, ...(mode && { mode }) })),
+    stops: stops.map(({ mode, pin }): PlayStop => ({
+      point: pin ? pinPoint(pin) : null, path: null, ...(mode && { mode }),
+    })),
   }));
   const all = visits.flatMap((stops, d) =>
     stops.map((place, i) => ({ place, d, i, stop: days[d].stops[i] })));
@@ -68,7 +68,7 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
     }));
   }
 
-  const pins = new Map<string, Promise<Pin>>();
+  const pins = new Map<string, Promise<Waypoint>>();
   const cities = days.map(() => new Set<string>());
   const cityOnly = new Set<PlayStop>();
   async function locate({ place, d, i, stop }: typeof all[number], hint?: string) {
@@ -101,8 +101,11 @@ export async function playTrip(input: PlayRequest, signal: AbortSignal): Promise
   // Only infer a city if the resolved stops agree. Freeze hints before each
   // pass so network completion order can't affect where a stop is placed.
   const hints = () => cities.map(set => set.size === 1 ? [...set][0] : undefined);
-  const bare = all.filter(s => !s.place.address);
-  await run(all.filter(s => s.place.address), locate);
+  // A saved pin is authoritative even if a different stop with the same name
+  // needs geocoding, or slow lookups exhaust this request's time budget.
+  const unresolved = all.filter(s => !s.stop.point);
+  const bare = unresolved.filter(s => !s.place.address);
+  await run(unresolved.filter(s => s.place.address), locate);
   const byAddress = hints();
   await run(bare, entry => locate(entry, byAddress[entry.d]));
   // An address-free itinerary can still contain a recognizable landmark.

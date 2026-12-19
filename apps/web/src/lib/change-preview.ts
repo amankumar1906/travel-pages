@@ -43,6 +43,8 @@ function actionFor(doc: Doc, change: Change): CardAction | null {
   const { key } = target;
   if (kind === "update" || kind === "replace") {
     if (kind === "replace" && (!patch.name || patch.name === target.name.trim() || patch.address === undefined)) return null;
+    // Different places can have the same address, e.g. two shops in a market.
+    if (kind === "replace") patch.pin = null;
     return { type: "update", key, patch };
   }
   // Moving or removing a stop cannot also rewrite its fields.
@@ -66,6 +68,9 @@ function fieldChanges(before?: Stop, after?: Stop): ChangePreview["rows"] {
     if (oldValue !== newValue) {
       rows.push({ label: field[0].toUpperCase() + field.slice(1), before: oldValue, after: newValue });
     }
+  }
+  if (before?.pin && after && !after.pin) {
+    rows.push({ label: "Location", before: "Pinned", after: "Unpinned" });
   }
   return rows;
 }

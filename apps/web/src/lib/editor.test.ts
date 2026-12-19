@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Doc, findStop, fromTrip, insertIndex, reduce, toTrip } from "./editor";
+import { type Doc, type StopFields, findStop, fromTrip, insertIndex, reduce, toTrip } from "./editor";
 import { buildTrip, LIMITS, parseTrip, type Trip } from "@itinerary/schema";
 import { kyoto } from "./kyoto";
 
@@ -24,6 +24,17 @@ const keyOf = (doc: Doc, name: string) =>
 const fields = (name: string, time = "") => ({ name, time, address: "", notes: "" });
 
 describe("nights on the board", () => {
+  it("keeps a pinned stay over several nights without overwriting another branch", () => {
+    const doc = fromTrip(buildTrip("Portugal", "2027-05-15", "2027-05-18"));
+    const overnight = { kind: "stay", name: "Inn", pin: { lat: 38.71, lon: -9.14, source: "manual" } } as const;
+    const next = reduce(doc, { type: "overnight", day: 0, through: 2, overnight });
+    expect(toTrip(next).days.map(day => day.overnight)).toEqual([overnight, overnight, overnight, undefined]);
+    const other = { ...overnight, pin: { ...overnight.pin, lat: 38.73 } };
+    const changed = reduce(next, { type: "overnight", day: 1, overnight: other });
+    expect(changed.days[1].overnight).toEqual(other);
+    expect(reduce(changed, { type: "overnight", day: 0, through: 2 })).toBe(changed);
+  });
+
   it("can extend or replace an existing run but never overwrites a different plan by applying a range", () => {
     const trip = buildTrip("Portugal", "2027-05-15", "2027-05-19");
     trip.days[0].overnight = { kind: "stay", name: "Old Inn", departure: "walk" };
@@ -128,6 +139,42 @@ describe("trip covers", () => {
 });
 
 describe("editing stops", () => {
+  const pin = { lat: 38.71, lon: -9.13, source: "manual" } as const;
+
+  it("keeps a dropped pin through renaming, moving, saving and reloading a stop with no address", () => {
+    const key = "meet";
+    let doc = reduce(fromTrip(TRIP), { type: "add", key, day: 0, fields: { ...fields("Meet"), pin } });
+    doc = reduce(doc, { type: "update", key, patch: { name: "Meeting point", notes: "Outside", time: "09:00" } });
+    doc = reduce(doc, { type: "drop", key, day: 1, index: 0 });
+    const saved = toTrip(doc);
+    expect(saved.days[1].activities).toStrictEqual([{ name: "Meeting point", notes: "Outside", time: "09:00", pin }]);
+    expect(toTrip(fromTrip(saved))).toStrictEqual(saved);
+  });
+
+  it("invalidates a pin on address edits or explicit removal while accepting a new pin with a new address", () => {
+    const initial = fromTrip(TRIP);
+    const key = keyOf(initial, "Lunch");
+    const doc = reduce(initial, { type: "update", key, patch: { pin } });
+    const edited = (patch: Partial<StopFields>) =>
+      toTrip(reduce(doc, { type: "update", key, patch })).days[0].activities[1];
+    for (const patch of [{ pin: null }, { address: "" }, { address: "New Street" }]) {
+      expect(edited(patch)).not.toHaveProperty("pin");
+    }
+    expect(edited({ address: " Market Hall " }).pin).toEqual(pin);
+    expect(edited({ address: "New Street", pin }).pin).toEqual(pin);
+    const replacement = { ...pin, lon: -9.14 };
+    expect(edited({ address: "New Street", pin: replacement })).toMatchObject({ address: "New Street", pin: replacement });
+    expect(findStop(doc, key)?.stop.pin).toEqual(pin);
+  });
+
+  it("retires an automatic match when the name used for the lookup changes", () => {
+    const initial = fromTrip(TRIP);
+    const key = keyOf(initial, "Lunch");
+    const doc = reduce(initial, { type: "update", key, patch: { pin: { ...pin, source: "auto" } } });
+    const renamed = reduce(doc, { type: "update", key, patch: { name: "Museum" } });
+    expect(findStop(renamed, key)?.stop).not.toHaveProperty("pin");
+  });
+
   it("changes a time and leaves the order alone", () => {
     let doc = fromTrip(TRIP);
     doc = reduce(doc, { type: "update", key: keyOf(doc, "Lunch"), patch: { time: "13:30" } });
@@ -244,6 +291,21 @@ describe("travel between stops", () => {
     const patch = { name: " C ", address: " ", notes: "Meet here", time: "10:30" };
     expect(minutes(reduce(doc, { type: "update", key, patch }))).toEqual(minutes(doc));
     expect(toTrip(doc)).toStrictEqual(trip);
+  });
+
+  it("invalidates only trips to and from a moved pin, even with identical address text", () => {
+    const pinned = structuredClone(trip);
+    const pin = { lat: 38.71, lon: -9.13, source: "search" } as const;
+    pinned.days[0].activities[2].pin = pin;
+    const doc = fromTrip(pinned);
+    const key = keyOf(doc, "C");
+    const unchanged = reduce(doc, { type: "update", key, patch: { pin: { ...pin }, notes: "Meet here" } });
+    expect(minutes(unchanged)).toEqual(minutes(doc));
+    const confirmed = reduce(doc, { type: "update", key, patch: { pin: { ...pin, source: "manual" } } });
+    expect(minutes(confirmed)).toEqual(minutes(doc));
+    const moved = reduce(doc, { type: "update", key, patch: { pin: { ...pin, lat: 38.72 } } });
+    expect(minutes(moved)).toEqual([undefined, 10, undefined, undefined, 40]);
+    expect(toTrip(doc)).toStrictEqual(pinned);
   });
 
   it("clears only the affected connections when adding or removing a stop", () => {

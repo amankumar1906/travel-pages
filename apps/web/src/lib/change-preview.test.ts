@@ -22,6 +22,25 @@ const base: Change = {
 };
 
 describe("previewChange", () => {
+  it("shows pin removal for a replacement at the same address, and preserves the pin for a time edit", () => {
+    const doc = trip();
+    const pin = { lat: 35.123, lon: 135.83, source: "manual" } as const;
+    doc.days[0].stops[1].pin = pin;
+    const changedTime = previewChange(doc, { ...base, time: "12:15" })!;
+    expect(changedTime.next.days[0].stops[1].pin).toEqual(pin);
+    expect(changedTime.rows).toHaveLength(1);
+    for (const edit of [
+      { ...base, kind: "replace" as const, name: "Tearoom", address: "Market" },
+      { ...base, address: "New market" },
+    ]) {
+      const result = previewChange(doc, edit)!;
+      expect(result.before.days[0].stops[1].pin).toEqual(pin);
+      expect(result.next.days[0].stops[1]).not.toHaveProperty("pin");
+      expect(result.rows).toContainEqual({ label: "Location", before: "Pinned", after: "Unpinned" });
+      expect(result.clearedLegs).toBe(2);
+    }
+  });
+
   it("shows only changed fields and preserves the original snapshot for discard and undo", () => {
     const doc = trip();
     const original = structuredClone(doc);

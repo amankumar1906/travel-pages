@@ -2,7 +2,7 @@ import { threadSchema, type Thread, type Turn } from "@itinerary/schema";
 import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "./chat";
 import { findStop, type Doc } from "./editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
-import { TOOL_LIMITS } from "./trip-tool-limits";
+import { pinBytes, TOOL_LIMITS } from "./trip-tool-limits";
 
 export function emptyThread(): Thread {
   return { reviewed: false, turns: [], pending: null, suggestions: [], dismissed: [] };
@@ -62,7 +62,7 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
   const body: ChatInput = {
     task: "chat",
     days: doc.days.map(({ date, stops }) => ({
-      date, stops: stops.map(({ name, address, time, travel }) => ({ name, address, time, travel })),
+      date, stops: stops.map(({ name, address, pin, time, travel }) => ({ name, address, pin, time, travel })),
     })),
     message,
     history: history.filter(h => h.text.trim()).slice(-12).map(h => ({ ...h, text: h.text.slice(0, 2400) })),
@@ -72,7 +72,8 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
   if (thread.preferences) {
     body.history = [{ role: "user", text: "Original trip brief · " + thread.preferences }, ...body.history.slice(-11)];
   }
-  while (body.history.length && new Blob([JSON.stringify(body)]).size > TOOL_LIMITS.planBytes) {
+  const budget = TOOL_LIMITS.planBytes + pinBytes(body.days);
+  while (body.history.length && new Blob([JSON.stringify(body)]).size > budget) {
     body.history.splice(thread.preferences && body.history.length > 1 ? 1 : 0, 1);
   }
   return body;

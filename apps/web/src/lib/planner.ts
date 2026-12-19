@@ -64,8 +64,8 @@ export function previewMove(doc: Doc, suggestion: Finding): Doc | null {
   return result;
 }
 
-function location(stop: Stop) {
-  return { name: stop.name, address: stop.address };
+function location(stop: Stop, includePin = true) {
+  return { name: stop.name, address: stop.address, pin: includePin ? stop.pin : undefined };
 }
 
 async function plan(body: object, signal?: AbortSignal) {
@@ -79,7 +79,8 @@ async function plan(body: object, signal?: AbortSignal) {
 }
 
 export async function estimateTravel(from: Stop, to: Stop, mode: TravelMode, signal?: AbortSignal, ai?: boolean): Promise<Travel> {
-  const result = await plan({ task: "estimate", from: location(from), to: location(to), mode, ai }, signal);
+  const route = !ai && (mode === "walk" || mode === "drive");
+  const result = await plan({ task: "estimate", from: location(from, route), to: location(to, route), mode, ai }, signal);
   return result.travel;
 }
 

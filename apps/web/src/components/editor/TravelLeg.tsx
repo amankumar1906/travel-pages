@@ -30,7 +30,8 @@ const modes: Record<TravelMode, { label: string; icon: LucideIcon; maps?: string
 const sources = { estimate: "Estimate", route: "Route", manual: "Manual" };
 
 export function directions(from: Stop, to: Stop, mode: TravelMode, via?: Stop) {
-  const place = (stop: Stop) => [stop.name, stop.address].filter(Boolean).join(", ");
+  const place = (stop: Stop) => stop.pin
+    ? [stop.pin.lat, stop.pin.lon].join(",") : [stop.name, stop.address].filter(Boolean).join(", ");
   const query = new URLSearchParams({ api: "1", origin: place(from), destination: place(to) });
   if (via) query.set("waypoints", place(via));
   const travelmode = modes[mode].maps;
@@ -272,11 +273,10 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
           <p id={uid + "-disclosure"}>
             {canRoute ? (
               <>
-                Each tool gets both stop names, addresses and the travel mode.{" "}
                 <a href="https://azure.microsoft.com/en-us/products/azure-maps/" target="_blank" rel="noreferrer">
                   Microsoft Azure Maps
                 </a>{" "}
-                shows a route preview. Azure OpenAI fills in an estimate.
+                uses pins or addresses for a route preview. Azure OpenAI estimates from stop names, addresses and travel mode.
               </>
             ) : (
               "Clicking sends both stop names, addresses and travel mode to Azure OpenAI for a rough estimate without live routing."

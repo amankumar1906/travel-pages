@@ -11,6 +11,7 @@ import { BotMark, Travelbot } from "./Travelbot";
 import { travelDuration, TravelTime } from "./TravelLeg";
 import styles from "./tools.module.css";
 import gaps from "./connections.module.css";
+import places from "./location.module.css";
 import times from "./travel-times.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
@@ -129,6 +130,7 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
           ask={() => chat.ask(doc.days[item.day].stops[item.stop].key,
             "Can you help with this suggestion? “" + item.title + "” " + item.reason)} />
       ))}
+      {!selected && <LocationChecks doc={doc} chat={chat} />}
       {!selected && chat.gaps.length > 0 && <Connections chat={chat} />}
       {!selected && doc.days.some(day => day.stops.length > 1) && <DailyTravel days={doc.days} />}
       {thread.reviewed && !selected && extras.weather && (
@@ -221,6 +223,41 @@ function DailyTravel({ days }: { days: Doc["days"] }) {
   </section>;
 }
 
+// Let the drawer release focus before opening the stop, stay or travel editor.
+function openEditor(chat: Discussion, trigger: HTMLElement | null) {
+  if (!trigger) return;
+  chat.close();
+  requestAnimationFrame(() => {
+    if (!trigger.isConnected) return;
+    trigger.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    trigger.focus({ preventScroll: true });
+    trigger.click();
+  });
+}
+
+function LocationChecks({ doc, chat }: Props) {
+  const unpinned = doc.days.flatMap((day, i) => {
+    const rows = day.stops.flatMap((stop, j) => stop.pin ? [] : [{
+      day: i + 1, name: stop.name, selector: `[data-live="stop-${i}-${j}"] [data-summary]`,
+    }]);
+    if (day.overnight?.kind === "stay" && !day.overnight.pin) {
+      rows.push({ day: i + 1, name: day.overnight.name, selector: "#overnight-" + i });
+    }
+    return rows;
+  });
+  if (!unpinned.length) return null;
+  return <details className={places.checks}>
+    <summary><MapPin size={16} /> Check locations <span>{unpinned.length}</span><ChevronRight size={16} /></summary>
+    <p>Play Trip will try to find these places. Add a pin to choose the exact spot.</p>
+    <ul>{unpinned.map(row => <li key={row.selector}>
+      <button type="button" disabled={chat.locked} aria-haspopup="dialog"
+        onClick={() => openEditor(chat, document.querySelector<HTMLElement>(row.selector))}>
+        <span>Day {row.day}</span><strong>{row.name}</strong><ChevronRight size={14} />
+      </button>
+    </li>)}</ul>
+  </details>;
+}
+
 function Connections({ chat }: { chat: Discussion }) {
   const [cursor, setCursor] = useState(0);
   const total = chat.gaps.length;
@@ -230,17 +267,9 @@ function Connections({ chat }: { chat: Discussion }) {
   const label = "Day " + (item.day + 1);
 
   function open() {
-    // Let the modal drawer release focus before opening the board dialog.
     const trigger = item.kind === "overnight" ? document.getElementById("overnight-" + item.day)
       : document.querySelector<HTMLElement>(`[data-live="stop-${item.day}-${item.stop - 1}"] [data-travel]`);
-    if (!trigger) return;
-    chat.close();
-    requestAnimationFrame(() => {
-      if (!trigger.isConnected) return;
-      trigger.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-      trigger.focus({ preventScroll: true });
-      trigger.click();
-    });
+    openEditor(chat, trigger);
   }
 
   return <section className={gaps.section} aria-label="Connections">

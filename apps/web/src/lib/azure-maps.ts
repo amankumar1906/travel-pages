@@ -1,9 +1,9 @@
 import { env } from "node:process";
 import { z } from "zod";
-import type { Travel } from "@itinerary/schema";
-import type { Point } from "./play-trip";
+import type { Pin, Travel } from "@itinerary/schema";
+import { pinPoint, type Point } from "./play-trip";
 
-type Place = { name: string; address?: string };
+type Place = { name: string; address?: string; pin?: Pin };
 type Forecast = { day: number; location: string; forecast: string };
 
 // Only the server calls Maps. Keep the key out of URLs, logs and shared caches.
@@ -28,6 +28,8 @@ async function request(
     return null;
   }
 }
+
+export { request as requestMaps };
 
 const longitude = z.number().min(-180).max(180);
 const latitude = z.number().min(-90).max(90);
@@ -117,6 +119,7 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
 }
 
 async function waypoint(place: Place, signal: AbortSignal): Promise<Point | null> {
+  if (place.pin) return pinPoint(place.pin);
   const query = queryFor(place);
   const match = await geocode(query, signal);
   if (match && !area.test(match.type)) return [match.lon, match.lat];
@@ -159,6 +162,7 @@ async function findPoi(name: string, context: string, signal: AbortSignal) {
 /** Prefer a numbered address, then the landmark with city context. A street
  * without a number can be kilometres long. Never route to a city centre. */
 export async function mapWaypoint(place: Place, allowCity: boolean, signal: AbortSignal, hint?: string) {
+  if (place.pin) return { point: pinPoint(place.pin), city: undefined, cityOnly: false };
   const { name, address = "" } = place;
   const parts = address.split(",").map(s => s.trim());
   const context = parts.slice(-2).join(", ") || hint || "";
@@ -262,8 +266,9 @@ export async function compareDetour(
 ): Promise<{ direct: Summary; via: Summary } | null> {
   if (!env.AZURE_MAPS_KEY || signal.aborted || (mode !== "walk" && mode !== "drive")) return null;
   const stops = [from, via, to];
-  const names = stops.map(stop => normalized([stop.name, stop.address].join(" ")));
-  if (names.includes("") || new Set(names).size !== stops.length) return null;
+  const keys = stops.map(stop => stop.pin
+    ? JSON.stringify(pinPoint(stop.pin)) : normalized([stop.name, stop.address].join(" ")));
+  if (keys.includes("") || new Set(keys).size !== stops.length) return null;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
   const [a, b, c] = await Promise.all(stops.map(place => waypoint(place, deadline)));
   if (!a || !b || !c || samePoint(a, b) || samePoint(b, c) || samePoint(a, c)) return null;
@@ -283,8 +288,8 @@ const weather = z.object({
   })),
 });
 
-async function forecastAt(query: string, signal: AbortSignal) {
-  const place = await geocode(query, signal);
+async function forecastAt(stop: Place, signal: AbortSignal) {
+  const place = stop.pin ? { ...stop.pin, location: stop.name } : await geocode(queryFor(stop), signal);
   if (!place?.location) return null;
   // Unlike GeoJSON, the weather API expects latitude first.
   const data = await request("weather/forecast/daily/json", {
@@ -307,15 +312,16 @@ export async function tripWeather(
   const latest = new Date(now + (4 * 24 + 14) * 3600000).toISOString().slice(0, 10);
   const candidates = days.flatMap(({ date, stops }, day) => {
     if (date < earliest || date > latest || !stops.length) return [];
-    const stop = stops.find(s => s.address?.trim()) ?? stops[0];
-    return [{ day, date, query: queryFor(stop) }];
+    const stop = stops.find(s => s.pin || s.address?.trim()) ?? stops[0];
+    return [{ day, date, stop }];
   }).slice(0, 5);
 
   const lookups = new Map<string, ReturnType<typeof forecastAt>>();
   const results: Forecast[] = [];
   for (let i = 0; i < candidates.length && !deadline.aborted; i += 2) {
-    const batch = await Promise.all(candidates.slice(i, i + 2).map(async ({ day, date, query }) => {
-      const lookup = lookups.get(query) ?? forecastAt(query, deadline);
+    const batch = await Promise.all(candidates.slice(i, i + 2).map(async ({ day, date, stop }) => {
+      const query = stop.pin ? JSON.stringify([stop.name, ...pinPoint(stop.pin)]) : queryFor(stop);
+      const lookup = lookups.get(query) ?? forecastAt(stop, deadline);
       lookups.set(query, lookup);
       const result = await lookup;
       // Compare the provider's local calendar date without converting it to UTC.

@@ -90,6 +90,48 @@ test("walking and driving show temporary Azure Maps results without saving them"
   expect(requests).toHaveLength(2);
 });
 
+test("saved pins reach travel directions and Play trip after reload, but stay out of AI estimates", async ({ page }) => {
+  const start = { name: "Coffee", pin: { lon: -8.6121, lat: 41.1406, source: "manual" } };
+  const end = { ...to, pin: { lon: -8.611, lat: 41.1427, source: "search" } };
+  const activities = [{ ...start, notes: "Private table" }, end];
+  const requests: unknown[] = [];
+  await page.route("**/api/plan", route => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    return route.fulfill({ json: { travel: {
+      mode: "walk", minutes: 7, km: 0.5, source: body.ai ? "estimate" : "route",
+    } } });
+  });
+  await page.route("**/api/trip-map/**", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/play-trip", route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { days: [{ stops: activities.map(({ pin }) => ({
+      point: [pin.lon, pin.lat], path: null,
+    })) }] } });
+  });
+
+  await importTrip(page, JSON.stringify({ title: "Porto", days: [{ date: "2027-05-15", activities }] }));
+  await page.reload();
+  const dialog = await showTravel(page, "Add");
+  const directions = new URL((await dialog.getByRole("link", { name: "Google Maps" }).getAttribute("href"))!);
+  expect(directions.searchParams.get("origin")).toBe("41.1406,-8.6121");
+  expect(directions.searchParams.get("destination")).toBe("41.1427,-8.611");
+  await dialog.getByRole("button", { name: "Calculate route" }).click();
+  await expect(dialog.getByText("Azure Maps route · 7 min · 500 m")).toBeVisible();
+  await dialog.getByRole("button", { name: "Estimate with AI" }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: /^AI estimate$/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Play trip", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Trip map" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(requests).toEqual([
+    { task: "estimate", from: start, to: end, mode: "walk" },
+    { task: "estimate", from: { name: start.name }, to, mode: "walk", ai: true },
+    { days: [{ stops: [start, end] }] },
+  ]);
+  expect((await storedTrip(page)).days[0].activities).toEqual(activities);
+});
+
 test("a route failure keeps manual values without falling back to AI", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/plan", async (route) => {

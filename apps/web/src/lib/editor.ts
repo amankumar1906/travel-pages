@@ -8,11 +8,13 @@ import {
   isDayCover,
   LIMITS,
   overnightSchema,
+  pinSchema,
   sameOvernight,
   travelSchema,
   type Activity,
   type Day,
   type Overnight,
+  type Pin,
   type Travel,
   type Trip,
 } from "@itinerary/schema";
@@ -25,6 +27,8 @@ export type StopFields = {
   name: string;
   time: string;
   address: string;
+  /** Omit for an unrelated edit. Null removes a pin without changing the address. */
+  pin?: Pin | null;
   notes: string;
 };
 
@@ -76,6 +80,7 @@ export function toTrip(doc: Doc): Trip {
         if (stop.time) activity.time = stop.time;
         const address = stop.address?.trim();
         if (address) activity.address = address;
+        if (stop.pin) activity.pin = stop.pin;
         const notes = stop.notes?.trim();
         if (notes) activity.notes = notes;
         if (index > 0 && stop.travel) activity.travel = stop.travel;
@@ -117,11 +122,21 @@ function withFields(stop: Stop, patch: Partial<StopFields>): Stop {
     if (value === "") delete next[field];
     else next[field] = value;
   }
+  // A previous pin cannot follow a changed address. An automatic lookup
+  // also used the name, whereas a traveller can rename a hand-picked place.
+  const changedAddress = (stop.address ?? "").trim() !== (next.address ?? "").trim();
+  const renamedMatch = stop.pin?.source === "auto" && stop.name.trim() !== next.name.trim();
+  if (patch.pin === null || changedAddress || renamedMatch) delete next.pin;
+  if (patch.pin) {
+    const pin = pinSchema.safeParse(patch.pin);
+    if (pin.success) next.pin = pin.data;
+  }
   return next;
 }
 
-function samePlace(before: Stop, after: Stop): boolean {
-  return before.key === after.key
+/** Confirming a match at the same coordinates does not change the journey. */
+export function sameTravelEndpoint(before: Activity, after: Activity): boolean {
+  return before.pin?.lat === after.pin?.lat && before.pin?.lon === after.pin?.lon
     && before.name.trim() === after.name.trim()
     && (before.address ?? "").trim() === (after.address ?? "").trim();
 }
@@ -135,8 +150,9 @@ function replaceDay(doc: Doc, day: number, stops: Stop[]): Doc {
     const old = positions.get(stop.key);
     if (
       index > 0 && old !== undefined && old > 0
-      && samePlace(previous[old], stop)
-      && samePlace(previous[old - 1], stops[index - 1])
+      && previous[old - 1].key === stops[index - 1].key
+      && sameTravelEndpoint(previous[old], stop)
+      && sameTravelEndpoint(previous[old - 1], stops[index - 1])
     ) return stop;
     const clean = { ...stop };
     delete clean.travel;

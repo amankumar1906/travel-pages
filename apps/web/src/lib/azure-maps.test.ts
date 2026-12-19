@@ -38,6 +38,19 @@ afterEach(() => {
 });
 
 describe("Azure Maps travel", () => {
+  it("looks up only the unpinned stop and uses the other stop’s saved coordinates", async () => {
+    mock.mockResolvedValueOnce(geocode(-8.65)).mockResolvedValueOnce(Response.json({ features: [
+      { properties: { type: "RoutePath", durationInSeconds: 300, distanceInMeters: 500 } },
+    ] }));
+    const bench = { name: "Bench", pin: { lat: 41, lon: -8.61, source: "manual" as const } };
+    expect(await routeTravel(bench, to, "walk", signal)).toMatchObject({ minutes: 5, km: 0.5 });
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(new URL(String(mock.mock.calls[0][0])).searchParams.get("query")).toBe(to.address);
+    expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).features).toMatchObject([
+      { geometry: { coordinates: [-8.61, 41] } }, { geometry: { coordinates: [-8.65, 41] } },
+    ]);
+  });
+
   it.each([["walk", "walking"], ["drive", "driving"]] as const)(
     "requests a %s summary in longitude-first order and keeps the key private",
     async (mode, travelMode) => {
@@ -129,6 +142,20 @@ describe("Azure Maps detours", () => {
     { properties: { type: "RoutePath", durationInSeconds: seconds, distanceInMeters: meters } },
   ] });
 
+  it("distinguishes duplicate names with different pins and rejects a detour through its endpoint", async () => {
+    const gate = (lon: number) => ({ name: "Gate", pin: { lon, lat: 41, source: "search" as const } });
+    mock.mockResolvedValueOnce(summary(300, 500)).mockResolvedValueOnce(summary(900, 1200));
+    expect(await compareDetour(gate(-8), gate(-8.1), gate(-8), "walk", signal)).toBeNull();
+    expect(mock).not.toHaveBeenCalled();
+    expect(await compareDetour(gate(-8), gate(-8.1), gate(-8.2), "walk", signal))
+      .toMatchObject({ via: { minutes: 15, km: 1.2 } });
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).features).toMatchObject([
+      { geometry: { coordinates: [-8, 41] } }, { geometry: { coordinates: [-8.1, 41] } },
+      { geometry: { coordinates: [-8.2, 41] } },
+    ]);
+  });
+
   it.each([["walk", "walking"], ["drive", "driving"]] as const)(
     "compares direct and via routes by %s under one deadline", async (mode, travelMode) => {
       mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.67))
@@ -183,6 +210,15 @@ describe("Azure Maps detours", () => {
 });
 
 describe("Azure Maps weather", () => {
+  it("can check the forecast at a saved pin without geocoding a free-form stop name", async () => {
+    mock.mockResolvedValueOnce(Response.json({ forecasts: [daily("2027-05-16T07:00:00+01:00")] }));
+    const stops = [{ name: "Beach", pin: { lon: -8, lat: 41, source: "manual" as const } }];
+    const results = await tripWeather([{ date: "2027-05-16", stops }], signal);
+    expect(results).toEqual([{ day: 0, location: "Beach", forecast: "Showers · 7–14°C" }]);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(new URL(String(mock.mock.calls[0][0])).searchParams.get("query")).toBe("41,-8");
+  });
+
   it("matches the forecast's local date, reuses a lookup and preserves original day indexes", async () => {
     mock.mockResolvedValueOnce(geocode(-8)).mockResolvedValueOnce(Response.json({
       forecasts: [daily("2027-05-16T07:00:00+09:00")],

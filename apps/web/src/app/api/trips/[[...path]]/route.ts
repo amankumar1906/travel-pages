@@ -42,6 +42,7 @@ async function forward(request: Request, ctx: RouteContext<"/api/trips/[[...path
   const headers = new Headers({ Accept: "application/json" });
   const version = request.headers.get("x-trip-version");
   if (version) headers.set("X-Trip-Version", version);
+  if (request.headers.get("x-trip-pins") === "1") headers.set("X-Trip-Pins", "1");
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("Content-Type", contentType);
   // One id follows the request through both services' logs.

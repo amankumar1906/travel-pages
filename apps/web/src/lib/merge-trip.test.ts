@@ -25,6 +25,53 @@ function moveLunch(trip: Trip, to: number) {
 }
 
 describe("merging edits from two visitors", () => {
+  const pin = { lat: 38.71, lon: -9.13, source: "manual" } as const;
+
+  it("persists pin confirmation without losing travel to the same point", () => {
+    const { base, mine, latest } = versions();
+    base.days[0].activities[1].pin = mine.days[0].activities[1].pin = { ...pin, source: "auto" };
+    latest.days[0].activities[1].pin = pin;
+    mine.days[0].activities[1].notes = "Meet here";
+    expect(sameTrip(base, latest)).toBe(false);
+    const { trip, conflicts } = mergeTrip(base, mine, latest);
+    expect(conflicts).toEqual([]);
+    expect(trip.days[0].activities[1]).toEqual({ ...mine.days[0].activities[1], pin });
+    expect(trip.days[0].activities[2].travel).toEqual(mine.days[0].activities[2].travel);
+  });
+
+  it("merges a pin and notes independently while clearing both travel legs to the old coordinates", () => {
+    const { base, mine, latest } = versions();
+    mine.days[0].activities[1].notes = "Book tickets";
+    latest.days[0].activities[1].pin = pin;
+    expect(sameTrip(base, latest)).toBe(false);
+    const { trip, conflicts } = mergeTrip(base, mine, latest);
+    expect(conflicts).toEqual([]);
+    expect(trip.days[0].activities[1]).toMatchObject({ pin, notes: "Book tickets" });
+    expect(trip.days[0].activities.map(s => s.travel)).toEqual([undefined, undefined, undefined]);
+    expect(mergeTrip(base, latest, mine).trip).toEqual(trip);
+  });
+
+  it("keeps the full location on either side of a conflicting address and pin change", () => {
+    const { base, mine, latest } = versions();
+    mine.days[0].activities[0].pin = pin;
+    latest.days[0].activities[0].address = "Other side of town";
+    for (const [local, remote] of [[mine, latest], [latest, mine]]) {
+      const { trip, conflicts } = mergeTrip(base, local, remote);
+      expect(conflicts).toEqual(["Day 1 · Coffee · Location"]);
+      expect(trip.days[0].activities[0]).toStrictEqual(local.days[0].activities[0]);
+    }
+  });
+
+  it("detects two pins at the same address but accepts identical pins in different key order", () => {
+    const { base, mine, latest } = versions();
+    mine.days[0].activities[0].pin = pin;
+    latest.days[0].activities[0].pin = { source: "manual", lon: pin.lon, lat: pin.lat };
+    expect(sameTrip(mine, latest)).toBe(true);
+    expect(mergeTrip(base, mine, latest).conflicts).toEqual([]);
+    latest.days[0].activities[0].pin = { ...pin, lon: -9.12 };
+    expect(mergeTrip(base, mine, latest).conflicts).toEqual(["Day 1 · Coffee · Location"]);
+  });
+
   it("merges independent overnight plans with stop edits, even when the last activity moves", () => {
     const { base, mine, latest } = versions();
     mine.days[0].overnight = { kind: "stay", name: "Alfama House", arrival: "walk", departure: "drive" };
@@ -49,6 +96,17 @@ describe("merging edits from two visitors", () => {
     delete mine.days[0].overnight;
     latest.days[0].overnight = { kind: "transit", mode: "flight" };
     expect(mergeTrip(base, mine, latest)).toEqual({ trip: mine, conflicts: ["Day 1 · Overnight"] });
+  });
+
+  it("keeps a stay and its pin together when another visitor changes the hotel", () => {
+    const { base, mine, latest } = versions();
+    const stay = { kind: "stay", name: "Hotel" } as const;
+    base.days[0].overnight = stay;
+    mine.days[0].overnight = { ...stay, pin };
+    latest.days[0].overnight = { ...stay, address: "A different branch" };
+    expect(sameTrip(base, mine)).toBe(false);
+    expect(mergeTrip(base, mine, latest)).toEqual({ trip: mine, conflicts: ["Day 1 · Overnight"] });
+    expect(mergeTrip(base, latest, mine)).toEqual({ trip: latest, conflicts: ["Day 1 · Overnight"] });
   });
 
   it("merges independent title, cover, legacy day cover and day edits without mutating inputs", () => {

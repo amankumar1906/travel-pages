@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  briefTurn, isIsoDate, planSchema, startDraftSchema, travelSchema, MAX_DRAFT_DAYS,
+  briefTurn, isIsoDate, pinSchema, planSchema, startDraftSchema, travelSchema, MAX_DRAFT_DAYS,
   type Plan, type StoredTrip,
 } from "@itinerary/schema";
 import { createDraft } from "./api";
@@ -27,6 +27,7 @@ const activity = z.strictObject({
   name: z.string().trim().min(1).max(120),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   address: z.string().trim().min(1).max(180),
+  pin: pinSchema.extend({ source: z.literal("auto") }).optional(),
   notes: z.string().trim().max(300).optional(),
   travel: travelSchema.extend({
     source: z.literal("estimate"), minutes: z.int().positive().max(1440),
@@ -53,7 +54,7 @@ async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
   const body = JSON.stringify(input);
   if (new Blob([body]).size > 28_000) throw new Error("Please shorten the trip description and try again.");
   const response = await fetch("/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body, signal,
+    method: "POST", headers: { "Content-Type": "application/json", "X-Trip-Pins": "1" }, body, signal,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -155,9 +156,12 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
     const explanation = reasons.map((reason, i) => "Day " + (i + 1) + " · " + reason).join("\n\n");
     const summary = day ? "Your itinerary is ready. Travel times are estimates." :
       "I kept the saved stops and left the remaining days open.";
+    const gaps = days.reduce((n, item) => n + item.activities.filter(stop => !stop.pin).length, 0);
+    const locations = gaps ? gaps + (gaps === 1 ? " stop needs" : " stops need") +
+      " a map pin. You can check locations in Review trip." : "";
     updated.turns = [...thread.turns, {
       question: day ? "Build this itinerary." : "Keep this itinerary.",
-      answer: [summary, explanation].filter(Boolean).join("\n\n"),
+      answer: [summary, locations, explanation].filter(Boolean).join("\n\n"),
     }].slice(-40);
   }
   return { thread: updated, trip: { ...trip, days } };

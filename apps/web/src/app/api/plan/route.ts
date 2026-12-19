@@ -5,12 +5,12 @@ import { prepareBrief, streamDraft } from "@/lib/draft-service";
 import { streamChat } from "@/lib/chat-service";
 import { MAX_CHAT_IMAGE_CHARS } from "@/lib/chat";
 import { buildPlan, PlanningError, planRequest } from "@/lib/plan-service";
-import { countStops, TOOL_LIMITS, tripCapacity } from "@/lib/trip-tool-limits";
+import { countStops, maxPinBytes, pinBytes, TOOL_LIMITS, tripCapacity } from "@/lib/trip-tool-limits";
 
 const plannerInput = z.union([planRequest, briefInput, draftInput]);
 const maxTextBytes = TOOL_LIMITS.planBytes;
 const tooLarge = Symbol();
-const maxBytes = maxTextBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
+const maxBytes = maxTextBytes + maxPinBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
 const noStore = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers: noStore });
 
@@ -55,16 +55,14 @@ async function readBody(request: Request) {
     offset += value.length;
   }
   const data = JSON.parse(text + decoder.decode());
-  // Keep the original 28 kB wire limit for the plan, history and message.
-  // Only the single validated chat attachment has its own budget.
-  if (offset > maxTextBytes) {
-    if (data?.task !== "chat") return tooLarge;
+  // Attachments and validated pins have separate budgets from model context.
+  if (offset > maxTextBytes && data?.task === "chat") {
     const key = typeof data.image === "string" ? "image" : "bookingText";
-    if (typeof data[key] !== "string") return tooLarge;
-    const extra = Buffer.byteLength(JSON.stringify({ [key]: data[key] })) - 1; // comma in place of braces
-    if (offset - extra > maxTextBytes) return tooLarge;
+    if (typeof data[key] === "string") {
+      offset -= Buffer.byteLength(JSON.stringify({ [key]: data[key] })) - 1; // comma in place of braces
+    }
   }
-  return data;
+  return offset > maxTextBytes + maxPinBytes ? tooLarge : { value: data, bytes: offset };
 }
 
 export async function POST(request: Request) {
@@ -74,8 +72,10 @@ export async function POST(request: Request) {
     return fail("Open Travel Pages to use the planner.", 403);
   }
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail("Send JSON.", 415);
-  const body = await readBody(request).catch(() => null);
-  if (body === tooLarge) return fail("The request is too large. Shorten long addresses or messages, or use a smaller attachment.", 400);
+  const payload = await readBody(request).catch(() => null);
+  const oversized = "The request is too large. Shorten long addresses or messages, or use a smaller attachment.";
+  if (payload === tooLarge) return fail(oversized, 400);
+  const body = payload?.value;
   const data = plannerInput.safeParse(body);
   if (!data.success) {
     if (body?.task === "chat" || body?.task === "review") {
@@ -91,11 +91,15 @@ export async function POST(request: Request) {
     if (body?.task === "estimate") return fail("Check both stops and the travel mode.", 400);
     return fail(`Check your trip details. New AI plans support up to ${MAX_DRAFT_DAYS} days.`, 400);
   }
+  if (payload && payload.bytes > maxTextBytes) {
+    const extra = "days" in data.data ? pinBytes(data.data.days) : 0;
+    if (payload.bytes > maxTextBytes + extra) return fail(oversized, 400);
+  }
   if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
     if (data.data.task === "brief") return Response.json(await prepareBrief(data.data, signal), { headers: noStore });
-    if (data.data.task === "draft") return await streamDraft(data.data, signal);
+    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1");
     // Older tabs only understand text, references and completed changes.
     if (data.data.task === "chat") return await streamChat(data.data, signal, request.headers.get("X-Travelbot-Progress") === "1");
     return Response.json(await buildPlan(data.data, signal), { headers: noStore });

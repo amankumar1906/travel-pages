@@ -33,7 +33,10 @@ async function receive(...events: object[]) {
   return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
 }
 
+// Tests sharing the route module must not spend each other's per-client budget.
+let client = 0;
 beforeEach(() => {
+  client++;
   vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://test.invalid/");
   vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "test");
   vi.stubEnv("AZURE_OPENAI_API_KEY", "test-key");
@@ -66,7 +69,7 @@ function jpeg(size: number) {
 const booking = { ...input, message: "Find a slot for this booking and propose adding it." };
 function post(body: string) {
   return POST(new Request("https://test.invalid/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body,
+    method: "POST", headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113." + client }, body,
   }));
 }
 
@@ -102,6 +105,50 @@ it("rejects oversized itineraries before contacting the planner", async () => {
   expect(error).toContain("100 stops");
   expect(error).not.toContain("New AI plans");
   expect(mock).not.toHaveBeenCalled();
+});
+
+it("budgets validated pins separately and strips them from review and chat model context", async () => {
+  const pin = { lat: 48.88888, lon: 2.33333, source: "search" };
+  const stops = Array.from({ length: 100 }, (_, i) => ({ name: "Stop " + i, address: "旅".repeat(77), pin }));
+  const days = [{ date: "2027-05-02", stops }];
+  const context = { day: 0, stop: 99 };
+  const chat = { ...input, context, days };
+  const review = { task: "review", days };
+  expect(Buffer.byteLength(JSON.stringify(review))).toBeGreaterThan(28_000);
+  vi.mocked(tripWeather).mockResolvedValueOnce([]);
+  mock.mockResolvedValueOnce(Response.json({ status: "completed", output: [
+    { type: "message", content: [{ type: "output_text", text: '{"suggestions":[]}' }] },
+  ] }));
+  expect((await post(JSON.stringify(review))).status).toBe(200);
+  expect(tripWeather).toHaveBeenCalledWith(days, expect.any(AbortSignal));
+  mock.mockResolvedValueOnce(new Response(new Blob([encode(delta("OK")), encode(complete())])));
+  const answer = await post(JSON.stringify({ ...chat, image: jpeg(749_970) }));
+  expect(await answer.text()).toContain('"type":"done"');
+  for (const [, init] of mock.mock.calls) {
+    expect(String(init?.body)).not.toMatch(/48\.88888|2\.33333/);
+    expect(String(init?.body)).toContain("Stop 99");
+  }
+  const tooLong = JSON.stringify({ ...chat, history: [{ role: "user", text: "x".repeat(2400) }] });
+  expect((await post(tooLong)).status).toBe(400);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it("uses saved endpoints for a route but omits them from an explicit AI estimate", async () => {
+  const from = { name: "Beach", pin: { lat: 48.88888, lon: 2.33333, source: "manual" } };
+  const to = { name: "Park", pin: { lat: 48.89888, lon: 2.34333, source: "auto" } };
+  const body = { task: "estimate", from, to, mode: "walk" };
+  const travel = { mode: "walk" as const, minutes: 6, km: 0.4, source: "route" as const };
+  vi.mocked(routeTravel).mockResolvedValueOnce(travel);
+  expect(await (await post(JSON.stringify(body))).json()).toEqual({ travel });
+  expect(routeTravel).toHaveBeenCalledWith(from, to, "walk", expect.any(AbortSignal));
+  expect(mock).not.toHaveBeenCalled();
+  mock.mockResolvedValueOnce(Response.json({ status: "completed", output: [
+    { type: "message", content: [{ type: "output_text", text: '{"known":true,"minutes":8,"km":0.5}' }] },
+  ] }));
+  expect((await post(JSON.stringify({ ...body, ai: true }))).status).toBe(200);
+  expect(JSON.parse(JSON.parse(String(mock.mock.calls[0][1]?.body)).input)).toEqual({
+    ...body, from: { name: "Beach" }, to: { name: "Park" }, ai: true,
+  });
 });
 
 it("accepts one inline booking source only for chat and rejects malformed or oversized attachments", () => {
@@ -263,6 +310,22 @@ const compare = {
   fromDay: 1, fromStop: 0, toDay: 1, toStop: 2, viaDay: 0, viaStop: 0, mode: "walk",
   advice: "Allow time to get back for dinner.", ifUnavailable,
 };
+
+it("keeps a pinned detour available to both route tools without sending coordinates to the model", async () => {
+  const pin = { lat: 35.67123, lon: 139.70678, source: "manual" };
+  const stop = { ...detour.days[0].stops[0], pin };
+  const days = [{ ...detour.days[0], stops: [stop] }, detour.days[1]];
+  vi.mocked(routeTravel).mockResolvedValueOnce(null);
+  vi.mocked(compareDetour).mockResolvedValueOnce(null);
+  for (const answer of [lookup, complete(call("compare_detour", compare))]) {
+    mock.mockResolvedValueOnce(new Response(encode(answer)));
+    const response = await post(JSON.stringify({ ...detour, days }));
+    expect(await response.text()).toContain("Harajuku");
+  }
+  expect(routeTravel).toHaveBeenCalledWith(days[1].stops[0], stop, "walk", expect.any(AbortSignal));
+  expect(compareDetour).toHaveBeenCalledWith(days[1].stops[0], stop, days[1].stops[2], "walk", expect.any(AbortSignal));
+  for (const [, init] of mock.mock.calls) expect(String(init?.body)).not.toMatch(/35\.67123|139\.70678/);
+});
 
 async function askForComparison(args: typeof compare) {
   mock.mockResolvedValueOnce(new Response(encode(complete(call("compare_detour", args)))));
