@@ -73,6 +73,7 @@ Use to=0 except on moves. Use empty name and address except for places. Keep tit
 
 type PlanInput = Exclude<z.infer<typeof planRequest>, { task: "chat" }>;
 export class PlanningError extends Error {}
+export const plannerBusy = "The planner is busy. Try again in a minute.";
 
 export async function requestAzure(payload: object, signal: AbortSignal, effort: "low" | "medium" = "low") {
   const { AZURE_OPENAI_ENDPOINT: endpoint, AZURE_OPENAI_API_KEY: key, AZURE_OPENAI_DEPLOYMENT: model } = process.env;
@@ -83,7 +84,7 @@ export async function requestAzure(payload: object, signal: AbortSignal, effort:
     redirect: "error",
     body: JSON.stringify({ ...payload, model, store: false, reasoning: { effort } }),
   });
-  if (response.status === 429) throw new PlanningError("The planner is busy. Try again in a minute.");
+  if (response.status === 429) throw new PlanningError(plannerBusy);
   if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");
   return response;
 }

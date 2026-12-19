@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 import { changeSchema, type Change, type ChatEvent, type ChatInput } from "./chat";
-import { PlanningError, requestAzure } from "./plan-service";
+import { plannerBusy, PlanningError, requestAzure } from "./plan-service";
 
 const index = z.int().nonnegative();
 const target = { day: index, stop: index };
@@ -243,6 +243,9 @@ async function reply(body: ReadableStream<Uint8Array>, input: ChatInput, send: S
       send({ type: "done", change });
       return;
     } else if (["error", "response.failed", "response.incomplete"].includes(event.type)) {
+      // Azure can accept the HTTP request and report throttling inside the stream.
+      const code = event.code ?? event.error?.code ?? event.response?.error?.code;
+      if (code === "rate_limit_exceeded") throw new PlanningError(plannerBusy);
       throw new PlanningError(incomplete);
     }
   }

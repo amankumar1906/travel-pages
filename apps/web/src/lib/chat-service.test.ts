@@ -212,6 +212,20 @@ it("answers a question without changing cards", async () => {
 });
 
 it.each([
+  { type: "error", code: "rate_limit_exceeded", message: "private provider details" },
+  { type: "response.failed", response: { error: { code: "rate_limit_exceeded" } } },
+])("reports throttling inside a successful HTTP stream ($type) without replaying a request", async event => {
+  const events = await receive({ type: "response.created" }, event, complete(call("remove_stop", target)));
+  expect(events).toEqual([{ type: "error", message: "The planner is busy. Try again in a minute." }]);
+  expect(mock).toHaveBeenCalledOnce();
+});
+
+it("does not mistake an unrelated provider failure for throttling", async () => {
+  const events = await receive({ type: "error", code: "server_error", message: "private provider details" });
+  expect(events).toEqual([{ type: "error", message: "I couldn’t finish that reply. Your itinerary is unchanged. Try again." }]);
+});
+
+it.each([
   ["oversized response", delta("A".repeat(6001))],
   ["unexpected action", complete(call("book_tickets", target))],
   ["multiple changes", complete(call("remove_stop", target), call("remove_stop", target))],

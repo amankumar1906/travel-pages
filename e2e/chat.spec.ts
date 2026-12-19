@@ -182,6 +182,25 @@ test("Travelbot shows progress until the next answer chunk and Stop restores the
   expect((await storedRecord(page)).thread?.turns ?? []).toEqual([]);
 });
 
+test("a busy Travelbot keeps the question local until the traveller retries", async ({ page }) => {
+  const question = "Can I fit in a walk before lunch?";
+  const chat = await startChat(page, [{ answer: "There’s time after the garden.", change: null }]);
+  const message = "The planner is busy. Try again in a minute.";
+  await page.route("**/api/plan", route => route.fulfill({
+    contentType: "application/x-ndjson",
+    body: JSON.stringify({ type: "error", message }) + "\n",
+  }), { times: 1 });
+  await chat.composer.fill(question);
+  await chat.dialog.getByRole("button", { name: "Send message" }).click();
+  await expect(chat.dialog.getByRole("alert")).toContainText(message);
+  await expect(chat.composer).toHaveValue(question);
+  expect((await storedRecord(page)).thread?.turns ?? []).toEqual([]);
+  await chat.send();
+  await expect(chat.composer).toHaveValue("");
+  await expect(chat.dialog.getByRole("alert")).toHaveCount(0);
+  expect((await storedRecord(page)).thread.turns).toEqual([expect.objectContaining({ question })]);
+});
+
 test("a detour follow-up keeps the shared advice when Maps cannot verify the route", async ({ page }) => {
   const original = { title: "Tokyo", cover: "plain", days: [{ date: "2027-04-08", activities: [
     { name: "Imperial Palace plaza", time: "15:00" },
