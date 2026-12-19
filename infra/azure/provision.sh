@@ -20,7 +20,7 @@
 #   AZURE_SUBSCRIPTION  subscription id (default: the one `az` is set to)
 #   AZURE_LOCATION      region (default: westus3)
 #   AZURE_GROUP         resource group (default: itinerary-docs-development)
-#   AZURE_PG_SKU        database size (default: Standard_B1ms)
+#   AZURE_PG_SKU        database size (default: Standard_B2ats_v2)
 
 set -euo pipefail
 
@@ -29,7 +29,9 @@ cd "$(dirname "$0")/../.."
 SUBSCRIPTION="${AZURE_SUBSCRIPTION:-$(az account show --query id --output tsv)}"
 LOCATION="${AZURE_LOCATION:-westus3}"
 GROUP="${AZURE_GROUP:-itinerary-docs-development}"
-PG_SKU="${AZURE_PG_SKU:-Standard_B1ms}"
+# Standard_B1ms is listed for westus3 but creating it there is refused with
+# SkuNotAvailable on this subscription. B2ats_v2 costs about the same.
+PG_SKU="${AZURE_PG_SKU:-Standard_B2ats_v2}"
 
 # Server and registry names are global across Azure, so they carry the first
 # block of the subscription id to stay unique.
@@ -87,9 +89,15 @@ else
     --location "$LOCATION" --version 16 --tier Burstable --sku-name "$PG_SKU" \
     --storage-size 32 --backup-retention 7 \
     --admin-user "$PG_ADMIN" --admin-password "$PG_PASSWORD" \
-    --database-name "$PG_DATABASE" --public-access 0.0.0.0 \
+    --public-access 0.0.0.0 \
     --tags "${TAGS[@]}" --yes --output none
 fi
+# `server create --database-name` only applies to elastic clusters, so the
+# database is made on its own.
+az postgres flexible-server db show --resource-group "$GROUP" --server-name "$PG_SERVER" \
+  --name "$PG_DATABASE" --output none 2>/dev/null ||
+  az postgres flexible-server db create --resource-group "$GROUP" --server-name "$PG_SERVER" \
+    --name "$PG_DATABASE" --output none
 PG_HOST="$(az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" \
   --query fullyQualifiedDomainName --output tsv)"
 DATABASE_URL="postgres://${PG_ADMIN}:${PG_PASSWORD}@${PG_HOST}:5432/${PG_DATABASE}"

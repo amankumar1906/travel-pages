@@ -4,12 +4,12 @@
 
 | Part | Azure service | Notes |
 | --- | --- | --- |
-| Database | Azure Database for PostgreSQL Flexible Server | PostgreSQL 16, Burstable `Standard_B1ms`, 32 GiB, 7-day backups, TLS required |
+| Database | Azure Database for PostgreSQL Flexible Server | PostgreSQL 16, Burstable `Standard_B2ats_v2`, 32 GiB, 7-day backups, TLS required |
 | API | Azure Container Apps | Internal ingress only. Reads `DATABASE_URL` from a Container Apps secret. |
 | Web | Azure Container Apps | Public HTTPS. Reaches the API at its internal address inside the environment. |
 | Images | Azure Container Registry (Basic) | Built in the cloud from this checkout. The apps pull with a managed identity, so no registry password exists. |
 
-**Status: written, not yet run against Azure.** The images themselves are verified: the same Dockerfiles build and run together locally through `docker compose --profile app up --build`.
+**Status: ran against Azure on 2026-12-18.** The live site served the page, then created, changed and reloaded a trip.
 
 ## Run it
 
