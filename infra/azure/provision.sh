@@ -55,7 +55,7 @@ Subscription    $ACCOUNT_NAME ($SUBSCRIPTION)
 Resource group  $GROUP in $LOCATION
 Database        $PG_SERVER: PostgreSQL 16, Burstable $PG_SKU, 32 GiB, 7-day backups
 Registry        $REGISTRY (Basic)
-Apps            $API_APP (internal), $WEB_APP (public HTTPS), both scale to zero
+Apps            $API_APP (internal), $WEB_APP (public HTTPS), one copy of each always on
 Images          tag $IMAGE_TAG, built from this checkout
 SUMMARY
 
@@ -133,6 +133,8 @@ az containerapp env show --resource-group "$GROUP" --name "$ENVIRONMENT" --outpu
   az containerapp env create --resource-group "$GROUP" --name "$ENVIRONMENT" \
     --location "$LOCATION" --tags "${TAGS[@]}" --output none
 
+# One copy of each app stays running. From zero, the first request waited
+# about 25 seconds per app, longer than the web app waits for the API.
 # deploy NAME IMAGE INGRESS PORT ENV...
 deploy() {
   local name="$1" image="$2" ingress="$3" port="$4"
@@ -141,14 +143,15 @@ deploy() {
     # A new revision every time, so the app restarts and reads a changed
     # secret even when the image tag is the same as before.
     az containerapp update --resource-group "$GROUP" --name "$name" \
-      --image "$image" --set-env-vars "$@" --revision-suffix "r$(date +%s)" --output none
+      --image "$image" --set-env-vars "$@" --revision-suffix "r$(date +%s)" \
+      --min-replicas 1 --max-replicas 2 --output none
   else
     az containerapp create --resource-group "$GROUP" --name "$name" \
       --environment "$ENVIRONMENT" --image "$image" \
       --user-assigned "$IDENTITY_ID" \
       --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
       --ingress "$ingress" --target-port "$port" \
-      --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 2 \
+      --cpu 0.25 --memory 0.5Gi --min-replicas 1 --max-replicas 2 \
       --env-vars "$@" --tags "${TAGS[@]}" --output none
   fi
 }
@@ -171,7 +174,7 @@ else
     --user-assigned "$IDENTITY_ID" \
     --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
     --ingress internal --target-port 4000 \
-    --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 2 \
+    --cpu 0.25 --memory 0.5Gi --min-replicas 1 --max-replicas 2 \
     --secrets "database-url=${DATABASE_URL}" \
     --env-vars DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=4000 \
     --tags "${TAGS[@]}" --output none

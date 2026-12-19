@@ -29,7 +29,7 @@ Running it again rebuilds both images, rolls the apps to them and rotates the da
 
 ## Cost
 
-The database is the only part that bills while idle. Both apps scale to zero, so the first request after a quiet spell takes a few seconds. Check current prices for the region before running: the database server and the registry are the two fixed monthly charges.
+The database server, the registry and one always-on copy of each app are the fixed monthly charges. Check current prices for the region before running. The apps do not scale to zero because waking one took about 25 seconds when measured on 2026-12-18, and the web app only waits 15 seconds for the API.
 
 ## Remove it
 
