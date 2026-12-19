@@ -189,6 +189,10 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   const requests = apiCalls(page, peer);
   const chat = await openChat(page);
   const other = await openChat(peer);
+  // Acknowledged text may briefly appear in both the composer and the log.
+  // Only a committed message in the log counts as delivery.
+  const messages = chat.getByRole("log");
+  const otherMessages = other.getByRole("log");
   await expect(chat).toContainText("2 here");
   await rename(chat, "Mira");
   await expect(other).toContainText("Mira");
@@ -196,16 +200,16 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   const input = chat.getByRole("textbox", { name: "Message your group" });
   await input.fill(message);
   await input.press("Enter");
-  await expect(other.getByText(message, { exact: true })).toBeVisible();
-  await expect(chat.getByText(message, { exact: true })).toBeVisible();
+  await expect(otherMessages.getByText(message, { exact: true })).toBeVisible();
+  await expect(messages.getByText(message, { exact: true })).toBeVisible();
   await other.getByRole("textbox", { name: "Message your group" }).fill("See you there!");
   await other.getByRole("button", { name: "Send to trip" }).click();
-  await expect(chat.getByText("See you there!", { exact: true })).toBeVisible();
+  await expect(messages.getByText("See you there!", { exact: true })).toBeVisible();
   expect(requests).toEqual([]);
   await peer.reload();
   await openChat(peer);
-  await expect(other.getByText(message, { exact: true })).toBeVisible();
-  await expect(other.getByText("See you there!", { exact: true })).toBeVisible();
+  await expect(otherMessages.getByText(message, { exact: true })).toBeVisible();
+  await expect(otherMessages.getByText("See you there!", { exact: true })).toBeVisible();
   const after = await stored(page);
   expect(after.trip).toEqual(before.trip);
   expect(after.thread).toEqual(before.thread);
@@ -216,13 +220,14 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   await expect(group(peer)).toHaveAttribute("data-peer-count", "1");
   await expect(group(page)).toHaveAttribute("data-peer-count", "1");
   await openChat(peer);
-  await expect(other.getByText(message, { exact: true })).toHaveCount(0);
+  await expect(otherMessages.getByText(message, { exact: true })).toHaveCount(0);
   await other.getByRole("textbox", { name: "Message your group" }).fill("Other trip only");
   await other.getByRole("button", { name: "Send to trip" }).click();
-  await expect(other.getByText("Other trip only", { exact: true })).toBeVisible();
+  await expect(otherMessages.getByText("Other trip only", { exact: true })).toBeVisible();
+  await expect(other.getByRole("textbox", { name: "Message your group" })).toHaveValue("");
   await openChat(page);
-  await expect(chat.getByText(message, { exact: true })).toBeVisible();
-  await expect(chat.getByText("Other trip only", { exact: true })).toHaveCount(0);
+  await expect(messages.getByText(message, { exact: true })).toBeVisible();
+  await expect(messages.getByText("Other trip only", { exact: true })).toHaveCount(0);
 });
 
 test("a fresh socket retries a failed catch-up even if the revision did not change again", async ({ page, peer }) => {
