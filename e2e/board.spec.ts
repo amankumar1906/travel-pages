@@ -40,6 +40,30 @@ test("long trips keep links to days beyond the first four", async ({ page }) => 
   await expect(day(page, 6).getByRole("heading")).toBeInViewport();
 });
 
+test("the day link stays selected when several days share the end of the board", async ({ page }) => {
+  await createTrip(page, "Tokyo", "2027-04-06", "2027-04-15");
+  const nav = page.getByRole("navigation", { name: "Itinerary days" });
+  const board = page.getByRole("list", { name: "Trip itinerary", exact: true });
+  const current = nav.locator('a[aria-current="location"]');
+  const link = (n: number) => nav.getByRole("link", { name: new RegExp("^Day " + n + "\\b") });
+
+  for (const n of [7, 10, 8, 9, 7]) {
+    if (n === 8) await link(n).press("Enter");
+    else await link(n).click();
+    await expect(day(page, n).getByRole("heading")).toBeInViewport({ ratio: 1 });
+    await expect(current).toHaveText(["Day " + n]);
+  }
+
+  // A manual scroll takes over again, even after an explicit selection.
+  await board.evaluate(el => { el.scrollLeft = 0; });
+  await expect(current).toHaveText(["Day 1"]);
+  await board.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  const firstVisible = await board.evaluate(el => Array.from(el.children).findIndex(
+    day => day.getBoundingClientRect().left >= el.getBoundingClientRect().left - 1,
+  ));
+  await expect(current).toHaveText(["Day " + (firstVisible + 1)]);
+});
+
 test("drags to an empty day, between days and within a day, then reloads", async ({ page, isMobile }) => {
   test.skip(isMobile, "This test uses a mouse.");
   await importTrip(page, TRIP);
