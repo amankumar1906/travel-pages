@@ -28,5 +28,5 @@ export async function countTripsTitled(title: string): Promise<number> {
 }
 
 export async function clearTrips(): Promise<void> {
-  await query("TRUNCATE trips");
+  await query("TRUNCATE trips CASCADE");
 }

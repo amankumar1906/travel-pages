@@ -167,12 +167,19 @@ test.describe("trips API through the web app", () => {
 
     const loaded = await request.get(`/api/trips/${id}`);
     expect(loaded.status()).toBe(200);
-    expect((await loaded.json()).trip).toEqual(trip);
+    const snapshot = await loaded.json();
+    expect(snapshot.trip).toEqual(trip);
     expect(loaded.headers()["cache-control"]).toBe("no-store");
 
     const edited = { ...trip, title: "Via proxy, edited" };
-    const saved = await request.put(`/api/trips/${id}`, { data: edited });
+    const unversioned = await request.put(`/api/trips/${id}`, { data: edited });
+    expect(unversioned.status()).toBe(428);
+    const headers = { "X-Trip-Version": snapshot.updatedAt };
+    const saved = await request.put(`/api/trips/${id}`, { data: edited, headers });
     expect(saved.status()).toBe(200);
+    const stale = await request.put(`/api/trips/${id}`, { data: trip, headers });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).error).toBe("version_conflict");
     expect((await (await request.get(`/api/trips/${id}`)).json()).trip).toEqual(edited);
   });
 

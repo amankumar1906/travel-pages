@@ -8,13 +8,14 @@ import styles from "./editor.module.css";
 
 type Props = {
   dayLabel: string;
+  anchor: string;
   /** Set by the editor when focus should return here, e.g. after a delete. */
   wantsFocus: boolean;
   onFocused: () => void;
   onAdd: (fields: StopFields) => void;
 };
 
-export function AddStop({ dayLabel, wantsFocus, onFocused, onAdd }: Props) {
+export function AddStop({ dayLabel, anchor, wantsFocus, onFocused, onAdd }: Props) {
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLButtonElement>(null);
 
@@ -41,7 +42,7 @@ export function AddStop({ dayLabel, wantsFocus, onFocused, onAdd }: Props) {
         Add stop
       </button>
       {open && (
-        <StopDialog dayLabel={dayLabel} onSave={onAdd} onClose={() => setOpen(false)} />
+        <StopDialog dayLabel={dayLabel} anchor={anchor} onSave={onAdd} onClose={() => setOpen(false)} />
       )}
     </div>
   );

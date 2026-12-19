@@ -13,6 +13,7 @@ export type FocusTarget = "toggle" | "handle";
 
 type Props = {
   stop: Stop;
+  anchor: string;
   index: number;
   lifted: boolean;
   changed: boolean;
@@ -27,7 +28,7 @@ type Props = {
 };
 
 export function StopItem({
-  stop,
+  stop, anchor,
   index,
   changed,
   lifted,
@@ -57,7 +58,7 @@ export function StopItem({
   return (
     <li
       className={styles.stop + " " + options.row}
-      data-row={index}
+      data-row={index} data-live={anchor}
       data-changed={changed || undefined}
       data-lifted={lifted || undefined}
       data-before={insertBefore || undefined}
@@ -93,7 +94,7 @@ export function StopItem({
       <StopOptions name={stop.name} onAsk={prompt => onAsk(stop.key, prompt)} />
       {editing && (
         <StopDialog
-          stop={stop}
+          stop={stop} anchor={anchor}
           onSave={onUpdate}
           onDelete={onDelete}
           onClose={() => setEditing(false)}

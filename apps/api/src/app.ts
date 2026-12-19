@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
-import { formatPath, isTripId, MAX_BODY_BYTES, parseTrip, threadSchema, type TripIssue } from "@itinerary/schema";
+import { buildTrip, matchesProgress, startDraftSchema, formatPath, isTripId, MAX_BODY_BYTES, parseTrip, threadSchema, type TripIssue } from "@itinerary/schema";
 import { StorageError, type SaveResult, type TripStore } from "./store.ts";
 
 /** Every error response has this shape. */
@@ -115,6 +115,23 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     return reply.code(201).header("location", `/api/trips/${stored.id}`).send(stored);
   });
 
+  // Create the empty dated itinerary and its brief together. Retrying
+  // generation always resumes this same row and URL.
+  app.post("/api/trips/draft", { bodyLimit: REVIEW_BODY_BYTES }, async (request, reply) => {
+    const parsed = startDraftSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(422).send({ error: "invalid_trip", message: "Check your trip description and dates." });
+    }
+    const { plan, turns } = parsed.data;
+    const trip = { ...buildTrip(plan.title, plan.start, plan.end), cover: plan.cover };
+    const stored = await store.create(trip, {
+      preferences: plan.preferences,
+      planning: { nextDay: 0, headings: plan.headings, reasons: [] },
+      turns, reviewed: false, pending: null, dismissed: [], suggestions: [],
+    });
+    return reply.code(201).header("location", `/api/trips/${stored.id}`).send(stored);
+  });
+
   app.get<{ Params: { id: string } }>("/api/trips/:id", async (request, reply) => {
     const { id } = request.params;
     const stored = isTripId(id) ? await store.get(id) : null;
@@ -128,7 +145,10 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     const result = parseTrip(request.body);
     if (!result.ok) return reply.code(422).send(invalidTrip(result.issues));
 
-    const expected = version.optional().safeParse(request.headers["x-trip-version"]);
+    if (!request.headers["x-trip-version"]) {
+      return reply.code(428).send({ error: "bad_request", message: "Load this trip first and send its updatedAt value as x-trip-version." });
+    }
+    const expected = version.safeParse(request.headers["x-trip-version"]);
     if (!expected.success) {
       return reply.code(422).send({ error: "bad_request", message: "Use the saved updatedAt value as x-trip-version." });
     }
@@ -155,11 +175,15 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
       return reply.code(413).send({ error: "too_large", message: "The conversation is larger than 160 kB." });
     }
     if (request.method === "POST") {
+      if (thread.planning) return reply.code(422).send({ error: "invalid_review", message: "Save the itinerary with its progress." });
       return respondToSave(reply, await store.save(id, { expected, thread }));
     }
 
     const result = parseTrip("trip" in parsed.data ? parsed.data.trip : undefined);
     if (!result.ok) return reply.code(422).send(invalidTrip(result.issues));
+    if (thread.planning && (!thread.preferences || !matchesProgress(result.trip, thread.planning))) {
+      return reply.code(422).send({ error: "invalid_review", message: "The saved days do not match the current plan." });
+    }
     if (Buffer.byteLength(JSON.stringify(result.trip)) > MAX_BODY_BYTES) {
       return reply.code(413).send({ error: "too_large", message: `The itinerary is larger than ${MAX_BODY_BYTES / 1000} kB.` });
     }

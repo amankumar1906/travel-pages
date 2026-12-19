@@ -1,6 +1,6 @@
 # Travel Pages
 
-A standalone itinerary editor. A traveller creates a trip, or pastes JSON produced by an external agent, edits the day-by-day plan and reopens it later at the same URL.
+Plan a trip with Travelbot, start with blank days or import JSON. Send the trip link to your group and edit the same day-by-day plan together.
 
 Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can read the conversation, edit the trip and approve or discard suggestions. Share the link only with your group.
 
@@ -9,6 +9,14 @@ The workspace shows up to four days side by side. Drag a stop to reorder it or m
 The trip has one panoramic cover. Older documents use their first saved day photo until a trip cover is chosen. Their original day photos stay in the document for compatibility. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
 
 Click a stop to edit its name, time, address and notes in a dialog. Save commits the draft. Escape or Cancel discards it. Each connector between two stops opens travel options. Dragging, deleting or changing a location clears travel details only for broken connections. Undo restores the original stops and travel details. **Export PDF** downloads the current plan as an A4 document in the browser.
+
+## Plan with Travelbot
+
+Choose **Create itinerary → Plan with Travelbot**. Describe the destination, dates and anything that matters to you. Travelbot asks for missing details. Confirm the summary with **Build itinerary** or send a correction before generating. The summary and original conversation carry over to the saved trip.
+
+The server validates the outline and creates the dated board and conversation together. The initiating tab requests up to three days per Azure response. Each validated day appears as a separate event in the stream. The browser saves that day, its explanation and the next day number atomically. The next request includes prior stops to reduce repetition. Generated trips cover 1–14 days and up to four stops per day. Treat times and routes as estimates and verify opening hours.
+
+Other tabs see the saved days arrive. Opening a link never starts an AI call. **Pause** cancels generation. After an interruption, **Resume planning** starts at the first incomplete day and **Keep this itinerary** leaves the rest blank for manual editing. Two simultaneous resumes may both begin generating, but only a save against the current version can commit.
 
 ## Review trip and Travelbot
 
@@ -20,14 +28,27 @@ Paste a booking confirmation or attach a screenshot in Travelbot. Include the pl
 
 Travelbot proposes one change at a time. Check the fields, position and affected travel connections before choosing **Approve** or **Discard**. Approval saves the edit and conversation together. Discard removes the proposal without changing the plan. **Undo** in the same panel restores the previous plan until another action or reload. A new message replaces a pending proposal. Manual changes to the days clear outdated suggestions while preserving the conversation.
 
-Each saved itinerary has one shared thread. Open the drawer again or reload to see another traveller’s changes. The public example keeps each visitor’s edits and conversation separate until they save a copy.
+Each saved itinerary has one shared Travelbot thread. New replies and decisions appear for the group after they save. The public example keeps each visitor’s edits and conversation separate until they save a copy.
+
+## Live collaboration
+
+Open a saved link in two browser windows. Choose **Trip chat** to set a display name, see who is here and message the group. Move a pointer over a stop, open its editor and change the time. The other window sees your cursor and an editing outline. Title typing appears immediately. Changes inside a stop dialog stay private until **Save changes**. Guest names are self-chosen and unverified. Anyone with the URL can edit and read both conversations.
+
+1. The browser opens a same-origin WebSocket at `/live/:id` through Next.js. The private Fastify service checks the origin and trip, subscribes before reading the snapshot and sends the current revision and chat history. Each API instance shares one dedicated PostgreSQL `LISTEN` connection across rooms.
+2. A save compares its starting revision with the current row. After the transaction commits, a PostgreSQL trigger publishes the trip ID and revision. Every API instance forwards the event only to that trip's sockets. A tab loads a fresh snapshot only when behind. An open edit, drag or unsaved change defers the refresh.
+3. If Alice moves lunch while Ben adds a museum, a stale write returns HTTP 409. The browser compares the starting trip, local edits and latest saved trip. It merges independent changes and retries against the new version. If both change lunch to different times, it asks which value to keep. Imported stops have no permanent IDs, so duplicate names or competing moves can also require a choice. A stale Travelbot proposal cannot auto-merge.
+4. Presence is transient. Pointer positions are fractions of a card or board, so they work across screen sizes. The browser and API combine rapid pointer movements before broadcasting via PostgreSQL notifications. Group chat uses its own table. Under a per-trip row lock, one transaction inserts a message, keeps the latest 50 and publishes the message. Group messages never enter Travelbot context or change the trip revision.
+5. No timer fetches trip, chat or AI state. The server sends a WebSocket ping every 25 seconds to detect dead connections. A dropped socket reconnects with exponential backoff and jitter. The new welcome catches up on missed commits. Losing the database listener disconnects local clients so they resynchronize. Autosave waits 800 ms after an edit and retries transient failures at most four times. Unsaved edits live in the tab, so wait for **Saved** before leaving.
+
+The current design targets small groups. Each API instance caps sockets at 256 overall and 32 per itinerary. At larger scale, measure database notification traffic from pointers and move transient presence to a separate broker if it starts competing with saves. Keep version checking in PostgreSQL.
 
 ## Architecture
 
 ```
 browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶  PostgreSQL 16
             apps/web, :3000         apps/api, :4000             one row containing
-            UI + /api/trips proxy   validation + storage        plan and thread
+            HTTP + WebSocket proxy  validation + live events    plan and thread
+                                                                plus chat rows
                      └──────── packages/schema ────────┘
                        one zod schema, used by both
 ```
@@ -35,7 +56,7 @@ browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶
 | Part | What it does |
 | --- | --- |
 | [apps/web](apps/web) | Next.js App Router frontend. Plans via a server-side Azure integration on explicit request. Forwards `/api/trips` to the API service, so the browser talks to one origin and the API can stay private. |
-| [apps/api](apps/api) | Standalone HTTP service. Validates every document, stores it in PostgreSQL, runs its own SQL migrations and exposes health checks. |
+| [apps/api](apps/api) | HTTP and WebSocket service. Validates every document, stores it in PostgreSQL, runs its own SQL migrations and exposes health checks. |
 | [packages/schema](packages/schema) | The trip type and the single schema that validates it, in the browser and on the server. |
 
 ## Setup
@@ -105,9 +126,9 @@ What the suites cover:
 
 | Suite | Where | What it proves |
 | --- | --- | --- |
-| Unit | `packages/schema/src`, `apps/web/src/lib` | The schema accepts the handoff example and points to each faulty field. Date ranges, the editor's add, edit, move and delete, and autosave's debounce and retry behave as specified. |
-| API | `apps/api/test` | Create, load and replace against PostgreSQL. Concurrent approvals allow only one writer to save the plan and thread. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`, not a crash. |
-| Browser | `e2e` | Both ways in, at a desktop and a phone size. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [chat.spec.ts](e2e/chat.spec.ts) checks shared previews, discard, approval, undo and stale writes across browsers. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
+| Unit | `packages/schema/src`, `apps/web/src/lib` | The schema accepts the handoff example and points to each faulty field. Date handling, editor actions, autosave, three-way merging and interrupted or invalid AI output are tested in isolation. |
+| API | `apps/api/test` | Create, load and replace against PostgreSQL. Concurrent approvals allow only one writer to save the plan and thread. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`. [live.test.ts](apps/api/test/live.test.ts) starts two API instances against one database and checks room isolation, presence, saved chat and version delivery. |
+| Browser | `e2e` | Desktop and phone layouts. [draft.spec.ts](e2e/draft.spec.ts) covers confirmation, watching a shared generation, pause and recovery. [live.spec.ts](e2e/live.spec.ts) covers two visitors editing, conflicting saves, chat and reconnects. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [chat.spec.ts](e2e/chat.spec.ts) checks shared previews, discard, approval, undo and stale writes across browsers. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
 
 ## Configuration
 
@@ -125,10 +146,11 @@ What the suites cover:
 | Request | Result |
 | --- | --- |
 | `POST /api/trips` | Validates the document and stores it under a UUID the database generates. `201` with `{ id, trip, updatedAt }`. |
+| `POST /api/trips/draft` | Creates the itinerary and Travelbot brief together from a validated `{ plan, turns }`. |
 | `GET /api/trips/:id` | `200` with the stored trip and optional `thread`, or `404`. |
-| `PUT /api/trips/:id` | Replaces the document. Autosave sends the last `updatedAt` as `X-Trip-Version`. Clients that omit the header can overwrite a newer plan. |
+| `PUT /api/trips/:id` | Replaces the document. Autosave sends the last `updatedAt` as `X-Trip-Version`. A missing header returns `428`. A stale header returns `409`. |
 | `POST /api/trips/:id/review` | Saves `{ expected, thread }` without changing the itinerary. |
-| `PUT /api/trips/:id/review` | Saves `{ expected, thread, trip }` in a single database update on approval or undo. |
+| `PUT /api/trips/:id/review` | Saves `{ expected, thread, trip }` in a single database update on a planning checkpoint, approval or undo. |
 | `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. API service only. |
 
 Use the last saved `updatedAt` as `expected`. If someone else has saved in the meantime, a versioned write returns `409` and changes nothing. Read the latest trip before retrying. The web app keeps up to 40 recent exchanges and drops the oldest to fit a 158 kB budget. The API enforces a 160 kB thread limit.
@@ -173,6 +195,4 @@ Set these server-only environment variables on the web process. The trip API and
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI key, supplied as a Container Apps secret reference |
 | `AZURE_MAPS_KEY` | Azure Maps key, supplied as a Container Apps secret reference |
 
-The web endpoint `POST /api/plan` accepts only validated review, chat or estimate requests up to 28,000 bytes. A chat request may also include one attachment of up to 12,000 booking text characters or 1,000,000 characters for an inline JPEG data URL. Reviews and chat handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
-
-Live updates between open browsers are outside this release. A stale approval or discard prompts the traveller to load the latest version.
+The web endpoint `POST /api/plan` accepts only validated brief, draft, review, chat or estimate requests up to 28,000 bytes. A chat request may also include one attachment of up to 12,000 booking text characters or 1,000,000 characters for an inline JPEG data URL. Reviews and chat handle up to 60 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.

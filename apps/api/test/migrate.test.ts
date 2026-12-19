@@ -3,7 +3,7 @@ import type { Pool } from "../src/db.ts";
 import { migrate } from "../src/migrate.ts";
 import { resetDatabase, testPool } from "./database.ts";
 
-const files = ["001_create_trips.sql", "002_review_thread.sql"];
+const files = ["001_create_trips.sql", "002_review_thread.sql", "003_live.sql"];
 let pool: Pool;
 
 beforeAll(async () => {
@@ -27,7 +27,7 @@ describe("migrate", () => {
   it("creates the trips table with a generated id", async () => {
     const inserted = await pool.query(`INSERT INTO trips (doc) VALUES ('{"title":"x"}') RETURNING id`);
     expect(inserted.rows[0].id).toMatch(/^[0-9a-f-]{36}$/);
-    await pool.query("TRUNCATE trips");
+    await pool.query("TRUNCATE trips CASCADE");
   });
 
   it("adds a nullable review without rewriting an existing trip or version", async () => {

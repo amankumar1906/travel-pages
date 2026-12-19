@@ -46,7 +46,7 @@ export function DaySection({
   const before = target ? day.stops.filter(stop => stop.key !== drag?.key)[target.index] : null;
 
   return (
-    <li className={styles.day} id={"day-" + (index + 1)} data-column={index} data-target={target ? "" : undefined}>
+    <li className={styles.day} id={"day-" + (index + 1)} data-column={index} data-live={"day-" + index} data-target={target ? "" : undefined}>
       <section aria-labelledby={headingId}>
         <header className={styles.dayHeader}>
           <h2 id={headingId} className={styles.dayHeading}>
@@ -69,6 +69,7 @@ export function DaySection({
             {day.stops.map((stop, stopIndex) => (
               <StopItem
                 key={stop.key}
+                anchor={"stop-" + index + "-" + stopIndex}
                 stop={stop}
                 index={stopIndex}
                 changed={highlight === stop.key}
@@ -88,7 +89,7 @@ export function DaySection({
         )}
 
         <AddStop
-          dayLabel={dayLabel}
+          dayLabel={dayLabel} anchor={"day-" + index}
           wantsFocus={focus?.kind === "add" && focus.day === index}
           onFocused={onFocused}
           onAdd={onAdd}

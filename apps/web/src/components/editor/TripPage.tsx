@@ -7,6 +7,9 @@ import type { StoredTrip } from "@itinerary/schema";
 import { ApiError, loadTrip } from "@/lib/api";
 import type { SaveState } from "@/lib/autosave";
 import { EditorFrame, EditorLoading } from "./EditorFrame";
+import { useLiveRoom, useRoomSnapshot } from "./useLiveRoom";
+import { People } from "./People";
+import { DraftBoard } from "./DraftBoard";
 import { TripEditor } from "./TripEditor";
 import { useAutosave } from "./useAutosave";
 import styles from "./editor.module.css";
@@ -46,7 +49,8 @@ function SaveStatus({ state }: { state: SaveState }) {
       <span role="status" className={styles.status} data-state={state.status}>
         {STATUS_LABEL[state.status]}
       </span>
-      <button className="btn btn-primary" title="Anyone with this link can edit the trip" onClick={copy}>
+      <button className={"btn btn-primary " + styles.copyLink} aria-label={result === "copied" ? "Copied" : "Copy link"}
+        title="Anyone with this link can edit the trip" onClick={copy}>
         {result === "copied" ? <Check size={17} /> : <Link2 size={17} />}
         <span aria-live="polite">{result === "copied" ? "Copied" : "Copy link"}</span>
       </button>
@@ -88,16 +92,32 @@ function SaveFailure({
   );
 }
 
+function Participants({ room }: { room: ReturnType<typeof useLiveRoom>["room"] }) {
+  const snapshot = useRoomSnapshot(room);
+  return <People room={snapshot} />;
+}
+
 function SavedEditor({ stored }: { stored: StoredTrip }) {
-  const { state, queue, retry, shared } = useAutosave(stored);
+  const { room, version, remoteTitle, blocked } = useLiveRoom(stored.id);
+  const { state, queue, retry, shared, conflict, resolve, syncError, retrySync } = useAutosave(stored, version, blocked);
   return (
     <TripEditor
       initialTrip={stored.trip}
       shared={shared}
+      remoteTitle={blocked || state.status !== "saved" ? undefined : remoteTitle}
+      busy={!!conflict}
       onChange={queue}
-      status={<SaveStatus state={state} />}
+      status={<><Participants room={room} /><SaveStatus state={state} /></>}
       notice={
-        state.status === "failed" ? <SaveFailure state={state} onRetry={retry} /> : null
+        conflict ? <div className={styles.conflict} role="alert">
+          <div><strong>Conflicting edits</strong><p>{conflict.labels.join(", ")} changed while you were editing. Choose which version to keep.</p></div>
+          <div>
+            <button type="button" className="btn btn-quiet btn-small" onClick={() => resolve(false)}>Use latest</button>
+            <button type="button" className="btn btn-primary btn-small" onClick={() => resolve(true)}>Save mine</button>
+          </div>
+        </div> : state.status === "failed" ? <SaveFailure state={state} onRetry={retry} /> :
+        syncError ? <div role="alert" className={styles.failure}>Couldn’t load changes from your group.
+          <button className="btn btn-small btn-quiet" onClick={retrySync}>Retry</button></div> : null
       }
     />
   );
@@ -129,6 +149,9 @@ export function TripPage({ id }: { id: string }) {
     return () => controller.abort();
   }, [id, attempt, loaded]);
 
+  if (load.status === "ready" && load.stored.thread?.planning) {
+    return <DraftBoard key={id} stored={load.stored} finish={stored => setLoad({ status: "ready", stored })} />;
+  }
   if (load.status === "ready") return <SavedEditor key={id} stored={load.stored} />;
   if (load.status === "loading") return <EditorLoading />;
 

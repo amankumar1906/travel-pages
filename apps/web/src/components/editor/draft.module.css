@@ -1,0 +1,25 @@
+.indicator, .buttons, .progress, .status { display: flex; align-items: center; gap: .6rem; }
+.indicator { font-weight: 600; letter-spacing: -.02em; }
+.indicator svg { width: 29px; height: 29px; }
+.progress { justify-content: space-between; margin-top: 1.3rem; flex-wrap: wrap; gap: .8rem; }
+.progress progress { width: 100%; border: none; height: 3px; appearance: none; background: #efeee9; color: #b34a2f; }
+.progress progress::-webkit-progress-bar { background: #efeee9; }
+.progress progress::-webkit-progress-value { background: #b34a2f; transition: width .3s; }
+.status { gap: .85rem; flex-wrap: wrap; }
+.status strong { font-weight: 590; letter-spacing: -.025em; }
+.status span, .reason { color: var(--muted); font-size: .87rem; }
+.buttons { flex-wrap: wrap; }
+.waiting { position: relative; border: 1px dashed #dad8d3; border-radius: 15px; color: var(--muted); padding: 1.15rem; font-size: .96rem; min-height: 6rem; overflow: hidden; }
+.waiting[data-working] { border-color: #c89874; background: #fcf8f4; color: #873e27; }
+.waiting[data-working]::after { content: ""; position: absolute; bottom: 0; left: 0; width: 38%; height: 3px; background: #bc5632; animation: line 1.5s ease-in-out infinite alternate; }
+.card { animation: appear .28s ease-out backwards; }
+.card > div { cursor: default; }
+.reason { margin: .9rem .2rem; text-wrap: pretty; }
+@keyframes appear { from { transform: translateY(7px); opacity: 0; } }
+@keyframes line { from { transform: translateX(-40%); } to { transform: translateX(210%); } }
+@media (max-width: 600px) {
+  .status { flex-direction: column; align-items: start; gap: 0; }
+  .progress { margin-top: 1rem; }
+  .buttons { gap: .4rem; }
+  .buttons button { font-size: .82rem; padding: .5rem .65rem; }
+}

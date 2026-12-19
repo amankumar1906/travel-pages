@@ -66,6 +66,27 @@ test.describe("landing page", () => {
     });
   }
 
+  test("the creation choice stays keyboard accessible and waits for input", async ({ page }) => {
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && /\/api\/(?:plan|trips)/.test(request.url())) writes.push(request.url());
+    });
+    await page.getByRole("button", { name: "Create itinerary", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Create itinerary" });
+    const bot = dialog.getByRole("button", { name: "Plan with Travelbot", exact: true });
+    const manual = dialog.getByRole("button", { name: "Start from scratch", exact: true });
+    await expectTapTargets(bot, manual);
+    await expect(bot).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("textbox", { name: "Describe your trip" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Back", exact: true }).click();
+    await manual.click();
+    await expect(dialog.getByLabel("Trip title")).toBeVisible();
+    await dialog.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(bot).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+
   test("fits the screen with comfortable tap targets", async ({ page }) => {
     const sidewaysOverflow = await page.evaluate(
       () =>

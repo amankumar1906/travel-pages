@@ -8,7 +8,7 @@ export function emptyThread(): Thread {
 }
 
 export function withoutProposals(thread: Thread): Thread {
-  return { ...emptyThread(), turns: thread.turns, reviewed: thread.reviewed };
+  return { ...emptyThread(), turns: thread.turns, reviewed: thread.reviewed, preferences: thread.preferences };
 }
 
 const timingId = (issue: Finding) => [issue.day, issue.stop, issue.title].join(".");
@@ -67,7 +67,13 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
     history: history.filter(h => h.text.trim()).slice(-12).map(h => ({ ...h, text: h.text.slice(0, 2400) })),
     ...(selected && { context: { day: selected.day, stop: selected.index } }),
   };
-  while (body.history.length && new Blob([JSON.stringify(body)]).size > 28_000) body.history.shift();
+  // The original brief stays available even after older turns age out.
+  if (thread.preferences) {
+    body.history = [{ role: "user", text: "Original trip brief · " + thread.preferences }, ...body.history.slice(-11)];
+  }
+  while (body.history.length && new Blob([JSON.stringify(body)]).size > 28_000) {
+    body.history.splice(thread.preferences && body.history.length > 1 ? 1 : 0, 1);
+  }
   return body;
 }
 

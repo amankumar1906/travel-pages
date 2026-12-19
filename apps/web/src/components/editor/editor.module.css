@@ -717,3 +717,18 @@
   .dayHeader { margin-bottom: .65rem; }
   .days { padding-bottom: .65rem; }
 }
+
+.conflict { width: var(--width); margin: 0 auto; display: flex; gap: .8rem; padding: .9rem 0; align-items: center; justify-content: space-between; border-top: 1px solid var(--rule); font-size: .92rem; }
+.conflict strong { color: #953f23; }
+.conflict p { color: var(--muted); }
+.conflict > div:last-child { display: flex; gap: .5rem; flex-shrink: 0; }
+@media (max-width: 725px) {
+  .conflict { flex-wrap: wrap; }
+  .actions .copyLink { width: 42px; height: 42px; padding: 0; }
+  .actions .copyLink span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .actions .copyLink svg { display: block; }
+}
+@media (max-width: 390px) {
+  .actions { gap: .3rem; }
+  .actions .status { max-width: 3.3rem; line-height: 1.2; }
+}

@@ -38,7 +38,7 @@ beforeAll(async () => {
   await app.ready();
 });
 
-beforeEach(async () => { await pool.query("TRUNCATE trips"); });
+beforeEach(async () => { await pool.query("TRUNCATE trips CASCADE"); });
 
 afterAll(async () => {
   await app.close();
@@ -129,7 +129,9 @@ describe("itinerary conversations", () => {
     expect(updated.statusCode).toBe(200);
     expect(updated.json()).toMatchObject({ trip: renamed, thread: pending });
     const changed = { ...renamed, days: [{ ...plan.days[0], activities: [] }] };
-    const cleared = await edit(first.id, changed);
+    expect((await edit(first.id, changed)).statusCode).toBe(428);
+    expect(await load(first.id)).toEqual(updated.json());
+    const cleared = await edit(first.id, changed, updated.json().updatedAt);
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json()).toMatchObject({ trip: changed, thread: conversation });
     expect((await save(first.id, "POST", { expected: updated.json().updatedAt, thread: pending })).statusCode).toBe(409);
@@ -189,5 +191,46 @@ describe("itinerary conversations", () => {
     const saved = await save(first.id, "PUT", packet);
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toMatchObject({ trip: packet.trip, thread: packet.thread });
+  });
+});
+
+describe("planning with Travelbot", () => {
+  const brief = {
+    plan: {
+      title: "Lisbon", start: "2027-05-15", end: "2027-05-16", cover: "coast",
+      headings: ["Baixa", "Belém"], preferences: "Late mornings",
+    },
+    turns: [{ question: "Two days in Lisbon", answer: "Start in Baixa." }],
+  };
+
+  it("rejects mismatched dates before creating a draft", async () => {
+    const invalid = { ...brief, plan: { ...brief.plan, headings: ["Baixa"] } };
+    const result = await app.inject({ method: "POST", url: "/api/trips/draft", payload: invalid });
+    expect(result.statusCode).toBe(422);
+    expect((await pool.query("SELECT id FROM trips")).rowCount).toBe(0);
+  });
+
+  it("keeps progress, completed days and preferences together across concurrent resumes and edits", async () => {
+    const response = await app.inject({ method: "POST", url: "/api/trips/draft", payload: brief });
+    expect(response.statusCode).toBe(201);
+    const first: StoredTrip = response.json();
+    const { id, updatedAt: expected } = first;
+    expect(await load(id)).toMatchObject({
+      trip: { days: [{ date: brief.plan.start, activities: [] }, { date: brief.plan.end, activities: [] }] },
+      thread: { turns: brief.turns, preferences: brief.plan.preferences, planning: { nextDay: 0, reasons: [] } },
+    });
+    const thread = { ...first.thread, planning: { headings: brief.plan.headings, nextDay: 1, reasons: ["Nearby sights"] } };
+    expect((await save(id, "POST", { thread, expected })).statusCode).toBe(422);
+    expect((await save(id, "PUT", { thread, expected, trip: first.trip })).statusCode).toBe(422);
+    expect(await load(id)).toEqual(first);
+    const trip = { ...first.trip, days: [plan.days[0], first.trip.days[1]] };
+    const attempts = await Promise.all([1, 2].map(() => save(id, "PUT", { thread, expected, trip })));
+    expect(attempts.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    const saved = await load(id);
+    expect(saved).toMatchObject({ trip, thread });
+    const manual = await edit(id, { ...trip, days: [{ ...trip.days[0], activities: [{ name: "Dinner" }] }, trip.days[1]] }, saved.updatedAt);
+    expect(manual.statusCode).toBe(200);
+    expect(manual.json().thread).not.toHaveProperty("planning");
+    expect(manual.json().thread.preferences).toEqual(brief.plan.preferences);
   });
 });

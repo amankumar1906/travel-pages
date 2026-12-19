@@ -3,13 +3,13 @@ import type { QueryResultRow } from "pg";
 import type { Pool } from "./db.ts";
 
 type Save =
-  | { trip: Trip; expected?: string; thread?: never }
+  | { trip: Trip; expected: string; thread?: never }
   | { trip?: Trip; expected: string; thread: Thread };
 export type SaveResult = StoredTrip | "conflict" | null;
 
 /** Where trips are kept. The API only knows this interface. */
 export interface TripStore {
-  create(trip: Trip): Promise<StoredTrip>;
+  create(trip: Trip, thread?: Thread): Promise<StoredTrip>;
   get(id: string): Promise<StoredTrip | null>;
   /** Null when no trip has this id. A stale version never changes the row. */
   save(id: string, edit: Save): Promise<SaveResult>;
@@ -42,10 +42,10 @@ export class PostgresTripStore implements TripStore {
     this.#pool = pool;
   }
 
-  async create(trip: Trip): Promise<StoredTrip> {
+  async create(trip: Trip, thread?: Thread): Promise<StoredTrip> {
     const rows = await this.#query<Row>(
-      "INSERT INTO trips (doc) VALUES ($1::jsonb) RETURNING id, doc, thread, updated_at",
-      [JSON.stringify(trip)],
+      "INSERT INTO trips (doc, thread) VALUES ($1::jsonb, $2::jsonb) RETURNING id, doc, thread, updated_at",
+      [JSON.stringify(trip), thread ? JSON.stringify(thread) : null],
     );
     return toStored(rows[0]);
   }
@@ -65,20 +65,19 @@ export class PostgresTripStore implements TripStore {
               thread = CASE
                 WHEN $3::jsonb IS NOT NULL THEN $3::jsonb
                 WHEN thread IS NOT NULL AND (doc->'days') IS DISTINCT FROM ($2::jsonb->'days')
-                  THEN jsonb_build_object(
-                    'turns', thread->'turns', 'reviewed', thread->'reviewed',
+                  THEN (thread - 'planning') || jsonb_build_object(
                     'pending', null, 'suggestions', '[]'::jsonb, 'dismissed', '[]'::jsonb)
                 ELSE thread
               END,
               updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
         WHERE id = $1
-          AND ($4::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $4::timestamptz)
+          AND date_trunc('milliseconds', updated_at) = $4::timestamptz
         RETURNING id, doc, thread, updated_at`,
-      [id, trip ? JSON.stringify(trip) : null, thread ? JSON.stringify(thread) : null, expected ?? null],
+      [id, trip ? JSON.stringify(trip) : null, thread ? JSON.stringify(thread) : null, expected],
     );
     if (rows[0]) return toStored(rows[0]);
     // This read only distinguishes 409 from 404. It never authorizes a write.
-    if (expected && (await this.#query("SELECT 1 FROM trips WHERE id = $1", [id])).length) return "conflict";
+    if ((await this.#query("SELECT 1 FROM trips WHERE id = $1", [id])).length) return "conflict";
     return null;
   }
 

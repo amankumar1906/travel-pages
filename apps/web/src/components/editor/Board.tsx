@@ -242,7 +242,7 @@ export function Board({ days, children, onDrop, announce }: Props) {
   }
 
   return (
-    <div className={styles.board} data-count={Math.min(days.length, 5)} data-dragging={preview ? "" : undefined}>
+    <div data-live="board" className={styles.board} data-count={Math.min(days.length, 5)} data-dragging={preview ? "" : undefined}>
       <DayNav days={days} board={list} target={preview?.target?.day} />
       <DragContext.Provider value={preview}>
         <ol

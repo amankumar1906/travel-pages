@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { Thread, Turn } from "@itinerary/schema";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { StoredTrip, Thread, Turn } from "@itinerary/schema";
+import { sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
@@ -38,6 +39,22 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   const locked = task !== null || !ready || conflict;
   const key = selected?.stop.key;
 
+  const receive = useEffectEvent((latest: StoredTrip) => {
+    if (writing.current) return;
+    cancel();
+    setThread(latest.thread ?? emptyThread());
+    setExtras({});
+    setUndo(null);
+    setConflict(false);
+    setError("");
+    if (!sameTrip(toTrip(doc), latest.trip)) {
+      if (panel?.key) setDraft("");
+      setPanel(current => current && { mode: current.mode });
+      apply(fromTrip(latest.trip));
+    }
+  });
+  const subscribe = shared?.subscribe;
+  useEffect(() => subscribe?.(snapshot => receive(snapshot)), [subscribe]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (!extras.reference && !extras.weather) return;

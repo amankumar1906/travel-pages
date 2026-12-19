@@ -1,0 +1,164 @@
+import { z } from "zod";
+import {
+  briefTurn, isIsoDate, planSchema, startDraftSchema, travelSchema, MAX_DRAFT_DAYS,
+  type Plan, type StoredTrip,
+} from "@itinerary/schema";
+import { createDraft } from "./api";
+
+export { planSchema, type Plan };
+export const briefInput = z.strictObject({
+  task: z.literal("brief"),
+  today: z.string().refine(isIsoDate),
+  turns: z.array(briefTurn).max(8),
+  message: z.string().trim().min(1).max(1600),
+});
+export const briefResult = z.strictObject({
+  answer: z.string().trim().min(1).max(1600),
+  plan: planSchema.nullable(),
+});
+export const draftInput = z.strictObject({
+  task: z.literal("draft"),
+  plan: planSchema,
+  from: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
+  previous: z.array(z.array(z.string().trim().min(1).max(120)).min(1).max(4)).max(MAX_DRAFT_DAYS - 1),
+}).refine(d => d.from === d.previous.length && d.from < d.plan.headings.length);
+
+const activity = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  address: z.string().trim().min(1).max(180),
+  notes: z.string().trim().max(300).optional(),
+  travel: travelSchema.extend({
+    source: z.literal("estimate"), minutes: z.int().positive().max(1440),
+  }).optional(),
+});
+export const draftEvent = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("day"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
+    activities: z.array(activity).min(1).max(4).refine(stops =>
+      stops.every((s, i) => i ? !!s.travel && s.time > stops[i - 1].time : !s.travel)),
+    reason: z.string().trim().min(1).max(300),
+  }),
+  z.strictObject({ type: z.literal("done") }),
+  z.strictObject({ type: z.literal("error"), message: z.string().min(1).max(500) }),
+]);
+
+export type BriefInput = z.infer<typeof briefInput>;
+export type BriefResult = z.infer<typeof briefResult>;
+export type DraftInput = z.infer<typeof draftInput>;
+export type DraftEvent = z.infer<typeof draftEvent>;
+export type DraftDay = Extract<DraftEvent, { type: "day" }>;
+
+async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
+  const body = JSON.stringify(input);
+  if (new Blob([body]).size > 28_000) throw new Error("Please shorten the trip description and try again.");
+  const response = await fetch("/api/plan", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body, signal,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || "Couldn’t reach Travelbot. Please try again.");
+  }
+  return response;
+}
+
+export async function getBrief(turns: BriefInput["turns"], message: string, signal: AbortSignal) {
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  const input = briefInput.safeParse({ task: "brief", turns: turns.slice(-8), message, today });
+  if (!input.success) throw new Error("Describe your trip in 1,600 characters or fewer.");
+  const result = await postPlan(input.data, signal);
+  const parsed = briefResult.safeParse(await result.json());
+  if (!parsed.success) throw new Error("I couldn’t work out the dates. Try adding an arrival and departure date.");
+  return parsed.data;
+}
+
+// Only the creating tab starts work automatically. Opening a saved or shared
+// link can never trigger a paid model call without clicking Resume.
+const requested = new Set<string>();
+export async function startDraft(plan: Plan, turns: BriefInput["turns"]) {
+  const stored = await createDraft(startDraftSchema.parse({ plan, turns: turns.slice(-9) }));
+  requested.add(stored.id);
+  return stored.id;
+}
+export function takeStart(id: string) {
+  return requested.delete(id);
+}
+
+const incomplete = "Planning stopped before the next day was ready. Resume to try again.";
+export function batchInput({ thread, trip }: StoredTrip): DraftInput {
+  if (!thread?.planning) throw new Error("This plan is already complete.");
+  const { nextDay: from, headings } = thread.planning;
+  const { days, title, cover } = trip;
+  const result = draftInput.safeParse({
+    task: "draft", from, previous: days.slice(0, from).map(day => day.activities.map(stop => stop.name)),
+    plan: { title, cover, headings, start: days[0].date, end: days.at(-1)?.date, preferences: thread.preferences },
+  });
+  if (!result.success) throw new Error("This plan changed. You can keep the saved days and edit them directly.");
+  return result.data;
+}
+
+export async function* draftBatch(input: DraftInput, signal: AbortSignal): AsyncGenerator<DraftDay> {
+  const response = await postPlan(input, signal);
+  if (!response.body) throw new Error(incomplete);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let next = input.from;
+  const end = Math.min(next + 3, input.plan.headings.length);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += value || "";
+      if (buffer.length > 100_000) throw new Error(incomplete);
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        signal.throwIfAborted();
+        let raw: unknown;
+        try { raw = JSON.parse(line); } catch { throw new Error(incomplete); }
+        const result = draftEvent.safeParse(raw);
+        if (!result.success) throw new Error(incomplete);
+        const event = result.data;
+        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "done") {
+          if (end !== next) throw new Error(incomplete);
+          return;
+        }
+        if (event.index !== next || next >= end) throw new Error(incomplete);
+        next++;
+        yield event;
+      }
+      if (done) throw new Error(incomplete);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
+  const progress = thread?.planning;
+  if (!thread || !progress) throw new Error("This plan is already complete.");
+  const days = [...trip.days];
+  const reasons = [...progress.reasons];
+  if (day) {
+    const target = days[day.index];
+    if (day.index !== progress.nextDay || !target || target.activities.length) throw new Error(incomplete);
+    days[day.index] = { ...target, activities: day.activities };
+    reasons.push(day.reason);
+  }
+  const updated = { ...thread };
+  if (day && reasons.length < days.length) {
+    updated.planning = { headings: progress.headings, nextDay: reasons.length, reasons };
+  } else {
+    delete updated.planning;
+    const explanation = reasons.map((reason, i) => "Day " + (i + 1) + " · " + reason).join("\n\n");
+    const summary = day ? "Your itinerary is ready. Travel times are estimates." :
+      "I kept the saved stops and left the remaining days open.";
+    updated.turns = [...thread.turns, {
+      question: day ? "Build this itinerary." : "Keep this itinerary.",
+      answer: [summary, explanation].filter(Boolean).join("\n\n"),
+    }].slice(-40);
+  }
+  return { thread: updated, trip: { ...trip, days } };
+}

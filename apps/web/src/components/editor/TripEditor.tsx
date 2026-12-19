@@ -40,6 +40,7 @@ import styles from "./editor.module.css";
 
 type Props = {
   initialTrip: Trip;
+  remoteTitle?: string;
   shared?: SharedPlan;
   onThreadChange?: (thread: Thread) => void;
   busy?: boolean;
@@ -59,7 +60,7 @@ type Undo = {
   movedTo?: number;
 };
 
-export function TripEditor({ initialTrip, onChange, status, notice, busy, shared, onThreadChange }: Props) {
+export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice, busy, shared, onThreadChange }: Props) {
   const uid = useId();
   const [doc, setDoc] = useState(() => fromTrip(initialTrip));
   const [highlight, setHighlight] = useState<string>();
@@ -193,7 +194,7 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy, shared
     <EditorFrame status={
       <EditorTools doc={doc} busy={busy}>{status}</EditorTools>
     } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
-      <header className={styles.cover} data-cover={cover.startsWith("data:") ? "upload" : cover}>
+      <header className={styles.cover} data-live="cover" data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
         {cover === "kiyomizu" && <Postmark className={styles.stamp} />}
         <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}>
@@ -203,11 +204,11 @@ export function TripEditor({ initialTrip, onChange, status, notice, busy, shared
           <h1 className="visually-hidden">{doc.title.trim()}</h1>
           <AutoTextarea
             className={styles.title}
-            aria-label="Trip title"
+            aria-label="Trip title" data-live="title"
             rows={1}
             maxLength={LIMITS.title}
             spellCheck={false}
-            value={titleDraft ?? doc.title}
+            value={titleDraft ?? remoteTitle ?? doc.title}
             onChange={(event) => {
               // A title is one line, so pasted line breaks become spaces.
               const value = event.target.value.replace(/\s*\n\s*/g, " ");

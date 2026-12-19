@@ -178,6 +178,8 @@ test("another browser can discard and approve shared replacements without repeat
     await expect(other.approve).toHaveCount(0);
     await expect(other.discard).toHaveCount(0);
     await expect(other.dialog).not.toContainText("River Cafe");
+    await expect(chat.approve).toHaveCount(0);
+    await expect(chat.dialog).not.toContainText("River Cafe");
     await page.reload();
     await expect(toggle(stop(day(page, 1), "Lunch"))).toContainText("Market Hall");
     await chat.open.click();
@@ -276,6 +278,13 @@ test("a pending proposal is scoped to its trip and cannot overwrite a newer manu
 });
 
 test("a stale approval cannot reverse another visitor’s discard", async ({ page, browser }) => {
+  // A connected tab would remove the preview as soon as the discard arrives.
+  // Delay inbound broadcasts while the approval request still reaches the API.
+  let disconnected = false;
+  await page.routeWebSocket(/\/live\//, socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => { if (!disconnected) socket.send(message); });
+  });
   const chat = await startChat(page, [{ answer: "Later lunch", change: { ...base, time: "13:30" } }]);
   await chat.send("Move lunch on day one to 13:30.");
   await expect(chat.approve).toBeVisible();
@@ -284,6 +293,7 @@ test("a stale approval cannot reverse another visitor’s discard", async ({ pag
     await peer.goto(page.url());
     const other = controls(peer);
     await other.open.click();
+    disconnected = true;
     await saved(peer, "POST", () => other.discard.click());
     await chat.approve.click();
     await expect(chat.dialog.getByText(/Someone changed this trip/)).toBeVisible();

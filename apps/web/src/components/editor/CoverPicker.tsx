@@ -66,7 +66,7 @@ export function CoverPicker({ selected, onClose, onSelect }: Props) {
   }
 
   return (
-    <dialog ref={dialog} className={styles.picker} aria-labelledby="picker-title"
+    <dialog data-editing="cover" ref={dialog} className={styles.picker} aria-labelledby="picker-title"
       onCancel={onClose} onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
       <div className={styles.inner}>
         <div className={styles.head}>

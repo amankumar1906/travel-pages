@@ -136,7 +136,7 @@ const incomplete = "I couldn’t finish that reply. Your itinerary is unchanged.
 
 // Azure sends one JSON object per SSE data line. A network chunk may split
 // any line, or even a UTF-8 character. Never expose raw tool arguments.
-async function* events(body: ReadableStream<Uint8Array>) {
+export async function* events(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

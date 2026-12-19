@@ -185,7 +185,7 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
   }
 
   return createPortal(
-    <dialog
+    <dialog data-form=""
       ref={dialog}
       className={modal.dialog}
       aria-labelledby={uid + "-title"}

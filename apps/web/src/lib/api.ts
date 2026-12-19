@@ -1,5 +1,5 @@
 /** Browser-side calls to the trips API. */
-import type { StoredTrip, Trip, TripIssue, Thread } from "@itinerary/schema";
+import type { StoredTrip, Trip, TripIssue, Thread, Plan } from "@itinerary/schema";
 
 export class ApiError extends Error {
   /** HTTP status, or 0 when the server could not be reached at all. */
@@ -59,6 +59,12 @@ export async function createTrip(trip: Trip): Promise<StoredTrip> {
   return stored;
 }
 
+export async function createDraft(input: { plan: Plan; turns: { question: string; answer: string }[] }) {
+  const stored = await request("/api/trips/draft", { method: "POST", signal: AbortSignal.timeout(18_000), body: JSON.stringify(input) });
+  justCreated.set(stored.id, stored);
+  return stored;
+}
+
 export async function loadTrip(id: string, signal?: AbortSignal): Promise<StoredTrip> {
   const fresh = justCreated.get(id);
   if (fresh) {
@@ -71,17 +77,17 @@ export async function loadTrip(id: string, signal?: AbortSignal): Promise<Stored
 export async function saveTrip(
   id: string,
   trip: Trip,
-  options: { keepalive?: boolean; version?: string } = {},
+  options: { keepalive?: boolean; version: string },
 ): Promise<StoredTrip> {
   const body = JSON.stringify(trip);
   // `keepalive` lets a save finish while the tab closes, but browsers cap
   // those bodies at 64 kB, so larger documents go out as normal requests.
-  const keepalive = Boolean(options.keepalive) && body.length < 60_000;
+  const keepalive = Boolean(options.keepalive) && new Blob([body]).size < 60_000;
   return request(`/api/trips/${encodeURIComponent(id)}`, {
     method: "PUT",
     body,
     keepalive,
-    headers: options.version ? { "X-Trip-Version": options.version } : {},
+    headers: { "X-Trip-Version": options.version },
   });
 }
 

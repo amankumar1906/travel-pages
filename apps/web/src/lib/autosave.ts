@@ -65,9 +65,21 @@ export class Autosaver {
     return this.waiting !== null || this.saving;
   }
 
+  get pendingTrip() { return this.waiting; }
+
+  /** Only the explicit conflict resolution actions may retire an unsaved draft. */
+  discardPending() {
+    if (this.saving) return;
+    this.cancelTimer();
+    this.failures = 0;
+    this.waiting = null;
+    this.set({ status: "saved" });
+  }
+
   /** Hand over the newest version of the trip. */
   queue = (trip: Trip): void => {
     this.waiting = trip;
+    this.failures = 0;
     // A failure stays on screen until a save succeeds.
     if (!this.saving && this.state.status !== "failed") {
       this.set({ status: "pending" });
@@ -106,12 +118,11 @@ export class Autosaver {
       // Edits made during the attempt are newer. Otherwise this version
       // still needs to be saved.
       this.waiting ??= trip;
-      const willRetry = isRetryable(error);
+      const willRetry = isRetryable(error) && this.failures <= RETRY_DELAYS_MS.length;
       this.set({ status: "failed", message: describe(error), retrying: false, willRetry });
       this.flushAfterSave = false;
       if (willRetry) {
-        const index = Math.min(this.failures, RETRY_DELAYS_MS.length) - 1;
-        this.schedule(RETRY_DELAYS_MS[index]);
+        this.schedule(RETRY_DELAYS_MS[this.failures - 1]);
       }
       return;
     }

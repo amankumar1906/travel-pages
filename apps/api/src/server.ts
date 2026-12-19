@@ -2,6 +2,7 @@
 import { buildApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createPool } from "./db.ts";
+import { attachLive } from "./live.ts";
 import { migrate } from "./migrate.ts";
 import { PostgresTripStore } from "./store.ts";
 
@@ -11,6 +12,8 @@ const app = buildApp({
   store: new PostgresTripStore(pool),
   logger: { level: config.LOG_LEVEL },
 });
+
+attachLive(app, pool);
 
 async function shutdown(signal: string): Promise<void> {
   app.log.info({ signal }, "shutting down");

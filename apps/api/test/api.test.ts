@@ -45,7 +45,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE trips");
+  await pool.query("TRUNCATE trips CASCADE");
 });
 
 afterAll(async () => {
@@ -197,7 +197,10 @@ describe("PUT /api/trips/:id", () => {
     edited.days[0].activities[0].time = "13:30";
     edited.days[1].activities.push({ name: "Tram 28" });
 
-    const response = await app.inject({ method: "PUT", url: `/api/trips/${lisbon.id}`, ...json(edited) });
+    const response = await app.inject({
+      method: "PUT", url: `/api/trips/${lisbon.id}`, payload: edited,
+      headers: { "x-trip-version": lisbon.updatedAt },
+    });
     expect(response.statusCode).toBe(200);
     const saved: StoredTrip = response.json();
     expect(saved.trip).toEqual(edited);
@@ -229,7 +232,8 @@ describe("PUT /api/trips/:id", () => {
     const response = await app.inject({
       method: "PUT",
       url: "/api/trips/11111111-1111-4111-8111-111111111111",
-      ...json(LISBON),
+      payload: LISBON,
+      headers: { "x-trip-version": "2026-01-01T00:00:00.000Z" },
     });
     expect(response.statusCode).toBe(404);
     expect(await countTrips(pool)).toBe(0);

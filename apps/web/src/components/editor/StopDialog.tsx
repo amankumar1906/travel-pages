@@ -8,6 +8,7 @@ import type { Stop, StopFields } from "@/lib/editor";
 import styles from "./stop-dialog.module.css";
 
 type Props = {
+  anchor: string;
   onSave: (fields: StopFields) => void;
   onClose: () => void;
 } & (
@@ -15,7 +16,7 @@ type Props = {
   | { dayLabel: string; stop?: never; onDelete?: never }
 );
 
-export function StopDialog({ stop, dayLabel, onSave, onDelete, onClose }: Props) {
+export function StopDialog({ anchor, stop, dayLabel, onSave, onDelete, onClose }: Props) {
   const uid = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const name = useRef<HTMLInputElement>(null);
@@ -63,7 +64,7 @@ export function StopDialog({ stop, dayLabel, onSave, onDelete, onClose }: Props)
   // Mount outside the board so the dialog cannot inherit column scrolling or drag styles.
   return createPortal(
     <dialog
-      ref={dialog}
+      ref={dialog} data-editing={anchor}
       className={styles.dialog}
       aria-labelledby={uid + "-title"}
       aria-describedby={dayLabel ? uid + "-day" : undefined}

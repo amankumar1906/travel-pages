@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { preferenceText, progressSchema } from "./planning.ts";
 import { LIMITS } from "./trip.ts";
 
 // Null leaves an existing field alone. An empty string explicitly clears it.
@@ -32,6 +33,8 @@ const exchange = z.strictObject({
 // The trip link identifies the entire thread. No local keys, map results,
 // streaming fragments or unsubmitted drafts belong in the saved record.
 export const threadSchema = z.strictObject({
+  preferences: preferenceText.optional(),
+  planning: progressSchema.optional(),
   reviewed: z.boolean(),
   suggestions: z.array(suggestionSchema).max(4),
   dismissed: z.array(z.string().max(80)).max(256),

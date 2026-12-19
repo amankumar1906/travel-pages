@@ -1,7 +1,11 @@
+import { z } from "zod";
+import { briefInput, draftInput } from "@/lib/draft";
+import { prepareBrief, streamDraft } from "@/lib/draft-service";
 import { streamChat } from "@/lib/chat-service";
 import { MAX_CHAT_IMAGE_CHARS } from "@/lib/chat";
 import { buildPlan, PlanningError, planRequest } from "@/lib/plan-service";
 
+const plannerInput = z.union([planRequest, briefInput, draftInput]);
 const maxTextBytes = 28_000;
 const maxBytes = maxTextBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
 const noStore = { "Cache-Control": "no-store" };
@@ -66,11 +70,13 @@ export async function POST(request: Request) {
     return fail("Open Travel Pages to use the planner.", 403);
   }
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail("Send JSON.", 415);
-  const data = planRequest.safeParse(await readBody(request).catch(() => null));
-  if (!data.success) return fail("Check the message and itinerary. Planning supports up to 60 stops across 31 days.", 400);
+  const data = plannerInput.safeParse(await readBody(request).catch(() => null));
+  if (!data.success) return fail("Check the message and itinerary. New AI plans support up to 14 days. Existing trip tools support up to 60 stops across 31 days.", 400);
   if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
+    if (data.data.task === "brief") return Response.json(await prepareBrief(data.data, signal), { headers: noStore });
+    if (data.data.task === "draft") return await streamDraft(data.data, signal);
     if (data.data.task === "chat") return await streamChat(data.data, signal);
     return Response.json(await buildPlan(data.data, signal), { headers: noStore });
   } catch (error) {

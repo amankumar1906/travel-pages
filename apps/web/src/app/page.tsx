@@ -22,9 +22,10 @@ const prints = [
 
 const questions = [
   ["Do I need an account?", "No. Create a trip or open a plan and start editing. Each itinerary has its own link. Bookmark it to come back on this device, or open it on another one."],
+  ["Can we plan together?", "Yes. Copy your trip link and send it to your group. You’ll see who’s editing, where they’re pointing and their saved changes. Open Trip chat to pick a display name and talk to each other."],
   ["Can I bring in a plan from any AI chat?", "Yes. Select Open itinerary, then Copy prompt. Paste it into the chat where you’re planning your trip. Answer any follow-up questions, then paste the JSON reply into Travel Pages. You can fix any errors before saving."],
   ["Can I change the order of my stops?", "Yes. Drag a stop by its handle to reorder it or move it to another day. With a keyboard, focus the handle, press Space, use the arrow keys, then press Enter to drop."],
-  ["Where is my trip saved?", "Your edits save automatically at the trip’s web address. Wait for Saved before closing the page. Anyone with the link can edit the itinerary and read its Travelbot conversation. Share it only with your group."],
+  ["Where is my trip saved?", "Your edits save automatically at the trip’s web address. Wait for Saved before closing the page. Anyone with the link can edit the itinerary and read both Trip chat and Travelbot messages. Share it only with your group."],
 ];
 
 function Postcards() {
@@ -66,7 +67,7 @@ export default function Home() {
         <section className={styles.hero} aria-labelledby="headline">
           <div className={styles.pitch}>
             <h1 id="headline">Your trip, <em>day by day.</em></h1>
-            <p>Create an itinerary or bring one from any AI chat.{" "}
+            <p>Plan with Travelbot or bring your own itinerary.{" "}
               <span>Keep every stop, time, and note on one page.</span></p>
             <TripActions />
           </div>
@@ -80,9 +81,9 @@ export default function Home() {
             <div className={styles.guide}>
               <h2>How it <em>works.</em></h2>
               <ol>
-                <li><h3>Start with a trip.</h3><p>Pick your dates for a blank itinerary, or use our prompt to bring in a plan from any AI chat.</p></li>
+                <li><h3>Start with a trip.</h3><p>Tell Travelbot what you have in mind, start with blank days, or bring in a plan from another AI chat.</p></li>
                 <li><h3>Make each day yours.</h3><p>Add places, move a stop to tomorrow, or tuck a note under a reservation.</p></li>
-                <li><h3>Take it with you.</h3><p>Your edits save as you go. Bookmark your personal link and open it on your phone.</p></li>
+                <li><h3>Plan together.</h3><p>Share one link with your group. Chat, move stops and see each other’s edits as you go.</p></li>
               </ol>
             </div>
             <DayPreview />

@@ -14,11 +14,13 @@
     "@itinerary/schema": "*",
     "fastify": "^5",
     "pg": "^8",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22",
     "@types/pg": "^8",
+    "@types/ws": "^8.18.2",
     "typescript": "^5",
     "vitest": "^5.1.2"
   }

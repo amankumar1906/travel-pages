@@ -21,6 +21,9 @@ export async function showItineraryForm(
   await page.getByRole("button", { name, exact: true }).click();
   const dialog = page.getByRole("dialog", { name, exact: true });
   await expect(dialog).toBeVisible();
+  if (name === "Create itinerary") {
+    await dialog.getByRole("button", { name: "Start from scratch", exact: true }).click();
+  }
   const form = dialog.getByRole("region", { name, exact: true });
   await expect(form.getByRole("button", { name, exact: true })).toBeEnabled();
   return form;

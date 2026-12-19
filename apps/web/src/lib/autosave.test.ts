@@ -132,6 +132,19 @@ describe("Autosaver", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("stops after four transient retries with the unsaved edit available for a manual retry", async () => {
+    const save = vi.fn().mockRejectedValue(new Error("Offline"));
+    const saver = new Autosaver(save);
+    saver.queue(trip("Lisbon"));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(saver.getState()).toMatchObject({ status: "failed", willRetry: false });
+    expect(saver.hasUnsaved).toBe(true);
+    save.mockResolvedValue(undefined);
+    await saver.flush();
+    expect(saver.getState()).toEqual({ status: "saved" });
+  });
+
   it("does not retry a rejected document until it changes", async () => {
     const { save, calls } = controlledSave();
     const saver = new Autosaver(save, 800);

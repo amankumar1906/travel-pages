@@ -1,0 +1,192 @@
+/* The chooser echoes the type and stamped correspondence on the landing page. */
+.choices {
+  padding: 1.75rem clamp(1.1rem, 5vw, 2rem) 2rem;
+  display: grid;
+  gap: .78rem;
+  background: var(--paper);
+}
+.mail { width: 11.5rem; justify-self: center; animation: stamp .4s ease-out; }
+@keyframes stamp { from { opacity: 0; transform: translateY(-5px) rotate(3deg); } }
+.choices h2, .planner h2 {
+  font-weight: 580;
+  text-align: center;
+  line-height: 1.1;
+  letter-spacing: -.055em;
+}
+.choices h2 { font-size: 2.05rem; margin: .2rem 0 .85rem; }
+.choices em, .planner em {
+  font: 400 1.13em/1 var(--editorial);
+  letter-spacing: -.02em;
+}
+.choices button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  grid-template-columns: auto 1fr auto;
+  gap: .93rem;
+  align-items: center;
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--paper);
+  cursor: pointer;
+  transition: background .16s, border-color .16s;
+}
+.choices button:first-of-type { background: #fdf9f5; border-color: #eadacc; }
+.choices button:hover { background: var(--accent-soft); border-color: var(--rule-strong); }
+.choices button:first-of-type:hover { background: #fbf2ea; border-color: #ce9e84; }
+.choices button > svg:last-child { transition: transform .2s; }
+.choices button:hover > svg:last-child { transform: translateX(3px); }
+.choices button span { font-size: .88rem; line-height: 1.36; color: var(--muted); }
+.choices button strong { display: block; font-weight: 610; font-size: 1.06rem; color: var(--ink); letter-spacing: -.025em; margin-bottom: .17rem; }
+.mark, .manual { width: 42px; height: 42px; color: #b84c28; }
+.choices button .manual { display: grid; place-items: center; border-radius: 50%; background: #f1f1ee; color: var(--ink); }
+.back {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  position: absolute;
+  left: 1rem;
+  top: 1rem;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.back:hover { background: var(--accent-soft); }
+.planner {
+  --pad: clamp(1rem, 4.5vw, 1.65rem);
+  background: var(--paper);
+  max-height: calc(100dvh - 2rem);
+  min-height: min(26rem, 85dvh);
+  display: flex;
+  flex-direction: column;
+}
+.planner h2, .blank h2 {
+  font-size: 1.46rem;
+  padding: 1.45rem 3.8rem;
+  text-align: center;
+  margin: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.blank > section { padding-top: 0; }
+.blank h2 { padding-inline: 1.75rem; }
+.history {
+  min-height: 7rem;
+  max-height: 26rem;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 1.2rem var(--pad) 0;
+  overscroll-behavior: contain;
+  font-size: .97rem;
+  color: var(--ink-soft);
+}
+.hello {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  padding: 0 .5rem .6rem;
+  gap: .63rem;
+}
+.hello h3 { font: 400 2.15rem/1.08 var(--editorial); letter-spacing: -.018em; color: var(--ink); }
+.hello p { font-size: .94rem; color: var(--muted); text-wrap: pretty; max-width: 22rem; }
+.turn { display: grid; gap: 1rem; white-space: pre-wrap; }
+.turn + .turn { margin-top: 1.3rem; }
+.question {
+  margin-left: auto;
+  max-width: 86%;
+  background: #f1f0ec;
+  color: var(--ink);
+  padding: .7rem 1rem;
+  border-radius: 17px 17px 4px 17px;
+}
+.reply { display: flex; align-items: flex-start; gap: .68rem; }
+.reply .mark { width: 26px; height: 26px; }
+.thinking { color: var(--muted); animation: breathe 1s ease-in-out infinite alternate; }
+@keyframes breathe { from { opacity: .5; } }
+.summary {
+  margin-top: 1rem;
+  padding: .9rem 1rem;
+  border-radius: 15px;
+  background: #faf8f4;
+  border: 1px solid #eee7df;
+  animation: appear .22s ease-out;
+}
+@keyframes appear { from { opacity: 0; transform: translateY(5px); } }
+.details { display: flex; gap: 1rem; align-items: center; }
+.photo {
+  position: relative;
+  width: 57px;
+  height: 63px;
+  flex-shrink: 0;
+  rotate: -4deg;
+  border: 3px solid white;
+  border-bottom-width: 7px;
+  box-shadow: 0 1px 5px #3d210e29;
+}
+.details h3 { color: var(--ink); font-size: 1.12rem; line-height: 1.15; letter-spacing: -.03em; font-weight: 620; }
+.details p { font-size: .86rem; margin-top: .35rem; color: #86442c; font-weight: 530; }
+.summary > p { font-size: .91rem; margin-top: .85rem; }
+.controls { padding: .95rem var(--pad) 1.15rem; display: grid; gap: .75rem; }
+.controls > button { min-height: 46px; }
+.spin { animation: rotate 1.4s linear infinite; }
+@keyframes rotate { to { transform: rotate(360deg); } }
+.composer {
+  display: flex;
+  gap: .3rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 17px;
+  background: var(--paper);
+  padding: .46rem .46rem .46rem .95rem;
+  align-items: flex-end;
+}
+.composer:focus-within { border-color: #b97e5d; box-shadow: 0 0 0 3px #a0562912; }
+.composer textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 20dvh;
+  padding: .66rem 0;
+  field-sizing: content;
+  line-height: 1.4;
+  outline: none;
+  font-size: 1rem;
+  border: 0;
+  resize: none;
+  color: var(--ink);
+}
+.composer textarea[rows="3"] { min-height: 5.5rem; }
+.composer textarea::placeholder { color: #75736e; }
+.composer button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: white;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 0;
+  cursor: pointer;
+}
+.composer button:disabled { background: #eeede9; color: #888681; cursor: default; }
+.note { text-align: center; font-size: .78rem; color: var(--muted); text-wrap: balance; }
+@media (max-width: 30rem) {
+  .back { left: .55rem; }
+  .choices button { padding: .85rem .75rem; gap: .66rem; }
+  .choices button span { font-size: .84rem; }
+  .choices button strong { font-size: 1rem; }
+  .mark, .manual { width: 36px; height: 36px; }
+  .planner h2, .blank h2 { font-size: clamp(1.1rem, 5vw, 1.35rem); padding-block: 1.6rem; }
+  .hello h3 { font-size: 1.95rem; }
+  .details { gap: .75rem; }
+  .photo { width: 48px; height: 55px; }
+}
+@media (max-height: 535px) {
+  .hello .mark, .mail { display: none; }
+  .hello p, .note { font-size: .78rem; }
+  .hello h3 { font-size: 1.65rem; }
+  .history { padding-top: .65rem; }
+  .controls { padding-block: .62rem; gap: .45rem; }
+}
