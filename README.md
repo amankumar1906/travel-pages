@@ -71,6 +71,14 @@ npm test
 
 The tests use their own databases, `itinerary_test` and `itinerary_e2e`, which the compose file creates. Set `TEST_DATABASE_URL` or `E2E_DATABASE_URL` to use databases elsewhere.
 
+What the suites cover:
+
+| Suite | Where | What it proves |
+| --- | --- | --- |
+| Unit | `packages/schema/src`, `apps/web/src/lib` | The schema accepts the handoff example and points to each faulty field. Date ranges, the editor's add, edit, move and delete, and autosave's debounce and retry behave as specified. |
+| API | `apps/api/test` | Create, load and replace against PostgreSQL. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`, not a crash. |
+| Browser | `e2e` | Both ways in, at a desktop and a phone size. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
+
 ## Configuration
 
 | Variable | Used by | Default | Meaning |
