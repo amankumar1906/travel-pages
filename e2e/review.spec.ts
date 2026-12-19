@@ -48,14 +48,12 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   const first = day(page, 1);
   const dialog = page.getByRole("dialog", { name: "Trip review", exact: true });
   const open = page.getByRole("button", { name: "Review trip", exact: true });
-  // A short screen keeps the action row in reach as the user reads.
-  // At the end it must clear the last card and the add button.
+  // Both tools remain available after reading the end of a long day.
+  const header = page.getByRole("banner");
+  await expect(header.getByRole("button", { name: "Review trip" })).toBeInViewport();
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
-  const board = await first.boundingBox();
-  const review = await open.boundingBox();
-  expect(review!.y).toBeGreaterThanOrEqual(board!.y + board!.height);
-  const bot = await page.getByRole("button", { name: "Travelbot", exact: true }).boundingBox();
-  expect(bot!.x).toBeGreaterThanOrEqual(review!.x + review!.width);
+  await expect(open).toBeInViewport();
+  await expect(header.getByRole("button", { name: "Travelbot", exact: true })).toBeInViewport();
   await open.click();
   expect(bodies).toHaveLength(0);
   await dialog.getByRole("button", { name: "Run AI review" }).click();
@@ -95,4 +93,36 @@ test("a failed review leaves editing available", async ({ page }) => {
   await expect(page.getByText("Try later.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(stops(day(page, 1))).toHaveCount(3);
+});
+
+test("daily travel shows one total and reveals named journeys, including missing times", async ({ page }) => {
+  await importTrip(page, JSON.stringify({ title: "Three days", days: [
+    { date: "2028-05-11", activities: [
+      { name: "Hotel" },
+      { name: "Market", travel: { mode: "walk", minutes: 15, source: "estimate" } },
+      { name: "Pier", travel: { mode: "train", minutes: 65 } },
+    ] },
+    { date: "2028-05-12", activities: [
+      { name: "Old town" },
+      { name: "Tower", travel: { mode: "drive", minutes: 10 } },
+      { name: "River", travel: { mode: "bike" } },
+    ] },
+    { date: "2028-05-13", activities: [] },
+  ] }));
+  await page.getByRole("button", { name: "Review trip", exact: true }).click();
+  const travel = page.getByRole("region", { name: "Travel time", exact: true });
+  const selector = travel.getByRole("combobox", { name: "Travel day" });
+  const journeys = travel.getByRole("list");
+  await expect(travel.getByText("~1h 20m")).toBeVisible();
+  await expect(travel.getByText("Hotel", { exact: true })).toBeVisible();
+  await expect(travel.getByText("Pier", { exact: true })).toBeVisible();
+  await expect(journeys).toBeHidden();
+  await travel.getByRole("button").click();
+  await expect(journeys.getByRole("listitem")).toHaveText([/Hotel.*Market.*~15 min/, /Market.*Pier.*1h 5m/]);
+  await selector.selectOption("1");
+  await expect(travel.getByText(/1 time missing/)).toBeVisible();
+  await expect(journeys.getByRole("listitem")).toHaveText([/Old town.*Tower.*10 min/, /Tower.*River.*No time/]);
+  await selector.selectOption("2");
+  await expect(travel.getByText("No stops planned.")).toBeVisible();
+  await expect(journeys).toBeHidden();
 });

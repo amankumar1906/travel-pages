@@ -29,32 +29,53 @@ const modes: Record<TravelMode, { label: string; icon: LucideIcon; maps?: string
 };
 const sources = { estimate: "Estimate", route: "Route", manual: "Manual" };
 
-function directions(from: Stop, to: Stop, mode: TravelMode) {
+export function directions(from: Stop, to: Stop, mode: TravelMode, via?: Stop) {
   const place = (stop: Stop) => [stop.name, stop.address].filter(Boolean).join(", ");
   const query = new URLSearchParams({ api: "1", origin: place(from), destination: place(to) });
+  if (via) query.set("waypoints", place(via));
   const travelmode = modes[mode].maps;
   if (travelmode) query.set("travelmode", travelmode);
   return "https://www.google.com/maps/dir/?" + query;
 }
 
+export function travelDuration(minutes: number, estimated = false) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const duration = hours ? hours + "h" + (rest ? " " + rest + "m" : "") : minutes + " min";
+  return (estimated ? "~" : "") + duration;
+}
+
 function summary(travel: Travel) {
   const { minutes, km } = travel;
   const parts: string[] = [];
-  if (minutes !== undefined) {
-    const hours = Math.floor(minutes / 60);
-    parts.push(hours ? hours + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "") : minutes + " min");
-  }
+  if (minutes !== undefined) parts.push(travelDuration(minutes));
   if (km !== undefined) parts.push((km < 1 && km > 0 ? Math.round(km * 1000) + " m" : Number(km.toFixed(1)) + " km"));
-  return parts.join(" · ") || modes[travel.mode].label;
+  return parts.join(" · ");
+}
+
+export function TravelTime({ travel, review = false }: { travel?: Travel; review?: boolean }) {
+  const Icon = travel ? modes[travel.mode].icon : review ? Route : Plus;
+  const estimated = travel?.minutes !== undefined && travel.source === "estimate";
+  return <>
+    <Icon size={15} aria-hidden="true" />
+    {review && travel && <span className="visually-hidden">
+      {modes[travel.mode].label}{estimated ? " (estimated)" : ""}
+    </span>}
+    <span className={styles.summary}>
+      {travel?.minutes !== undefined ? travelDuration(travel.minutes, estimated)
+        : review ? "No time" : travel ? modes[travel.mode].label : "Add travel"}
+    </span>
+  </>;
 }
 
 export function TravelLeg({ from, to, onSave }: Props) {
   const [editing, setEditing] = useState(false);
   const travel = to.travel;
-  const Icon = travel ? modes[travel.mode].icon : Plus;
   const action = travel ? "Edit travel" : "Add travel";
   const label = action + " from " + from.name + " to " + to.name;
   const id = useId();
+  const description = travel && [modes[travel.mode].label, summary(travel), travel.source && sources[travel.source]]
+    .filter(Boolean).join(" · ");
   return (
     <>
       <button
@@ -64,19 +85,15 @@ export function TravelLeg({ from, to, onSave }: Props) {
         aria-label={label}
         aria-describedby={travel ? id : undefined}
         aria-haspopup="dialog"
-        title={travel ? modes[travel.mode].label + " · " + label : label}
+        title={description ?? label}
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });
           setEditing(true);
         }}
       >
-        <Icon size={15} aria-hidden="true" />
-        <span id={id} className={styles.summary}>
-          {travel && <span className="visually-hidden">{modes[travel.mode].label} </span>}
-          {travel ? summary(travel) : "Add travel"}
-          {travel?.source && <span className={styles.source}> · {sources[travel.source]}</span>}
-        </span>
+        <TravelTime travel={travel} />
       </button>
+      {travel && <span id={id} hidden>{description}</span>}
       {editing && (
         <TravelDialog from={from} to={to} onSave={onSave} onClose={() => setEditing(false)} />
       )}

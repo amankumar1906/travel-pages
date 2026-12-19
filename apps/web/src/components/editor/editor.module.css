@@ -14,6 +14,7 @@
   z-index: 10;
 }
 .topbarInner {
+  container: itinerary-bar / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -73,54 +74,48 @@
   min-height: 8rem;
 }
 .cover[data-cover="plain"]::before { display: none; }
-.launchTrip {
+.coverActions {
   position: absolute;
-  right: clamp(1.5rem, 2.7vw, 2.75rem);
-  bottom: 1.85rem;
+  inset: 1.2rem 1.2rem auto auto;
+  display: flex;
+  gap: .5rem;
+  --control: 2.75rem;
+}
+.coverActions button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  height: var(--control);
+  border-radius: 999px;
+  backdrop-filter: blur(14px);
+  cursor: pointer;
+  transition: transform .25s ease, background .25s ease;
+}
+.coverActions button:focus-visible { outline: 3px solid white; box-shadow: 0 0 0 6px #151515; }
+.launchTrip {
   gap: .6rem;
   border: 1px solid #ffffffc9;
-  border-radius: 999px;
   background: #fffffff0;
-  backdrop-filter: blur(14px);
-  padding: .68rem 1.12rem;
+  padding: 0 1.12rem;
   color: #151515;
   font-weight: 650;
   font-size: .92rem;
   box-shadow: 0 4px 20px #0002;
-  cursor: pointer;
-  transition: transform .25s ease, background .25s ease;
 }
 .launchTrip:hover { transform: translateY(-2px); background: white; }
 .launchTrip:active { transform: scale(.98); }
 .launchTrip svg { transition: transform .25s; }
 .launchTrip:hover svg { transform: translateX(2px); }
 .change {
-  position: absolute;
-  top: 1.2rem;
-  right: 1.2rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .45rem;
+  width: var(--control);
+  padding: 0;
   border: 1px solid #ffffff70;
-  border-radius: 999px;
   background: #16141175;
-  backdrop-filter: blur(10px);
   color: white;
-  min-height: 2.25rem;
-  padding: .35rem .86rem;
-  font-size: .84rem;
-  letter-spacing: -.015em;
-  font-weight: 540;
-  cursor: pointer;
-  transition: background .18s;
 }
 .change:hover { background: #171717bd; }
-.change::after { position: absolute; content: ""; inset: -5px; }
 .cover[data-cover="plain"] .change { background: white; color: var(--ink); border-color: var(--rule); }
-.titleBlock { display: grid; width: min(calc(100% - 9rem), 66rem); gap: .55rem; }
+.titleBlock { display: grid; min-width: 0; width: min(calc(100% - 11.5rem), 66rem); gap: .55rem; }
 .title {
   display: block;
   width: calc(100% + 1rem);
@@ -238,6 +233,10 @@
   color: var(--muted);
 }
 .dayFooter { margin-top: .7rem; }
+@media (hover: hover) and (pointer: fine) {
+  .dayFooter { transition: opacity .14s ease; }
+  .day:has([data-row]):not(:hover, :focus-within) .dayFooter { opacity: 0; }
+}
 .dayFooter button {
   min-height: 44px;
   width: 100%;
@@ -392,7 +391,6 @@
 }
 @media (min-width: 981px) and (max-height: 790px) {
   .cover { min-height: max(9rem, 21svh); padding-block: 1.5rem; }
-  .change { top: .9rem; right: 1rem; }
   .titleBlock { gap: .4rem; }
   .title { font-size: clamp(2.45rem, 3.7vw, 3.4rem); }
   .board { margin-top: 1.25rem; }
@@ -416,7 +414,6 @@
 @media (max-width: 980px) {
   .board:is([data-count="3"],[data-count="4"],[data-count="5"]) { --columns: 2; --offset: 8.6rem; margin-top: .45rem; }
   .board:is([data-count="3"],[data-count="4"],[data-count="5"]) .nav { display: flex; }
-  .titleBlock { width: calc(100% - 9rem); }
   .cover { padding: 1.6rem; min-height: 11rem; }
 }
 @media (max-width: 660px) {
@@ -427,8 +424,8 @@
   .title { font-size: clamp(1.85rem, 8vw, 2.3rem); }
   .meta { font-size: clamp(.76rem, 3.5vw, .94rem); gap: .45rem; }
   .meta svg { width: 15px; }
-  .change { top: .75rem; right: .75rem; min-height: 36px; min-width: 36px; padding: 0; }
-  .change span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .coverActions { inset: .75rem .75rem auto auto; }
+  .launchTrip { font-size: .84rem; padding-inline: .88rem; }
   .board { --leg-gap: 36px; }
   .board:not([data-count="1"]) { --columns: 1; --offset: 8.5rem; margin-top: .3rem; }
   .board:not([data-count="1"]) .nav { display: flex; margin-bottom: .3rem; }
@@ -559,6 +556,18 @@
   color: var(--danger);
 }
 
+@container itinerary-bar (max-width: 27rem) {
+  .actions .copyLink { flex: none; }
+  .actions .tip { right: -4rem; }
+}
+@container itinerary-bar (max-width: 22rem) {
+  /* Keep the live status text accessible alongside the small visual indicator. */
+  .actions .status[data-state] { width: 14px; font-size: 0; text-align: center; }
+  .actions .status[data-state]::before { font-size: .9rem; }
+  .actions .status:is([data-state="saving"], [data-state="pending"])::before { content: "…"; }
+  .actions .status[data-state="failed"]::before { content: "!"; }
+}
+
 .messageActions {
   margin-top: 1.25rem;
 }
@@ -684,7 +693,7 @@
 }
 @media (min-width:981px) and (max-height:850px) {
   .cover { min-height: clamp(9.1rem,19svh,10.8rem); padding-block: 1.25rem; }
-  .change { top: .9rem; right: .9rem; }
+  .coverActions { inset: .9rem .9rem auto auto; }
   .board { margin-top: 1.1rem; }
   .board:not([data-count="1"]) .summary { min-height: 5.6rem; padding-block: .64rem; }
   .board:not([data-count="1"]) .address { margin-top: .2rem; }
@@ -703,10 +712,9 @@
 }
 
 @media (max-width: 660px) {
-  .main, .main:has(.undo) { padding-bottom: 0; }
-  .undo { bottom: calc(5.1rem + env(safe-area-inset-bottom)); }
-  .day :is(button, textarea, input, select), .stop { scroll-margin-bottom: 5rem; }
-  .board[data-dragging] + div { pointer-events: none; opacity: .25; }
+  .main { padding-bottom: env(safe-area-inset-bottom); }
+  .undo { bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  .main:has(.undo) :is(.day button, .stop) { scroll-margin-bottom: 5rem; }
 }
 @media (min-width: 981px) and (max-height: 760px) {
   .main { padding-block: .85rem; }
@@ -717,7 +725,7 @@
   .days { padding-bottom: .6rem; }
 }
 @media (max-width: 660px) and (max-height: 890px) {
-  .cover { min-height: 8.75rem; padding-block: 3.25rem 1rem; }
+  .cover { min-height: 8.75rem; padding-bottom: 1rem; }
   .summary { min-height: 5.85rem; padding-block: .78rem; }
   .dayHeader { margin-bottom: .65rem; }
   .days { padding-bottom: .65rem; }
@@ -738,10 +746,6 @@
   .actions .status { max-width: 3.3rem; line-height: 1.2; }
 }
 
-@media (min-width: 661px) and (max-height: 790px) {
-  .launchTrip { right: 1.1rem; bottom: .85rem; padding: .52rem 1rem; }
-}
 @media (max-width: 660px) {
-  .launchTrip { left: 1.1rem; right: auto; top: .75rem; bottom: auto; min-height: 36px; font-size: .84rem; padding: .4rem .88rem; }
-  .cover:has(.launchTrip) { padding-top: 3.95rem; }
+  .cover { padding-top: 4.1rem; }
 }

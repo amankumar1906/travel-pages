@@ -29,7 +29,6 @@
 .connector:hover::before { border-color: var(--muted); }
 .summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .connector:hover .summary { text-decoration: underline; text-underline-offset: 3px; }
-.source { font-weight: 420; }
 
 .places, .references, .references a { display: flex; align-items: center; }
 .places {

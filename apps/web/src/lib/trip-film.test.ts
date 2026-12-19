@@ -15,6 +15,18 @@ const data: PlayTrip = { days: [
 ] };
 
 describe("Play trip", () => {
+  it("shows the complete route before easing into Day 1 and returns to that same map at the end", () => {
+    const film = buildFilm(doc, data);
+    const wide = film.scenes.find(s => s.kind === "overview")!;
+    expect(wide.start).toBeLessThan(film.places[0].arrival);
+    const shot = (ms: number) => cameraAt(film, frameAt(film, ms), 1440, 880);
+    const first = shot(wide.start);
+    expect(first.zoom).toBeLessThan(14);
+    expect(first.center[0]).toBeCloseTo(.05);
+    expect(first).toEqual(shot(film.duration));
+    expect(shot(wide.start + 900)).toEqual(first);
+    expect(shot(film.places[0].arrival).zoom).toBeGreaterThan(16);
+  });
   it("follows both routes through a stay and rewinds from first light to moonlight without changing day numbers", () => {
     const hotel: Point = [.015, .02];
     const destination: Point = [.1, 0];
@@ -66,6 +78,50 @@ it("seeks across empty days and holds a missing place without inventing a path",
   const sparse = buildFilm({ ...doc, days: [{ stops: [], date: "2027-05-24" }, ...doc.days] },
     { days: [{ stops: [] }, ...data.days] });
   expect(sparse.chapters.map(p => p.day)).toEqual([1, 2]);
+});
+
+it("frames unmapped stops with their own day's area, then eases to the next known stop", () => {
+  const pins: (Point | null)[][] = [
+    [null, [135.77, 35]],
+    [[139.7, 35.6], null, null, [139.78, 35.64]],
+    [null, null],
+  ];
+  const trip = fromTrip({ title: "Japan", days: pins.map((day, i) => ({
+    date: "2027-04-0" + (i + 1), activities: day.map((_, n) => ({ name: "Stop " + n })),
+  })) });
+  const film = buildFilm(trip, { days: pins.map(day => ({ stops: day.map(point => ({ point, path: null })) })) });
+  for (const [width, height] of [[390, 844], [1440, 880]]) {
+    const shot = (ms: number) => cameraAt(film, frameAt(film, ms), width, height);
+    const area = shot(film.places[3].arrival);
+    expect(area.center[0]).toBeCloseTo(139.74);
+    expect(area.center[1]).toBeCloseTo(35.62);
+    expect(area.zoom).toBeLessThan(14);
+    expect(shot(film.places[4].arrival)).toEqual(area);
+    expect(shot(film.places[5].arrival).zoom).toBeGreaterThan(16);
+    expect(shot(film.places[0].arrival).zoom).toBeLessThan(14);
+    expect(shot(film.places[6].arrival)).toEqual(shot(film.duration));
+    for (const scene of film.scenes.slice(1)) {
+      const left = shot(scene.start - .01), right = shot(scene.start);
+      expect(left.zoom).toBeCloseTo(right.zoom, 4);
+      expect(left.pitch).toBeCloseTo(right.pitch, 4);
+      expect(left.bearing).toBeCloseTo(right.bearing, 4);
+      expect(left.center[0]).toBeCloseTo(right.center[0], 6);
+      expect(left.center[1]).toBeCloseTo(right.center[1], 6);
+      if (scene.kind === "stop" && !scene.place.point) {
+        expect(frameAt(film, scene.start).head).toBeNull();
+        expect(scene.place.leg).toBeUndefined();
+      }
+    }
+  }
+});
+
+it("keeps a wide view when none of the days have a mapped stop", () => {
+  const film = buildFilm(doc, { days: doc.days.map(({ stops }) => ({
+    stops: stops.map(() => ({ point: null, path: null })),
+  })) });
+  const shot = (ms: number) => cameraAt(film, frameAt(film, ms), 390, 844);
+  expect(shot(film.duration).zoom).toBeLessThan(3);
+  for (const place of film.places) expect(shot(place.arrival)).toEqual(shot(film.duration));
 });
 
 it("keeps a flight over the Pacific on a short, explicitly illustrative arc", () => {

@@ -28,7 +28,7 @@ const routeData = {
 };
 
 const button = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
-const progress = (dialog: Locator) => dialog.getByRole("slider", { name: "Trip progress" });
+const tripMap = (dialog: Locator) => dialog.getByRole("navigation", { name: "Trip map" });
 
 async function openPlayer(page: Page) {
   await button(page, "Play trip").click();
@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/trip-map/**", route => route.fulfill({ status: 204 }));
 });
 
-test("plays, pauses, seeks and replays with a single route request and no edits", async ({ page }) => {
+test("explores the whole route, visits a day and restarts the tour without refetching or editing", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/play-trip", route => {
     const request = route.request();
@@ -55,17 +55,37 @@ test("plays, pauses, seeks and replays with a single route request and no edits"
   const before = await (await page.request.get(url)).json();
 
   const player = await openPlayer(page);
-  await expect(button(player, "Pause")).toBeVisible();
-  const position = await progress(player).inputValue();
-  await expect(progress(player)).not.toHaveValue(position);
+  const map = tripMap(player);
+  const all = button(map, "All days");
+  const first = button(map, "Day 1");
+  await expect(button(player, "Pause tour")).toBeVisible();
   await player.press("Space");
-  await expect(button(player, "Play")).toBeVisible();
-  const speed = player.getByRole("button", { name: /^Playback speed/ });
-  await speed.click();
-  await expect(speed).toContainText("1.5");
-  await progress(player).press("End");
-  await button(player, "Replay").click();
-  await expect(button(player, "Pause")).toBeVisible();
+  await expect(button(player, "Resume tour")).toBeVisible();
+  await expect(all).toHaveAttribute("aria-current", "location");
+  await expect(map.getByRole("button")).toHaveText(["All days", "Day 1", "Day 2"]);
+  await expect(player.getByRole("slider")).toHaveCount(0);
+  await expect(player.getByRole("button", { name: /Playback speed/ })).toHaveCount(0);
+
+  await first.click();
+  await expect(first).toHaveAttribute("aria-current", "step");
+  await expect(all).not.toHaveAttribute("aria-current");
+  await expect(player.getByRole("button", { name: /Day 1.*09:00.*Riverside.*Show on board/ })).toBeVisible();
+  await button(player, "Resume tour").click();
+  await expect(button(player, "Next stop")).toBeHidden();
+  await expect(button(player, "Previous stop")).toBeHidden();
+  // The tour advances to the next place without a seek or an extra request.
+  await expect(player.getByRole("status")).toHaveText("Day 1, Cathedral", { timeout: 10_000 });
+  await button(player, "Pause tour").click();
+  await expect(button(player, "Resume tour")).toBeVisible();
+
+  await all.click();
+  await expect(all).toHaveAttribute("aria-current", "location");
+  await expect(first).not.toHaveAttribute("aria-current");
+  await expect(player.getByRole("status")).toHaveText("Two days in Porto, all days");
+  await expect(player.getByRole("button", { name: /Show on board/ })).toHaveCount(0);
+  await button(player, "Start tour").click();
+  await expect(button(player, "Pause tour")).toBeVisible();
+  await expect(player.getByRole("heading", { name: "Two days in Porto" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(player).toBeHidden();
   await expect(button(page, "Play trip")).toBeFocused();
@@ -84,9 +104,13 @@ test("reduced motion starts paused and a stop without coordinates still links ba
   await page.route("**/api/play-trip", route => route.fulfill({ json: routeData }));
   await importTrip(page, trip);
   const player = await openPlayer(page);
-  await expect(button(player, "Play")).toBeVisible();
-  await button(player, "Day 2").click();
-  await player.getByRole("button", { name: /Picnic.*Show on board/ }).click();
+  await expect(button(player, "Resume tour")).toBeVisible();
+  const map = tripMap(player);
+  await expect(button(map, "Day 1")).toHaveAttribute("aria-current", "step");
+  await button(map, "Day 2").click();
+  await expect(button(map, "Day 2")).toHaveAttribute("aria-current", "step");
+  await expect(button(player, "Resume tour")).toBeVisible();
+  await player.getByRole("button", { name: /Day 2.*Picnic.*Location unavailable.*Show on board/ }).click();
   await expect(player).toBeHidden();
   await expect(toggle(stop(day(page, 2), "Picnic"))).toBeInViewport();
   await expect(page.getByRole("dialog", { name: "Edit stop" })).toBeHidden();
@@ -109,13 +133,17 @@ test("skip and rewind a night, jump to the next morning and return directly to t
   });
   await importTrip(page, JSON.stringify(holidays));
   const player = await openPlayer(page);
-  await expect(button(player, "Play")).toBeVisible();
+  await expect(button(player, "Resume tour")).toBeVisible();
+  await expect(button(player, "Previous stop")).toBeDisabled();
+  await player.press("ArrowRight");
+  await expect(player.getByRole("status")).toHaveText("Day 1, Cathedral");
   await button(player, "Next stop").click();
-  await button(player, "Next stop").click();
-  await expect(progress(player)).toHaveAttribute("aria-valuetext", "Night 1, Douro Inn");
-  await button(player, "Day 2").click();
-  await expect(progress(player)).toHaveAttribute("aria-valuetext", "Day 2, Picnic");
+  await expect(player.getByRole("status")).toHaveText("Night 1, Douro Inn");
+  await expect(button(tripMap(player), "Day 1")).toHaveAttribute("aria-current", "step");
+  await button(tripMap(player), "Day 2").click();
+  await expect(player.getByRole("status")).toHaveText("Day 2, Picnic");
   await button(player, "Previous stop").click();
+  await expect(player.getByRole("status")).toHaveText("Night 1, Douro Inn");
   await player.getByRole("button", { name: /Night 1.*Douro Inn.*Show on board/ }).click();
   await expect(player).toBeHidden();
   await expect(page.locator("#overnight-0")).toBeFocused();
@@ -131,8 +159,10 @@ test("a failed route request can be retried and playback closed without leaving 
     : route.fulfill({ json: routeData }));
   await importTrip(page, trip);
   const player = await openPlayer(page);
+  await expect(player.getByText("Maps unavailable")).toBeVisible();
   await button(player, "Try again").click();
-  await expect(progress(player)).toBeVisible();
+  await expect(button(tripMap(player), "All days")).toBeVisible();
+  await expect(button(player, "Pause tour")).toBeVisible();
   expect(attempts).toBe(2);
   await button(player, "Close trip").click();
   await expect(player).toBeHidden();

@@ -1,30 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight, Bike, Bus, CarFront, Footprints, Moon, Pause, Plane, Play,
-  RotateCcw, Ship, SkipBack, SkipForward, TrainFront, X,
+  ArrowUpRight, Bike, Bus, CarFront, Footprints, Moon, Pause, Plane, Route,
+  ChevronLeft, ChevronRight, Ship, TrainFront, X,
 } from "lucide-react";
 import { formatDay } from "@itinerary/schema";
 import type { Doc } from "@/lib/editor";
 import type { PlayRequest, PlayTrip as MappedTrip } from "@/lib/play-trip";
 import { buildFilm, clamp, frameAt, smooth, type Film, type Place } from "@/lib/trip-film";
 import type { startMap } from "@/lib/trip-map";
+import { showAddress } from "./StopSummary";
 import { CoverPhoto } from "./CoverPhoto";
 import styles from "./play.module.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 type Props = { doc: Doc; cover: string; bounds: DOMRect; onExit: (key?: string) => void };
 type MapModule = typeof import("@/lib/trip-map");
-const speeds = [1, 1.5, 2, .5];
 const modes = {
   walk: ["Walk", Footprints], drive: ["Drive", CarFront], bike: ["Bike", Bike],
   transit: ["Transit", Bus], flight: ["Flight", Plane], train: ["Train", TrainFront], ferry: ["Ferry", Ship],
 } as const;
-const elapsed = (ms: number) => Math.floor(ms / 60000) + ":" +
-  String(Math.floor(ms / 1000) % 60).padStart(2, "0");
-
 async function itinerary(doc: Doc, signal: AbortSignal) {
+  // Skip the request when an effect is immediately cleaned up and remounted.
+  await Promise.resolve();
+  signal.throwIfAborted();
   const request: PlayRequest = {
     days: doc.days.map(day => ({
       overnight: day.overnight,
@@ -112,14 +112,11 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
   const ink = useRef<HTMLCanvasElement>(null);
   const credits = useRef<HTMLSpanElement>(null);
   const vehicle = useRef<HTMLSpanElement>(null);
-  const slider = useRef<HTMLInputElement>(null);
-  const counter = useRef<HTMLSpanElement>(null);
   const heading = useRef<HTMLDivElement>(null);
   const sunrise = useRef<SVGGElement>(null);
   const map = useRef<ReturnType<typeof startMap> | null>(null);
   const time = useRef(reduced ? film.chapters[0].arrival : 0);
   const [scene, setScene] = useState(() => frameAt(film, reduced ? film.chapters[0].arrival : 0).scene);
-  const [speed, setSpeed] = useState(0);
   const [paused, setPaused] = useState(reduced);
   const [ended, setEnded] = useState(false);
   const [status, setStatus] = useState<"loading" | "ready" | "fallback">(
@@ -129,6 +126,7 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
   const chapter = kind === "chapter";
   const intro = kind === "intro";
   const outro = kind === "outro";
+  const allDays = intro || outro || kind === "overview";
   const showing = status !== "loading";
   const moving = kind === "move";
   const activeDay = useRef<HTMLButtonElement>(null);
@@ -152,13 +150,7 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
     const at = time.current = clamp(ms, 0, film.duration);
     const frame = frameAt(film, at);
     setScene(frame.scene);
-    if (slider.current && counter.current) {
-      slider.current.value = String(at);
-      slider.current.style.setProperty("--filled", (100 * at / film.duration) + "%");
-      const label = elapsed(at);
-      if (counter.current.textContent !== label) counter.current.textContent = label;
-      showHeading(frame);
-    }
+    showHeading(frame);
     map.current?.present(frame);
     setEnded(at >= film.duration);
     if (at >= film.duration) setPaused(true);
@@ -210,22 +202,26 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
         handle = requestAnimationFrame(tick);
         return;
       }
-      const next = time.current + Math.max(0, Math.min(now - last, 120)) * speeds[speed];
+      const next = time.current + Math.max(0, Math.min(now - last, 120));
       last = now;
       present(next);
       if (next < film.duration) handle = requestAnimationFrame(tick);
     };
     handle = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(handle);
-  }, [paused, showing, speed, film, present]);
+  }, [paused, showing, film, present]);
 
   useEffect(() => {
     activeDay.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [day]);
+  }, [day, allDays]);
 
   function toggle() {
     if (ended) present(reduced ? film.chapters[0].arrival : 0);
     setPaused(p => !p);
+  }
+  function visit(p: Place) {
+    present(p.arrival);
+    if (ended && !reduced) setPaused(false);
   }
   function skip(direction: -1 | 1) {
     const stops = film.places;
@@ -233,11 +229,11 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
       : stops.slice().reverse().find(p => p.arrival < time.current - 500);
     present(next?.arrival ?? (direction === 1 ? film.duration : 0));
   }
-  // The dialog owns initial focus. Keep native space activation on controls.
+  // Keep keyboard navigation available even with the trip paused.
   useEffect(() => {
     const dialog = host.current!.closest("dialog")!;
     const keyboard = (event: globalThis.KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.code === "Space" && event.target === dialog) {
         event.preventDefault();
         toggle();
@@ -250,24 +246,16 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
     return () => dialog.removeEventListener("keydown", keyboard);
   });
 
-  function seekKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      e.preventDefault();
-      present(time.current + (e.key === "ArrowRight" ? 1000 : -1000));
-    }
-  }
-
-  const title = intro || outro || !showing;
+  const title = intro || !showing;
   const Vehicle = place.leg?.mode && modes[place.leg.mode][1];
-  const unavailable = !place.point && !title && !chapter;
-  const action = ended ? "Replay" : paused ? "Play" : "Pause";
+  const action = ended ? "Start tour" : paused ? "Resume tour" : "Pause tour";
   const days = film.chapters.length;
   const count = film.places.filter(p => !p.stay).length;
   const overnight = moving && place.overnightTravel;
   const announcement = overnight ? "Overnight " + place.leg?.mode + " to " + stop.name :
     (place.stay ? "Night " : "Day ") + (day + 1) + ", " + stop.name;
   return <>
-    <div className={styles.surface} data-visible={status === "ready" && !unavailable}>
+    <div className={styles.surface} data-visible={status === "ready"}>
       <div ref={host} className={styles.map} />
       <canvas aria-hidden="true" className={styles.ink} ref={ink} />
       <span aria-hidden="true" ref={vehicle} className={styles.vehicle}>
@@ -281,8 +269,12 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
       </svg>
       <span>{title ? "Travel Pages" : doc.title}</span>
     </div>
+    <button type="button" className={styles.tour} aria-label={action} title={action} onClick={toggle}>
+      {paused ? <Route size={19} /> : <Pause size={17} fill="currentColor" />}
+      {paused && <span>{action}</span>}
+    </button>
     {(title || chapter) &&
-      <div key={scene.start} className={styles.title} data-end={outro} ref={heading}>
+      <div key={scene.start} className={styles.title} ref={heading}>
         {chapter && <svg className={styles.sunrise} viewBox="0 0 80 51" aria-hidden="true"
           stroke="currentColor" fill="none" strokeWidth="2" strokeLinecap="round">
           <svg width="80" height="38" overflow="hidden">
@@ -298,37 +290,33 @@ function Playback({ doc, onExit, film, library, reduced }: PlaybackProps) {
           days + (days === 1 ? " day" : " days") + "  ·  " + count + (count === 1 ? " place" : " places")}</p>
         <h2>{chapter ? "Day " + (day + 1) : doc.title}</h2>
       </div>}
-    {!title && !chapter && <StopCard key={scene.start} place={place} date={doc.days[day].date}
+    {showing && !allDays && !chapter && <StopCard key={scene.start} place={place} date={doc.days[day].date}
       moving={moving} onSelect={() => onExit(overnight ? "overnight-" + (day - 1) : stop.key)} />}
+    {paused && !allDays && !chapter && <div className={styles.neighbors}>
+      <button type="button" aria-label="Previous stop" title="Previous stop" onClick={() => skip(-1)} disabled={place.id === 0 && !moving}>
+        <ChevronLeft size={18} />
+      </button>
+      <button type="button" aria-label="Next stop" title="Next stop" onClick={() => skip(1)}>
+        <ChevronRight size={18} />
+      </button>
+    </div>}
     {status === "fallback" && <span className={styles.missing}>
       {film.places.some(p => p.point) ? "Map unavailable · Showing stops" : "No map matches · Showing stops"}
     </span>}
     <span className="visually-hidden" role="status" aria-live="polite">
-      {ended ? "Trip complete" : intro ? doc.title : chapter ? "Day " + (day + 1) : announcement}
+      {allDays ? doc.title + ", all days" : chapter ? "Day " + (day + 1) : announcement}
     </span>
-    <div className={styles.transport}>
-      <div className={styles.buttons}>
-        <button aria-label="Previous stop" title="Previous stop" onClick={() => skip(-1)}><SkipBack size={17} fill="currentColor" /></button>
-        <button className={styles.play} aria-label={action} title={action} onClick={toggle}>
-          {ended ? <RotateCcw size={21} /> : paused ? <Play size={20} fill="currentColor" /> : <Pause size={20} fill="currentColor" />}
-        </button>
-        <button aria-label="Next stop" title="Next stop" onClick={() => skip(1)}><SkipForward size={17} fill="currentColor" /></button>
+    <nav className={styles.dayNav} aria-label="Trip map">
+      <button type="button" className={styles.whole} aria-current={allDays ? "location" : undefined}
+        onClick={() => present(film.duration)}>All days</button>
+      <div className={styles.days}>
+        {film.chapters.map(p => <button key={p.day} aria-label={"Day " + (p.day + 1)}
+          title={formatDay(doc.days[p.day].date)}
+          ref={!allDays && p.day === day ? activeDay : undefined}
+          aria-current={!allDays && p.day === day ? "step" : undefined}
+          onClick={() => visit(p)}>Day {p.day + 1}</button>)}
       </div>
-      <div className={styles.progress}>
-        <div className={styles.days} aria-label="Trip days">
-          {film.chapters.map(p => <button key={p.day} aria-label={"Day " + (p.day + 1)}
-            ref={p.day === day ? activeDay : undefined} aria-current={p.day === day ? "step" : undefined}
-            onClick={() => present(p.arrival)}>Day {p.day + 1}</button>)}
-        </div>
-        <input type="range" aria-label="Trip progress" min={0} max={film.duration} step={1}
-          defaultValue={reduced ? film.chapters[0].arrival : 0} ref={slider}
-          aria-valuetext={announcement}
-          onKeyDown={seekKey} onChange={e => present(e.target.valueAsNumber)} />
-      </div>
-      <div className={styles.duration}><span ref={counter}>0:00</span> / {elapsed(film.duration)}</div>
-      <button className={styles.speed} aria-label={"Playback speed, " + speeds[speed] + "×"} title="Playback speed"
-        onClick={() => setSpeed(s => (s + 1) % speeds.length)}>{speeds[speed]}×</button>
-    </div>
+    </nav>
     <div className={styles.credit}>
       <span ref={credits} />
       {film.places.some(p => p.point && p.point[0] > 135.5 && p.point[0] < 136 && p.point[1] > 34.8 && p.point[1] < 35.3)
@@ -342,21 +330,18 @@ function StopCard({ place, date, moving, onSelect }: {
 }) {
   const { stop, leg, day } = place;
   const [label, Icon] = modes[leg?.mode ?? "walk"];
-  const distance = leg && (place.stay || place.fromStay || place.overnightTravel)
-    ? " · " + (leg.length < 1000 ? Math.round(leg.length) + " m" : Number((leg.length / 1000).toFixed(1)) + " km")
-    : "";
   return <button type="button" className={styles.card} data-night={place.stay && !moving || place.overnightTravel && moving}
     title="Show on itinerary" onClick={onSelect}>
     <span className={styles.detail}>
       {moving && leg ? <>
         <Icon size={16} />{place.overnightTravel ? "Overnight " + label.toLowerCase()
           : leg.mode ? (!place.explicitMode && !leg.illustration ? "Suggested " + label.toLowerCase() : label) : "Connection"}
-        {leg.illustration ? " · Illustrative" : stop.travel?.minutes ? " · " + stop.travel.minutes + " min" : distance} →
+        {leg.illustration ? " · Illustrative" : stop.travel?.minutes ? " · " + (stop.travel.source === "estimate" ? "~" : "") + stop.travel.minutes + " min" : ""} →
       </> : place.stay ? <><Moon size={16} /> Night {day + 1} <span>·</span> {formatDay(date)}</>
         : <>Day {day + 1} <span>·</span> {formatDay(date)} {stop.time && <><span>·</span> {stop.time}</>}</>}
     </span>
     <span className={styles.place}>{stop.name}<ArrowUpRight size={19} /></span>
-    {(stop.address || !place.point) && <span className={styles.address}>
+    {((stop.address && showAddress(stop.name, stop.address)) || !place.point) && <span className={styles.address}>
       {!place.point ? "Location unavailable" + (stop.address ? " · " : "") : ""}{stop.address}
     </span>}
     <span className="visually-hidden">Show on board</span>

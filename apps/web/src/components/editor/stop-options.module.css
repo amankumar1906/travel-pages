@@ -30,7 +30,8 @@
   background: var(--accent-soft);
 }
 @media (hover: hover) and (pointer: fine) {
-  .row:not(:hover, :focus-within, [data-lifted]) [data-handle] { opacity: 0; }
+  .row:not(:hover, :focus-within, [data-lifted]) :is([data-handle], .trigger:not([aria-expanded="true"])) { opacity: 0; }
+  .trigger { transition: opacity .14s ease; }
 }
 @media (min-width: 981px) and (max-height: 850px) {
   .row { --tool-top: .16rem; }

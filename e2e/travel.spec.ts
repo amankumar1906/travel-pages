@@ -36,6 +36,9 @@ test("saves a manual leg on its destination, reopens it and clears it", async ({
   expect((await storedTrip(page)).days[0].activities).toEqual([
     coffee, { ...lunch, travel: { mode: "bike", minutes: 17, km: 3.2, source: "manual" } },
   ]);
+  const link = day(page, 1).getByRole("button", { name: "Edit travel from Coffee to Lunch" });
+  await expect(link).toHaveText("17 min");
+  await expect(link).toHaveAccessibleDescription(/Bike.*17 min.*3.2 km.*Manual/);
   const edit = await showTravel(page, "Edit");
   await expect(edit.getByLabel("Minutes")).toHaveValue("17");
   await expect(edit.getByLabel("Distance (km)")).toHaveValue("3.2");
@@ -157,6 +160,13 @@ test("estimates with only the two places and mode, then waits for confirmation",
   await andSaved(page, () => confirmed.getByRole("button", { name: "Save", exact: true }).click());
   expect(requests).toEqual([expected, expected]);
   expect((await storedTrip(page)).days[0].activities).toEqual([coffee, { ...lunch, travel }]);
+  const link = day(page, 1).getByRole("button", { name: "Edit travel from Coffee to Lunch" });
+  await expect(link).toHaveText("~24 min");
+  await expect(link).toHaveAccessibleDescription(/Transit.*24 min.*4.6 km.*Estimate/);
+  await expect(link).toHaveAttribute("title", /Transit.*24 min.*Estimate/);
+  const reopened = await showTravel(page, "Edit");
+  await expect(reopened.getByRole("status")).toHaveText("Estimate");
+  await expect(reopened.getByLabel("Distance (km)")).toHaveValue("4.6");
 });
 
 test("dragging clears only broken connections and Undo restores the original travel details", async ({ page }) => {

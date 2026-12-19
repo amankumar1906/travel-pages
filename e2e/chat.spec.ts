@@ -72,7 +72,7 @@ function controls(page: Page) {
   return { open, close, dialog, composer, send, approve, discard, openReview, review, closeReview, runReview };
 }
 
-async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip[] = []) {
+async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip[] = [], itinerary: object = trip) {
   const chats: ChatRequest[] = [];
   const reviews: unknown[] = [];
   const writes: string[] = [];
@@ -103,7 +103,7 @@ async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip
   }
 
   await observe(page);
-  await importTrip(page, JSON.stringify(trip));
+  await importTrip(page, JSON.stringify(itinerary));
   const ui = controls(page);
   await expect(ui.open).toBeVisible();
   await expect(ui.openReview).toBeVisible();
@@ -149,6 +149,30 @@ test("discarding a review item clears just its flag and stays discarded after re
   expect(await storedTrip(page)).toEqual(trip);
 });
 
+test("a detour previews both walks through the replacement before approval", async ({ page }) => {
+  const change = { ...base, kind: "replace", time: "10:30", name: "Cat Street", address: "Jingumae, Tokyo" };
+  const walk = { travel: { mode: "walk", minutes: 12, source: "estimate" } };
+  const day = { date: "2027-04-07", activities: [
+    { name: "Breakfast", address: "Harajuku", time: "09:30", notes: "Private" },
+    { name: "Takeshita Street", time: "10:30", ...walk },
+    { name: "Omotesando", time: "11:30", ...walk },
+  ] };
+  const original = { ...trip, days: [day] };
+  const chat = await prepareTrip(page, [{ answer: "Detour", change }], [], original);
+  await chat.open.click();
+  await chat.send("Suppose Takeshita Street is closed. Propose a nearby replacement.");
+  const link = chat.dialog.getByRole("link", { name: "Check route on Google Maps" });
+  const url = new URL((await link.getAttribute("href"))!);
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    api: "1", origin: "Breakfast, Harajuku", waypoints: "Cat Street, Jingumae, Tokyo",
+    destination: "Omotesando", travelmode: "walking",
+  });
+  await expect(chat.dialog).toContainText("Keeps the 10:30 start time");
+  expect(await storedTrip(page)).toEqual(original);
+  await saved(page, "POST", () => chat.discard.click());
+  expect(await storedTrip(page)).toEqual(original);
+});
+
 test("another browser can discard and approve shared replacements without repeating the AI review", async ({ page, browser }) => {
   const first = { ...base, kind: "replace", name: "River Cafe", address: "South Bank" };
   const second = { ...first, name: "Orchard Cafe", address: "North Street" };
@@ -163,6 +187,7 @@ test("another browser can discard and approve shared replacements without repeat
   await chat.send(question);
   await expect(chat.approve).toBeVisible();
   await expect(chat.dialog).toContainText("River Cafe");
+  await expect(chat.dialog.getByRole("link", { name: "Check place on Google Maps" })).toBeVisible();
   expect(await storedTrip(page)).toEqual(trip);
 
   // A new browser context shares neither local storage nor cookies with the original.

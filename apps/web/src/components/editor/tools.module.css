@@ -19,20 +19,97 @@
 .spin { animation: rotate 1.4s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 .failure { position: absolute; top: 105%; right: 0; padding: .8rem 1rem; border-radius: .7rem; color: var(--danger); background: var(--danger-soft); border: none; cursor: pointer; }
-@media(max-width: 850px) {
-  .tools { gap: .7rem; }
-  .buttons { padding-right: .7rem; }
-  .buttons button { padding-inline: .5rem; }
+/* Size for the space beside a docked review or chat as well as the full board. */
+.entrances, .review, .launcher { display: flex; align-items: center; }
+.entrances { gap: .6rem; }
+.review, .launcher {
+  position: relative;
+  justify-content: center;
+  white-space: nowrap;
+  min-height: 44px;
+  gap: .48rem;
+  font-weight: 580;
+  font-size: .92rem;
+  letter-spacing: -.018em;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background .2s, border-color .2s;
 }
-@media(max-width: 725px) {
-  .buttons { gap: .1rem; padding: 0; border: none; }
+.review {
+  padding: 0 .7rem;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+}
+.review:hover, .review[aria-expanded="true"] { background: var(--accent-soft); color: var(--ink); }
+.badge {
+  border-radius: 1rem;
+  background: #f9eae2;
+  color: #913919;
+  padding: .06rem .43rem;
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+.launcher {
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 999px;
+  border: 1px solid #e5dcd3;
+  padding: 0 .85rem 0 .35rem;
+  font-weight: 620;
+}
+.launcher:hover, .launcher[aria-expanded="true"] { background: #fff8f3; border-color: #e6bfa9; }
+.launcher .mark { width: 30px; height: 30px; transition: transform .24s ease; }
+.launcher:hover .mark { transform: rotate(12deg); }
+.pending {
+  position: absolute;
+  top: -.05rem;
+  right: .15rem;
+  border-radius: 100%;
+  border: 2px solid white;
+  background: #bb4b26;
+  width: 13px;
+  height: 13px;
+}
+@container itinerary-bar (max-width: 64rem) {
+  .tools { gap: .65rem; }
+  .buttons { padding-right: .55rem; }
+  .buttons button, .review { padding-inline: .5rem; }
+  .entrances { gap: .35rem; }
+}
+@container itinerary-bar (max-width: 59rem) {
+  .buttons { padding: 0; border: none; }
   .buttons button { width: 42px; height: 44px; justify-content: center; }
   .buttons button svg { width: 20px; height: 20px; }
   .buttons button span { display: none; }
   .tools { gap: .3rem; }
 }
-@media(max-width: 370px) {
-  .buttons button { width: 36px; padding-inline: .3rem; }
+@container itinerary-bar (max-width: 52rem) {
+  .launcher { padding: 0; border: none; width: 44px; }
+  .botLabel { display: none; }
+  .badge {
+    position: absolute;
+    top: .1rem;
+    left: 1.2rem;
+    color: white;
+    background: #a84422;
+    padding: 0;
+    font-size: 0;
+    width: 9px;
+    height: 9px;
+    border: 1px solid white;
+  }
+}
+@container itinerary-bar (max-width: 27rem) {
+  .review { gap: .3rem; font-size: .86rem; padding-inline: .4rem; }
+  .reviewSuffix { display: none; }
+  .entrances { gap: 0; }
+}
+@container itinerary-bar (max-width: 21rem) {
+  .buttons button, .launcher { width: 38px; }
+  .tools { gap: .18rem; }
+  .review > svg { display: none; }
+  .badge { left: auto; right: 0; }
 }
 
 .panel {
@@ -85,49 +162,6 @@
   .inside h2 { font-size: 2rem; }
 }
 
-.breakdown { margin-block: .2rem 1rem; }
-.breakdown h3 { margin-bottom: .7rem; }
-.breakdown div { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; border-top: 1px solid var(--rule); padding: .84rem 0; font-size: .92rem; font-weight: 560; }
-.breakdown small { margin-left: .25rem; color: var(--muted); font-size: .81rem; font-weight: 425; }
-.breakdown div span + span { font-variant-numeric: tabular-nums; font-weight: 465; color: var(--ink-soft); }
-
-/* The review is the last step on the itinerary, under the day columns. */
-.dock {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .88rem;
-  width: fit-content;
-  max-width: 100%;
-  margin: .25rem auto 0;
-}
-.dock::before, .dock::after {
-  content: "";
-  width: clamp(2rem, 6vw, 6rem);
-  border-top: 1px solid var(--rule);
-}
-.dock button {
-  background: var(--ink);
-  color: white;
-  border-radius: 30px;
-  border: 1px solid #171717;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .55rem;
-  min-height: 46px;
-  padding: .72rem 1.3rem;
-  font-weight: 560;
-  font-size: .94rem;
-  cursor: pointer;
-  letter-spacing: -.018em;
-  box-shadow: 0 3px 7px #30251815, 0 7px 24px #30251814, 0 0 0 3px #ffffffbc;
-  transition: background .16s, transform .16s;
-}
-.dock button:hover { background: #373632; transform: translateY(-2px); }
-.dock button span { font-size: .76rem; padding: .08rem .4rem; background: #ffffff2e; border-radius: 1rem; }
-.dock button[aria-expanded="true"] { background: var(--paper); color: var(--ink); border-color: var(--rule-strong); box-shadow: none; }
 .decisions, .byline, .receipt, .focus, .identity, .reviewUndo, .sendRow, .attachment {
   display: flex;
   align-items: center;
@@ -193,42 +227,7 @@
 .reference { white-space: pre-line; }
 .panel .verify { color: #804326; font-size: .86rem; display: inline-flex; gap: .3rem; align-items: center; margin-block: .25rem; text-underline-offset: 3px; }
 
-/* Two entrances. Feedback follows the itinerary. Travelbot stays in reach. */
-.launcher {
-  position: fixed;
-  z-index: 8;
-  right: clamp(1rem, 2vw, 2.4rem);
-  bottom: calc(1.18rem + env(safe-area-inset-bottom));
-  display: flex;
-  align-items: center;
-  gap: .6rem;
-  min-height: 50px;
-  padding: .4rem 1.12rem .4rem .43rem;
-  font-size: .98rem;
-  font-weight: 620;
-  letter-spacing: -.03em;
-  border-radius: 999px;
-  background: var(--paper);
-  border: 1px solid #e5dcd3;
-  box-shadow: 0 2px 5px #2d21120a, 0 5px 20px #3b281a20;
-  cursor: pointer;
-  transition: box-shadow .2s ease, transform .2s ease;
-}
-.launcher[aria-expanded="true"] { opacity: 0; pointer-events: none; }
-.launcher:hover { transform: translateY(-2px); box-shadow: 0 4px 9px #2d211213, 0 7px 20px #3b281a20; }
-.launcher span {
-  position: absolute;
-  top: -.05rem;
-  right: .15rem;
-  border-radius: 100%;
-  border: 2px solid white;
-  background: #bb4b26;
-  width: 13px;
-  height: 13px;
-}
 .mark { color: #b84c28; width: 34px; height: 34px; }
-.launcher .mark { transition: transform .24s ease; }
-.launcher:hover .mark { transform: rotate(12deg); }
 .identity { gap: .78rem; }
 .identity .mark { width: 43px; height: 43px; }
 .identity .subtitle { font-size: .79rem; line-height: 1.35; margin-top: .2rem; }
@@ -313,37 +312,10 @@
 .attachment span { width: 2.1rem; height: 2.1rem; border-radius: .35rem; background-size: cover; }
 .attachment button { width: 1.9rem; height: 1.9rem; margin-left: auto; }
 .proposal h3 + .hint { margin-top: .25rem; }
-@media (min-width: 1220px) {
-  .launcher[data-reviewing] { right: calc(var(--chat-width) + 1rem); }
-}
 @media (max-width: 660px) {
-  .entrances {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .45rem;
-    position: sticky;
-    bottom: 0;
-    z-index: 6;
-    margin-inline: -1rem;
-    border-top: 1px solid var(--rule);
-    padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom));
-    background: #fffffff5;
-    backdrop-filter: blur(14px);
-  }
-  .dock { margin: 0; }
-  .dock button, .launcher { white-space: nowrap; }
-  .launcher { position: relative; inset: auto; }
-  .dock::before, .dock::after { display: none; }
-  .dock button { padding-inline: 1rem; min-height: 48px; }
-  .launcher { min-height: 48px; padding-right: .9rem; }
-  .launcher .mark { width: 32px; height: 32px; }
   .panel footer { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 360px) {
-  .dock button { font-size: .875rem; gap: .35rem; padding-inline: .72rem; }
-  .launcher { font-size: .875rem; gap: .35rem; padding-right: .72rem; }
-  .entrances { padding-inline: .6rem; }
   .identity { gap: .4rem; }
   .identity .mark { width: 34px; height: 34px; }
   .identity .subtitle { font-size: .72rem; }

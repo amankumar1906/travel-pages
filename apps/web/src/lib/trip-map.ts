@@ -31,7 +31,15 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const { scene: { kind, place }, head, progress: t } = frame;
-  if (kind === "intro" && t < .77) return;
+  const opening = kind === "intro" || kind === "overview";
+  const overview = opening || kind === "outro";
+  if (opening) {
+    ctx.globalAlpha = kind === "intro" ? smooth((t - .73) / .25) : 1 - smooth((t - .43) / .22);
+    if (!ctx.globalAlpha) {
+      ctx.globalAlpha = 1;
+      return;
+    }
+  }
   const { night, dawn, warmth } = illumination(frame);
   if (warmth > 0) {
     const haze = ctx.createRadialGradient(w * (dawn ? .84 : .16), 0, 0,
@@ -60,13 +68,12 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
 
   const trace = (p: Place) => {
     const { leg } = p;
-    if (!leg || p.id > place.id) return;
+    if (!leg || (!overview && p.id > place.id)) return;
     if (kind === "chapter" && p === place && place.fromStay) return;
     const moving = p === place && kind === "move" && !!head;
     const count = moving ? frame.segment : leg.points.length;
     const current = p.day === place.day && kind !== "chapter";
-    const overview = kind === "outro";
-    if (!current && map.getZoom() > 15) return;
+    if (!overview && !current && map.getZoom() > 15) return;
     const width = current ? (overview ? 3.8 : 5.5) : overview ? 3.8 : 3;
     ctx.beginPath();
     let prev: Pixel | undefined;
@@ -97,7 +104,7 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   };
   for (const p of film.places) trace(p);
 
-  const end = kind === "outro";
+  const end = overview;
   for (const p of film.places) {
     if (!p.point || (!end && (p.id > place.id || p.day !== place.day || kind === "chapter"))) continue;
     if (p === place && !end && kind !== "move") continue;
@@ -107,6 +114,7 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
     dot(pos, end ? 4 : 4.5, p === place && !end ? "#1a2840" : blue);
   }
 
+  ctx.globalAlpha = 1;
   if (!head || end || kind === "chapter") return;
   const pos = project(head);
   if (!pos) {
@@ -129,11 +137,8 @@ function draw(map: MapLibre, surface: Surface, film: Film, frame: FilmFrame) {
   }
 
   // A small departure pin grows out of the arrival point.
-  const size = kind === "intro" ? smooth((t - .77) / .23) : 1;
-  if (size <= 0) return;
   ctx.save();
   ctx.translate(pos.x, pos.y);
-  ctx.scale(size, size);
   const pulse = kind === "stop" ? t : 0;
   if (place.stay && kind === "stop") {
     // A softly backlit crescent rises from the hotel. Draw it in screen

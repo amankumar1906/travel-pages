@@ -3,6 +3,7 @@ import { isIsoDate, LIMITS, TRAVEL_MODES, travelSchema, type Travel } from "@iti
 import { routeTravel, tripWeather } from "./azure-maps";
 import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
+import { countStops, TOOL_LIMITS } from "./trip-tool-limits";
 
 const location = z.strictObject({
   name: z.string().trim().min(1).max(LIMITS.name),
@@ -14,8 +15,8 @@ const stop = location.extend({
 });
 const days = z.array(z.strictObject({
   date: z.string().refine(isIsoDate),
-  stops: z.array(stop).max(60),
-})).min(1).max(31).refine(list => list.reduce((count, day) => count + day.stops.length, 0) <= 60);
+  stops: z.array(stop).max(TOOL_LIMITS.stops),
+})).min(1).max(TOOL_LIMITS.days).refine(list => countStops(list) <= TOOL_LIMITS.stops);
 const review = z.strictObject({ task: z.literal("review"), days })
   .refine(input => input.days.some(day => day.stops.length > 0));
 

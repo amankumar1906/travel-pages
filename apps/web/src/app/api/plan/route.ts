@@ -1,12 +1,15 @@
 import { z } from "zod";
+import { MAX_DRAFT_DAYS } from "@itinerary/schema";
 import { briefInput, draftInput } from "@/lib/draft";
 import { prepareBrief, streamDraft } from "@/lib/draft-service";
 import { streamChat } from "@/lib/chat-service";
 import { MAX_CHAT_IMAGE_CHARS } from "@/lib/chat";
 import { buildPlan, PlanningError, planRequest } from "@/lib/plan-service";
+import { countStops, TOOL_LIMITS, tripCapacity } from "@/lib/trip-tool-limits";
 
 const plannerInput = z.union([planRequest, briefInput, draftInput]);
-const maxTextBytes = 28_000;
+const maxTextBytes = TOOL_LIMITS.planBytes;
+const tooLarge = Symbol();
 const maxBytes = maxTextBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
 const noStore = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers: noStore });
@@ -35,7 +38,8 @@ function admit(request: Request) {
 }
 
 async function readBody(request: Request) {
-  if (!request.body || Number(request.headers.get("content-length")) > maxBytes) return null;
+  if (!request.body) return null;
+  if (Number(request.headers.get("content-length")) > maxBytes) return tooLarge;
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "";
@@ -45,7 +49,7 @@ async function readBody(request: Request) {
     if (done) break;
     if (offset + value.length > maxBytes) {
       await reader.cancel();
-      return null;
+      return tooLarge;
     }
     text += decoder.decode(value, { stream: true });
     offset += value.length;
@@ -54,11 +58,11 @@ async function readBody(request: Request) {
   // Keep the original 28 kB wire limit for the plan, history and message.
   // Only the single validated chat attachment has its own budget.
   if (offset > maxTextBytes) {
-    if (data?.task !== "chat") return null;
+    if (data?.task !== "chat") return tooLarge;
     const key = typeof data.image === "string" ? "image" : "bookingText";
-    if (typeof data[key] !== "string") return null;
+    if (typeof data[key] !== "string") return tooLarge;
     const extra = Buffer.byteLength(JSON.stringify({ [key]: data[key] })) - 1; // comma in place of braces
-    if (offset - extra > maxTextBytes) return null;
+    if (offset - extra > maxTextBytes) return tooLarge;
   }
   return data;
 }
@@ -70,8 +74,23 @@ export async function POST(request: Request) {
     return fail("Open Travel Pages to use the planner.", 403);
   }
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail("Send JSON.", 415);
-  const data = plannerInput.safeParse(await readBody(request).catch(() => null));
-  if (!data.success) return fail("Check the message and itinerary. New AI plans support up to 14 days. Existing trip tools support up to 60 stops across 31 days.", 400);
+  const body = await readBody(request).catch(() => null);
+  if (body === tooLarge) return fail("The request is too large. Shorten long addresses or messages, or use a smaller attachment.", 400);
+  const data = plannerInput.safeParse(body);
+  if (!data.success) {
+    if (body?.task === "chat" || body?.task === "review") {
+      const { days } = body;
+      if (Array.isArray(days) && days.every(day => Array.isArray(day?.stops))) {
+        const stops = countStops(days);
+        if (days.length > TOOL_LIMITS.days || stops > TOOL_LIMITS.stops) {
+          return fail(`This trip has ${stops} stops over ${days.length} ${days.length === 1 ? "day" : "days"}. Travelbot and AI review support ${tripCapacity}.`, 400);
+        }
+      }
+      return fail("Check the trip dates, stops and message, then try again.", 400);
+    }
+    if (body?.task === "estimate") return fail("Check both stops and the travel mode.", 400);
+    return fail(`Check your trip details. New AI plans support up to ${MAX_DRAFT_DAYS} days.`, 400);
+  }
   if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);

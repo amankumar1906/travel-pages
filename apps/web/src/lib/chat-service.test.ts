@@ -70,6 +70,40 @@ function post(body: string) {
   }));
 }
 
+it("keeps the final stop available to review and focused chat on a dense ten-day trip", async () => {
+  const days = Array.from({ length: 10 }, (_, d) => ({
+    date: "2027-05-" + String(d + 1).padStart(2, "0"),
+    stops: Array.from({ length: d % 2 ? 9 : 8 }, (_, i) => ({ name: "Visit " + d + "-" + i })),
+  }));
+  const context = { day: 9, stop: 8 };
+  const tip = { ...context, kind: "tip", to: 0, title: "Book ahead", reason: "Limited seating", name: "", address: "" };
+  vi.mocked(tripWeather).mockResolvedValueOnce([]);
+  mock.mockResolvedValueOnce(Response.json({
+    status: "completed", output: [{ type: "message",
+      content: [{ type: "output_text", text: JSON.stringify({ suggestions: [tip] }) }] }],
+  }));
+  const review = await post(JSON.stringify({ task: "review", days }));
+  expect(await review.json()).toMatchObject({ suggestions: [tip] });
+  expect(JSON.parse(JSON.parse(String(mock.mock.calls[0][1]?.body)).input)).toEqual({ days });
+
+  mock.mockResolvedValueOnce(new Response(new Blob([encode(delta("Last stop")), encode(complete())])));
+  const chat = await post(JSON.stringify({ ...input, days, context }));
+  expect(await chat.text()).toContain("Last stop");
+  const payload = JSON.parse(String(mock.mock.calls[1][1]?.body));
+  expect(JSON.parse(payload.input[0].content)).toMatchObject({ days, context });
+});
+
+it("rejects oversized itineraries before contacting the planner", async () => {
+  const days = [{ date: "2027-05-01", stops: Array(101).fill({ name: "Visit" }) }];
+  const response = await post(JSON.stringify({ task: "review", days }));
+  expect(response.status).toBe(400);
+  const { error } = await response.json();
+  expect(error).toContain("101 stops");
+  expect(error).toContain("100 stops");
+  expect(error).not.toContain("New AI plans");
+  expect(mock).not.toHaveBeenCalled();
+});
+
 it("accepts one inline booking source only for chat and rejects malformed or oversized attachments", () => {
   const image = jpeg(100);
   const bookingText = "旅".repeat(MAX_BOOKING_TEXT_CHARS);
@@ -89,7 +123,9 @@ it("bounds streamed bytes and preserves the 28 kB text limit independently from 
   const trip = JSON.stringify(booking);
   const oversized = " ".repeat(28_001 - Buffer.byteLength(trip));
   for (const extra of [{}, { image: jpeg(80_000) }, { bookingText: "旅".repeat(MAX_BOOKING_TEXT_CHARS) }]) {
-    expect((await post(oversized + JSON.stringify({ ...booking, ...extra }))).status).toBe(400);
+    const response = await post(oversized + JSON.stringify({ ...booking, ...extra }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("too large");
   }
   expect((await post(JSON.stringify({ ...booking, image: jpeg(MAX_CHAT_IMAGE_CHARS) }))).status).toBe(400);
   expect(mock).not.toHaveBeenCalled();

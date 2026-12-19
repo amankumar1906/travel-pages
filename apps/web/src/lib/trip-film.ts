@@ -24,7 +24,7 @@ export type Place = {
   arrival: number;
 };
 export type Scene = {
-  kind: "intro" | "stop" | "move" | "chapter" | "outro";
+  kind: "intro" | "overview" | "stop" | "move" | "chapter" | "outro";
   place: Place;
   start: number;
   duration: number;
@@ -41,7 +41,7 @@ export type FilmFrame = {
 const rad = Math.PI / 180;
 export const clamp = (x: number, low = 0, high = 1) => Math.max(low, Math.min(x, high));
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
-/** Entirely a function of the slider, including a paused or reversed seek. */
+/** A frame depends only on the trip and elapsed time, even when jumping between days. */
 export function illumination({ scene, progress }: FilmFrame) {
   const { light } = scene;
   if (!light) return { night: 0, warmth: 0, dawn: false };
@@ -117,8 +117,10 @@ export function buildFilm(doc: Doc, data: PlayTrip): Film {
         if (plan?.kind === "stay") place.fromStay = true;
         if (plan?.kind === "transit") place.overnightTravel = true;
       }
-      if (!prev) add("intro", place, 4600);
-      else if (nextDay && !place.overnightTravel) {
+      if (!prev) {
+        add("intro", place, 3900);
+        add("overview", place, 3450);
+      } else if (nextDay && !place.overnightTravel) {
         add("chapter", place, prev.stay ? 3650 : 4450, prev.stay ? "dawn" : "overnight");
       }
       if (place.leg) {

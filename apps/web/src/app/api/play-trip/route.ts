@@ -1,6 +1,7 @@
 import { LIMITS, overnightSchema, TRAVEL_MODES } from "@itinerary/schema";
 import { z } from "zod";
 import { playTrip } from "@/lib/play-trip-service";
+import { countStops, TOOL_LIMITS, tripCapacity } from "@/lib/trip-tool-limits";
 
 const stop = z.strictObject({
   name: z.string().trim().min(1).max(LIMITS.name),
@@ -9,13 +10,14 @@ const stop = z.strictObject({
 });
 const itinerary = z.strictObject({
   days: z.array(z.strictObject({
-    stops: z.array(stop).max(60), overnight: overnightSchema.optional(),
-  })).min(1).max(31),
+    stops: z.array(stop).max(TOOL_LIMITS.stops), overnight: overnightSchema.optional(),
+  })).min(1).max(TOOL_LIMITS.days),
 });
-const maxBytes = 100_000;
+const maxBytes = TOOL_LIMITS.mapBytes;
 const headers = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers });
-const limits = "Play trip supports up to 60 stops across 31 days.";
+const limits = "Play trip supports " + tripCapacity + ".";
+const tooLarge = Symbol();
 
 // Anonymous endpoint. Budget by stop count, across all clients as well as per IP.
 // One stop can cost two geocodes, one POI search and one road lookup.
@@ -42,7 +44,8 @@ function admit(request: Request, stops: number) {
 }
 
 async function readBody(request: Request) {
-  if (!request.body || Number(request.headers.get("content-length")) > maxBytes) return null;
+  if (!request.body) return null;
+  if (Number(request.headers.get("content-length")) > maxBytes) return tooLarge;
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "";
@@ -53,7 +56,7 @@ async function readBody(request: Request) {
     bytes += value.length;
     if (bytes > maxBytes) {
       await reader.cancel();
-      return null;
+      return tooLarge;
     }
     text += decoder.decode(value, { stream: true });
   }
@@ -69,10 +72,12 @@ export async function POST(request: Request) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return fail("Send JSON.", 415);
   }
-  const data = itinerary.safeParse(await readBody(request).catch(() => null));
+  const body = await readBody(request).catch(() => null);
+  if (body === tooLarge) return fail("The map request is too large. Shorten long place names or addresses.", 400);
+  const data = itinerary.safeParse(body);
   if (!data.success) return fail("Check your itinerary. " + limits, 400);
-  const count = data.data.days.reduce((sum, d) => sum + d.stops.length, 0);
-  if (count > 60) return fail(limits, 400);
+  const count = countStops(data.data.days);
+  if (count > TOOL_LIMITS.stops) return fail(limits, 400);
   const nights = data.data.days.filter(day => day.overnight).length;
   if (!admit(request, count + nights)) return fail("Playback limit reached. Please try again later.", 429);
   try {

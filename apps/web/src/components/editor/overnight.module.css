@@ -21,22 +21,28 @@
 }
 .row[data-planned] {
   justify-content: flex-start;
-  padding-inline: .9rem;
-  margin-top: .6rem;
   text-align: left;
   font-size: .91rem;
   font-weight: 570;
-  background: var(--tint);
+  background: transparent;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  padding: .8rem .45rem;
+  margin-top: 1rem;
   color: var(--ink-soft);
 }
 .row[data-planned] span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
+.row[data-planned] svg { flex: none; }
 .row[data-planned] svg:last-child { color: var(--muted); margin-left: auto; }
+@media (hover: hover) and (pointer: fine) {
+  .row[data-planned]:not(:hover, :focus-visible) svg:last-child { opacity: 0; }
+}
 .row:is(:hover, :focus-visible) { background: var(--accent-soft); color: var(--ink); }
-.row[data-planned]:hover { background: var(--rule); }
+.row[data-planned]:hover { background: var(--tint); }
 .row[data-changed] { animation: point 2.6s ease-out; }
 @keyframes point {
   0%, 45% { box-shadow: inset 0 0 0 1px #b67044, 0 0 0 3px #e0ab7438; background: #fff9f2; }

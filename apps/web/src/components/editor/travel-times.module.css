@@ -1,0 +1,80 @@
+.section {
+  border-top: 1px solid var(--rule);
+  padding-block: 1rem 1.2rem;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  margin-bottom: .7rem;
+}
+.heading span, .section p { color: var(--muted); font-size: .87rem; }
+.day { position: relative; }
+.day select {
+  appearance: none;
+  border: none;
+  background: var(--accent-soft);
+  border-radius: 10px;
+  min-height: 38px;
+  color: var(--ink-soft);
+  padding: .4rem 1.9rem .4rem .75rem;
+  font-weight: 550;
+  font-size: .84rem;
+  cursor: pointer;
+}
+.day svg {
+  position: absolute;
+  top: 50%;
+  right: .6rem;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.toggle {
+  border: 1px solid var(--rule);
+  border-radius: .88rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .25rem .6rem;
+  color: var(--muted);
+  background: var(--paper);
+  width: 100%;
+  text-align: left;
+  padding: .9rem 1rem;
+  cursor: pointer;
+  font-size: .86rem;
+  line-height: 1.45;
+}
+.total { font-variant-numeric: tabular-nums; }
+.total strong { font-size: 1rem; color: var(--ink); font-weight: 610; }
+.toggle svg { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+.toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.toggle:hover { border-color: var(--rule-strong); }
+.ends {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.journeys { list-style: none; margin: .3rem 0 0; padding: 0; }
+.journeys li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: .4rem;
+  align-items: center;
+  padding: .82rem .25rem;
+  color: var(--muted);
+  font-size: .83rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.journeys li + li { border-top: 1px solid var(--rule); }
+.journeys li > span:first-child { margin-right: .5rem; color: var(--ink-soft); font-size: .92rem; }
+.journeys li > span:last-child { white-space: nowrap; }
+@media (max-width: 360px) {
+  .day select { padding-left: .55rem; font-size: .8rem; }
+  .toggle { padding: .72rem .78rem; }
+}

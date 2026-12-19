@@ -9,6 +9,7 @@ import { looksLikeBooking, screenshot } from "@/lib/booking";
 import { previewChange } from "@/lib/change-preview";
 import { type Doc } from "@/lib/editor";
 import type { Discussion } from "./useDiscussion";
+import { directions } from "./TravelLeg";
 import { AirMail, BotMark as PaperPlane } from "../TravelbotArt";
 import styles from "./tools.module.css";
 
@@ -20,7 +21,7 @@ export function BotMark() {
 
 function Welcome({ chat, suggest }: { chat: Discussion; suggest: (value: string) => void }) {
   const choices = chat.selected ? [
-    [Route, "Find an alternative", "Suggest a nearby alternative to this stop."],
+    [Route, "Find an alternative", "Propose a nearby replacement that fits the route and keeps this time slot."],
     [CalendarClock, "Find a better time", "When would this stop fit best?"],
     [Utensils, "Find food nearby", "Where should we eat near this stop?"],
   ] as const : [
@@ -207,6 +208,11 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
   const neighbour = kind === "add" && stops && (index > 0 ? "After " + stops[index - 1].name
     : stops[1] && "Before " + stops[1].name);
   const place = [change.name || target, change.address ?? current?.address].filter(Boolean).join(", ");
+  // A single directions link can represent both legs only for a consistent mode.
+  const mode = current?.travel?.mode;
+  const route = kind === "replace" && stops && index > 0 && index === stop &&
+    (mode === "walk" || mode === "drive" || mode === "bike") && doc.days[day].stops[stop + 1]?.travel?.mode === mode
+    ? directions(stops[index - 1], stops[index + 1], mode, stops[index]) : null;
   const title = { add: "Add a stop", update: "Update", move: "Move", replace: "Replace", remove: "Remove" }[kind];
   return <article className={styles.proposal}>
     <p className={styles.kicker}>Day {day + 1} · {doc.days[day] && formatDay(doc.days[day].date)}</p>
@@ -224,10 +230,11 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
         </div>)}
       </dl>
       {(kind === "replace" || kind === "add" || change.address) && (
-        <a className={styles.verify} href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place)}
-          target="_blank" rel="noreferrer">Check place on Google Maps <ArrowUpRight size={14} /></a>
+        <a className={styles.verify} href={route || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place)}
+          target="_blank" rel="noreferrer">Check {route ? "route" : "place"} on Google Maps <ArrowUpRight size={14} /></a>
       )}
-      {kind === "replace" && change.time === null && current?.time && <p className={styles.hint}>Keeps the {current.time} start time.</p>}
+      {kind === "replace" && current?.time && (change.time === null || change.time === current.time) &&
+        <p className={styles.hint}>Keeps the {current.time} start time.</p>}
       {preview.clearedLegs > 0 && <p className={styles.hint}>Resets {preview.clearedLegs === 1 ? "one travel connection" : preview.clearedLegs + " travel connections"}.</p>}
     </> : <p>This suggestion no longer fits the itinerary.</p>}
     <div className={styles.decisions}>

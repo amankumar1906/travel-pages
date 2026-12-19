@@ -90,13 +90,13 @@ export function DaySection({
           </ol>
         )}
 
+        {overnight}
         <AddStop
           dayLabel={dayLabel} anchor={"day-" + index}
           wantsFocus={focus?.kind === "add" && focus.day === index}
           onFocused={onFocused}
           onAdd={onAdd}
         />
-        {overnight}
       </section>
     </li>
   );

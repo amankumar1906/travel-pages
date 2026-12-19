@@ -205,23 +205,29 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
 
   return (
     <EditorFrame status={
-      <EditorTools doc={doc} busy={busy}>{status}</EditorTools>
+      <EditorTools doc={doc} busy={busy}>
+        {status}
+        <ReviewDock doc={doc} chat={discussion} busy={busy} />
+      </EditorTools>
     } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
       <header className={styles.cover} data-live="cover" data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
-        {doc.days.some(day => day.stops.length > 0) && (
-          <button type="button" aria-haspopup="dialog" className={styles.launchTrip}
-            onClick={event => {
-              // WebKit doesn't focus a tapped button. Give the dialog a return target.
-              event.currentTarget.focus({ preventScroll: true });
-              setPlayback({ doc, bounds: event.currentTarget.parentElement!.getBoundingClientRect() });
-            }}>
-            <Play size={14} fill="currentColor" /> Play trip
+        <div className={styles.coverActions}>
+          {doc.days.some(day => day.stops.length > 0) && (
+            <button type="button" aria-haspopup="dialog" className={styles.launchTrip}
+              onClick={event => {
+                // WebKit doesn't focus a tapped button. Give the dialog a return target.
+                event.currentTarget.focus({ preventScroll: true });
+                setPlayback({ doc, bounds: event.currentTarget.closest("header")!.getBoundingClientRect() });
+              }}>
+              <Play size={14} fill="currentColor" /> Play trip
+            </button>
+          )}
+          <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}
+            aria-label="Change cover" title="Change cover">
+            <ImageIcon size={17} />
           </button>
-        )}
-        <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}>
-          <ImageIcon size={16} /><span>Change cover</span>
-        </button>
+        </div>
         <div className={styles.titleBlock}>
           <h1 className="visually-hidden">{doc.title.trim()}</h1>
           <AutoTextarea
@@ -293,7 +299,6 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
           />
         ))}
       </Board>
-      <ReviewDock doc={doc} chat={discussion} />
       {playback && <PlayTrip {...playback} cover={cover} onExit={key => {
         setPlayback(undefined);
         if (key && findStop(doc, key)) {

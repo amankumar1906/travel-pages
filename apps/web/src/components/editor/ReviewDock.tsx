@@ -1,37 +1,39 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CloudSun, Compass, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, Compass, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
 import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
 import { previewMove, type Finding } from "@/lib/planner";
 import type { Discussion } from "./useDiscussion";
 import { BotMark, Travelbot } from "./Travelbot";
+import { travelDuration, TravelTime } from "./TravelLeg";
 import styles from "./tools.module.css";
 import gaps from "./connections.module.css";
+import times from "./travel-times.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
 
-export function ReviewDock({ doc, chat }: Props) {
+export function ReviewDock({ doc, chat, busy }: Props & { busy?: boolean }) {
   const mode = chat.panel?.mode;
   // Only an apparent transfer merits a badge. Routine details stay in the drawer.
   const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight" && g.transfer).length;
   return <>
     <div className={styles.entrances} data-panel-open={mode}>
-      <div className={styles.dock}>
-        <button type="button" aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
-          onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
-          <Compass size={18} /> Review trip
-          {count > 0 && <span>{count}</span>}
-        </button>
-      </div>
-      <button type="button" className={styles.launcher} aria-label="Travelbot"
+      <button type="button" className={styles.review} disabled={busy}
+        aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
+        title={count ? "Review trip · " + count + " to check" : "Review trip"}
+        onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
+        <Compass size={18} /><span>Review<span className={styles.reviewSuffix}> trip</span></span>
+        {count > 0 && <span className={styles.badge}>{count}</span>}
+      </button>
+      <button type="button" className={styles.launcher} aria-label="Travelbot" disabled={busy}
         title={chat.thread.pending ? "Review a proposed change in Travelbot" : "Ask Travelbot about this trip"}
-        tabIndex={mode === "chat" ? -1 : 0} aria-haspopup="dialog" aria-expanded={mode === "chat"} data-reviewing={mode === "review" ? "" : undefined}
+        aria-haspopup="dialog" aria-expanded={mode === "chat"}
         onClick={() => mode === "chat" ? chat.close() : void chat.open("chat")}>
-        <BotMark /> Travelbot
-        {chat.thread.pending && <span aria-label="Pending change" />}
+        <BotMark /><span className={styles.botLabel}>Travelbot</span>
+        {chat.thread.pending && <span className={styles.pending} aria-label="Pending change" />}
       </button>
     </div>
     {mode && <Drawer doc={doc} chat={chat} mode={mode} />}
@@ -117,13 +119,14 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
       {!selected && items.length > 0 && <p className={styles.reviewCount}>
         {items.length} {items.length === 1 ? "suggestion" : "suggestions"} to consider
       </p>}
-      {!items.length && !selected && <Overview doc={doc} chat={chat} count={count} />}
+      {!items.length && !selected && <Overview chat={chat} count={count} />}
       {items.map((item, i) => (
         <Advice key={i} doc={doc} item={item} chat={chat} follow={top}
           ask={() => chat.ask(doc.days[item.day].stops[item.stop].key,
             "Can you help with this suggestion? “" + item.title + "” " + item.reason)} />
       ))}
-      {!selected && items.length > 0 && chat.gaps.length > 0 && <Connections chat={chat} />}
+      {!selected && chat.gaps.length > 0 && <Connections chat={chat} />}
+      {!selected && doc.days.some(day => day.stops.length > 1) && <DailyTravel days={doc.days} />}
       {thread.reviewed && !selected && extras.weather && (
         <section className={styles.forecast}>
           <h3><CloudSun size={18} /> Weather</h3>
@@ -155,7 +158,7 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
   </>;
 }
 
-function Overview({ chat, doc, count }: Props & { count: number }) {
+function Overview({ chat, count }: { chat: Discussion; count: number }) {
   const caughtUp = chat.thread.reviewed && !chat.gaps.length;
   return <>
     <div className={styles.intro}>
@@ -164,23 +167,54 @@ function Overview({ chat, doc, count }: Props & { count: number }) {
         ? "There are no open suggestions. Run another review after changing your plans."
         : "Start times and travel times are checked as you edit. Run a review for suggestions and a forecast."}</p>
     </div>
-    {chat.gaps.length > 0 && <Connections chat={chat} />}
-    {count > 0 && <section className={styles.breakdown}>
-      <h3>Travel between stops</h3>
-      {doc.days.map(({ date, stops }, index) => {
-        const connections = stops.slice(1);
-        const minutes = connections.reduce((n, s) => n + (s.travel?.minutes ?? 0), 0);
-        const missing = connections.filter(s => s.travel?.minutes === undefined).length;
-        return (
-          <div key={index}>
-            <span>Day {index + 1} <small>{formatDay(date)}</small></span>
-            <span>{!connections.length ? "—" : missing === connections.length ? "No times yet" :
-              minutes + " min" + (missing ? " · " + missing + " missing" : "")}</span>
-          </div>
-        );
-      })}
-    </section>}
   </>;
+}
+
+function DailyTravel({ days }: { days: Doc["days"] }) {
+  const [choice, setChoice] = useState(() => days.findIndex(day => day.stops.length > 1));
+  const [expanded, setExpanded] = useState(false);
+  const index = Math.min(choice, days.length - 1);
+  const { stops } = days[index];
+  const listId = useId();
+  const journeys = stops.slice(1);
+  const missing = journeys.filter(stop => stop.travel?.minutes === undefined).length;
+  const total = journeys.reduce((sum, stop) => sum + (stop.travel?.minutes ?? 0), 0);
+  const estimated = journeys.some(({ travel }) => travel?.minutes !== undefined && travel.source === "estimate");
+  const duration = missing === journeys.length ? "No travel times yet" : travelDuration(total, estimated);
+  const count = journeys.length + (journeys.length === 1 ? " journey" : " journeys");
+  return <section className={times.section} aria-label="Travel time">
+    <div className={times.heading}>
+      <h3>Travel time</h3>
+      {days.length > 1 ? <div className={times.day}>
+        <select aria-label="Travel day" value={index} onChange={e => setChoice(Number(e.target.value))}>
+          {days.map((day, i) => <option key={i} value={i}>Day {i + 1} · {formatDay(day.date)}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" />
+      </div> : <span>{formatDay(days[0].date)}</span>}
+    </div>
+    {!journeys.length ? <p>{stops.length ? "Only one stop planned." : "No stops planned."}</p> : <>
+      <button type="button" className={times.toggle} aria-controls={listId} aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>
+        <span className={times.total}>
+          {estimated && <span className="visually-hidden">Estimated travel time </span>}
+          <strong title={estimated ? "Estimated travel time" : undefined}>{duration}</strong>
+          {missing > 0 && missing < journeys.length
+            ? " recorded · " + missing + (missing === 1 ? " time missing" : " times missing")
+            : " · " + count}
+        </span>
+        <span className={times.ends}>
+          <span>{stops[0].name}</span> → <span>{stops[stops.length - 1].name}</span>
+        </span>
+        <ChevronDown size={18} aria-hidden="true" />
+      </button>
+      <ol id={listId} hidden={!expanded} className={times.journeys} aria-label={"Day " + (index + 1) + " journeys"}>
+        {journeys.map((stop, i) => <li key={stop.key}>
+          <span>{stops[i].name} → {stop.name}</span>
+          <TravelTime travel={stop.travel} review />
+        </li>)}
+      </ol>
+    </>}
+  </section>;
 }
 
 function Connections({ chat }: { chat: Discussion }) {

@@ -2,6 +2,7 @@ import { threadSchema, type Thread, type Turn } from "@itinerary/schema";
 import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type HistoryLine } from "./chat";
 import { findStop, type Doc } from "./editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
+import { TOOL_LIMITS } from "./trip-tool-limits";
 
 export function emptyThread(): Thread {
   return { reviewed: false, turns: [], pending: null, suggestions: [], dismissed: [] };
@@ -71,7 +72,7 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
   if (thread.preferences) {
     body.history = [{ role: "user", text: "Original trip brief · " + thread.preferences }, ...body.history.slice(-11)];
   }
-  while (body.history.length && new Blob([JSON.stringify(body)]).size > 28_000) {
+  while (body.history.length && new Blob([JSON.stringify(body)]).size > TOOL_LIMITS.planBytes) {
     body.history.splice(thread.preferences && body.history.length > 1 ? 1 : 0, 1);
   }
   return body;

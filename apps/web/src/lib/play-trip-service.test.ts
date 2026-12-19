@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/play-trip/route";
 import { playTrip } from "./play-trip-service";
 import { kyotoPoint, kyotoWalk } from "./kyoto-routes";
-import type { PlayRequest, Point } from "./play-trip";
+import type { PlayRequest, PlayTrip, Point } from "./play-trip";
 
 vi.mock("./kyoto-routes", () => ({
   kyotoPoint: vi.fn(() => null),
@@ -225,10 +225,25 @@ describe("Play trip endpoint", () => {
     expect((await post({ days: [{ stops: [{ name: "Hotel", notes: "Private" }] }] })).status).toBe(400);
     expect((await post({ days: [day] }, { "content-length": "100001" })).status).toBe(400);
     expect((await post({ days: [{ stops: [{ name: "🎒".repeat(30000) }] }] })).status).toBe(400);
-    const tooMany: PlayRequest = { days: Array.from({ length: 31 }, () => day) };
+    const tooMany: PlayRequest = { days: [{ stops: Array(100).fill({ name: "A" }) }, { stops: [{ name: "B" }] }] };
     const response = await post(tooMany);
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toContain("60 stops");
+    expect((await response.json()).error).toContain("100 stops");
+    expect((await post({ days: Array(32).fill(day) })).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns all 85 activities and nine hotel stays on a ten-day trip", async () => {
+    vi.stubEnv("AZURE_MAPS_KEY", "");
+    const days = Array.from({ length: 10 }, (_, d) => ({
+      stops: Array.from({ length: d % 2 ? 9 : 8 }, (_, i) => ({ name: "Visit " + d + "-" + i })),
+      ...(d < 9 && { overnight: { kind: "stay", name: "Inn " + d } }),
+    }));
+    const result = await post({ days }, { "x-forwarded-for": "203.0.113.2" });
+    expect(result.status).toBe(200);
+    const trip: PlayTrip = await result.json();
+    expect(trip.days.map(d => d.stops.length)).toEqual([8, 9, 8, 9, 8, 9, 8, 9, 8, 9]);
+    expect(trip.days.filter(d => d.stay)).toHaveLength(9);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
