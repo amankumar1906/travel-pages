@@ -1,7 +1,8 @@
-# Local PostgreSQL for development and tests.
+# Local PostgreSQL for development and tests, and the whole stack in containers.
 #
-#   npm run db:up     start it and wait until it accepts connections
-#   npm run db:down   stop it (the data volume is kept)
+#   npm run db:up                             start only the database
+#   npm run db:down                           stop everything (the data volume is kept)
+#   docker compose --profile app up --build   database, API and web, at http://localhost:3000
 services:
   db:
     image: postgres:16-alpine
@@ -19,6 +20,31 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  api:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://itinerary:itinerary@db:5432/itinerary
+    depends_on:
+      db:
+        condition: service_healthy
+    # No published port: only the web app talks to the API.
+
+  web:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      API_URL: http://api:4000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   db-data:

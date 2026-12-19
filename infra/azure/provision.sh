@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+#
+# Creates or updates this project's Azure resources, in a resource group of
+# its own. Nothing outside that group is read or changed.
+#
+#   az login
+#   infra/azure/provision.sh            # asks before creating anything
+#   infra/azure/provision.sh --yes      # no question
+#
+# What it makes:
+#   - Azure Database for PostgreSQL Flexible Server (PostgreSQL 16, Burstable)
+#   - Azure Container Registry, with both images built in the cloud
+#   - Azure Container Apps: the API (internal only) and the web app (public HTTPS)
+#
+# Running it again rebuilds the images, rolls both apps to them and rotates
+# the database password. The password is generated here, handed straight to
+# Azure as a Container Apps secret, and never printed or written to disk.
+#
+# Settings, all optional:
+#   AZURE_SUBSCRIPTION  subscription id (default: the one `az` is set to)
+#   AZURE_LOCATION      region (default: westus3)
+#   AZURE_GROUP         resource group (default: itinerary-docs-development)
+#   AZURE_PG_SKU        database size (default: Standard_B1ms)
+
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+SUBSCRIPTION="${AZURE_SUBSCRIPTION:-$(az account show --query id --output tsv)}"
+LOCATION="${AZURE_LOCATION:-westus3}"
+GROUP="${AZURE_GROUP:-itinerary-docs-development}"
+PG_SKU="${AZURE_PG_SKU:-Standard_B1ms}"
+
+# Server and registry names are global across Azure, so they carry the first
+# block of the subscription id to stay unique.
+SUFFIX="${SUBSCRIPTION%%-*}"
+PG_SERVER="itinerary-docs-${SUFFIX}-pg"
+REGISTRY="itinerarydocs${SUFFIX}"
+ENVIRONMENT="itinerary-docs"
+PULL_IDENTITY="itinerary-docs-pull"
+API_APP="itinerary-api"
+WEB_APP="itinerary-web"
+PG_ADMIN="itinerary"
+PG_DATABASE="itinerary"
+TAGS=(app=ItineraryDocs environment=development)
+IMAGE_TAG="$(git rev-parse --short HEAD)"
+
+az account set --subscription "$SUBSCRIPTION"
+ACCOUNT_NAME="$(az account show --query name --output tsv)"
+
+cat <<SUMMARY
+Subscription    $ACCOUNT_NAME ($SUBSCRIPTION)
+Resource group  $GROUP in $LOCATION
+Database        $PG_SERVER: PostgreSQL 16, Burstable $PG_SKU, 32 GiB, 7-day backups
+Registry        $REGISTRY (Basic)
+Apps            $API_APP (internal), $WEB_APP (public HTTPS), both scale to zero
+Images          tag $IMAGE_TAG, built from this checkout
+SUMMARY
+
+if [[ "${1:-}" != "--yes" ]]; then
+  read -r -p "Create or update these? [y/N] " answer
+  [[ "$answer" == "y" || "$answer" == "Y" ]] || { echo "Nothing changed."; exit 1; }
+fi
+
+echo "==> Resource group"
+az group create --name "$GROUP" --location "$LOCATION" --tags "${TAGS[@]}" --output none
+
+echo "==> Database"
+# Letters and digits only, so the password needs no escaping inside a URL.
+PG_PASSWORD="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)"
+if az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" --output none 2>/dev/null; then
+  az postgres flexible-server update --resource-group "$GROUP" --name "$PG_SERVER" \
+    --admin-password "$PG_PASSWORD" --output none
+else
+  # 0.0.0.0 admits connections from inside Azure only. TLS is always required.
+  az postgres flexible-server create --resource-group "$GROUP" --name "$PG_SERVER" \
+    --location "$LOCATION" --version 16 --tier Burstable --sku-name "$PG_SKU" \
+    --storage-size 32 --backup-retention 7 \
+    --admin-user "$PG_ADMIN" --admin-password "$PG_PASSWORD" \
+    --database-name "$PG_DATABASE" --public-access 0.0.0.0 \
+    --tags "${TAGS[@]}" --yes --output none
+fi
+PG_HOST="$(az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" \
+  --query fullyQualifiedDomainName --output tsv)"
+DATABASE_URL="postgres://${PG_ADMIN}:${PG_PASSWORD}@${PG_HOST}:5432/${PG_DATABASE}"
+
+echo "==> Registry and images"
+az acr show --resource-group "$GROUP" --name "$REGISTRY" --output none 2>/dev/null ||
+  az acr create --resource-group "$GROUP" --name "$REGISTRY" --location "$LOCATION" \
+    --sku Basic --admin-enabled false --tags "${TAGS[@]}" --output none
+REGISTRY_SERVER="${REGISTRY}.azurecr.io"
+az acr build --registry "$REGISTRY" --image "itinerary-api:${IMAGE_TAG}" \
+  --file apps/api/Dockerfile . --output none
+az acr build --registry "$REGISTRY" --image "itinerary-web:${IMAGE_TAG}" \
+  --file apps/web/Dockerfile . --output none
+
+echo "==> Identity the apps pull images with"
+az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --output none 2>/dev/null ||
+  az identity create --resource-group "$GROUP" --name "$PULL_IDENTITY" --location "$LOCATION" \
+    --tags "${TAGS[@]}" --output none
+IDENTITY_ID="$(az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --query id --output tsv)"
+IDENTITY_PRINCIPAL="$(az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --query principalId --output tsv)"
+REGISTRY_ID="$(az acr show --resource-group "$GROUP" --name "$REGISTRY" --query id --output tsv)"
+az role assignment create --assignee-object-id "$IDENTITY_PRINCIPAL" \
+  --assignee-principal-type ServicePrincipal --role AcrPull --scope "$REGISTRY_ID" --output none
+
+echo "==> Container Apps environment"
+az containerapp env show --resource-group "$GROUP" --name "$ENVIRONMENT" --output none 2>/dev/null ||
+  az containerapp env create --resource-group "$GROUP" --name "$ENVIRONMENT" \
+    --location "$LOCATION" --tags "${TAGS[@]}" --output none
+
+# deploy NAME IMAGE INGRESS PORT ENV...
+deploy() {
+  local name="$1" image="$2" ingress="$3" port="$4"
+  shift 4
+  if az containerapp show --resource-group "$GROUP" --name "$name" --output none 2>/dev/null; then
+    az containerapp update --resource-group "$GROUP" --name "$name" \
+      --image "$image" --set-env-vars "$@" --output none
+  else
+    az containerapp create --resource-group "$GROUP" --name "$name" \
+      --environment "$ENVIRONMENT" --image "$image" \
+      --user-assigned "$IDENTITY_ID" \
+      --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
+      --ingress "$ingress" --target-port "$port" \
+      --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 2 \
+      --env-vars "$@" --tags "${TAGS[@]}" --output none
+  fi
+}
+
+echo "==> API"
+if az containerapp show --resource-group "$GROUP" --name "$API_APP" --output none 2>/dev/null; then
+  az containerapp secret set --resource-group "$GROUP" --name "$API_APP" \
+    --secrets "database-url=${DATABASE_URL}" --output none
+  deploy "$API_APP" "${REGISTRY_SERVER}/itinerary-api:${IMAGE_TAG}" internal 4000 \
+    DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=4000
+else
+  az containerapp create --resource-group "$GROUP" --name "$API_APP" \
+    --environment "$ENVIRONMENT" --image "${REGISTRY_SERVER}/itinerary-api:${IMAGE_TAG}" \
+    --user-assigned "$IDENTITY_ID" \
+    --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
+    --ingress internal --target-port 4000 \
+    --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 2 \
+    --secrets "database-url=${DATABASE_URL}" \
+    --env-vars DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=4000 \
+    --tags "${TAGS[@]}" --output none
+fi
+
+echo "==> Web"
+# Apps in one environment reach each other by name.
+deploy "$WEB_APP" "${REGISTRY_SERVER}/itinerary-web:${IMAGE_TAG}" external 3000 \
+  "API_URL=http://${API_APP}"
+
+WEB_HOST="$(az containerapp show --resource-group "$GROUP" --name "$WEB_APP" \
+  --query properties.configuration.ingress.fqdn --output tsv)"
+echo
+echo "Live at https://${WEB_HOST}"
+echo "Remove everything with: az group delete --name ${GROUP}"

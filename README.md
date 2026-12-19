@@ -42,6 +42,16 @@ Then open http://localhost:3000. `npm run dev` starts the API on port 4000 and t
 
 Without Docker, point `DATABASE_URL` in `apps/api/.env` at any PostgreSQL 16 database.
 
+## Run in containers
+
+The database, the API and the web app each have an image. This builds and starts all three, with only the web app published, at http://localhost:3000:
+
+```bash
+docker compose --profile app up --build
+```
+
+[infra/azure](infra/azure/README.md) has a script that puts the same three parts on Azure: PostgreSQL Flexible Server, and the two apps on Container Apps.
+
 ## Commands
 
 | Command | What it does |
