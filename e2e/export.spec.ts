@@ -31,6 +31,25 @@ function textOf(pdf: PDFDocument) {
   }).join("\n");
 }
 
+test("export stays at the right edge while the day tabs scroll", async ({ page }) => {
+  const days = Array.from({ length: 21 }, (_, i) => ({
+    date: "2027-05-" + String(i + 1).padStart(2, "0"), activities: [],
+  }));
+  await importTrip(page, JSON.stringify({ title: "Three weeks", days }));
+  const tabs = page.getByRole("navigation", { name: "Itinerary days" });
+  const last = tabs.getByRole("link", { name: /^Day 21 / });
+  const button = page.getByRole("button", { name: "Export PDF" });
+  await expect(last).not.toBeInViewport();
+  const before = (await button.boundingBox())!;
+  const nav = (await tabs.boundingBox())!;
+  expect(before.x).toBeGreaterThanOrEqual(nav.x + nav.width);
+  expect(Math.abs(before.y + before.height / 2 - nav.y - nav.height / 2)).toBeLessThan(2);
+  await last.click();
+  await expect(last).toBeInViewport();
+  await expect(button).toBeInViewport({ ratio: 1 });
+  expect((await button.boundingBox())!.x).toBeCloseTo(before.x, 0);
+});
+
 test("downloads a covered A4 itinerary with times, notes and travel from the previous stop", async ({ page }) => {
   await importTrip(page, JSON.stringify({
     title: "A day in Porto",

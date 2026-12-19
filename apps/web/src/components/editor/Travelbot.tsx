@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, CalendarClock, Check, FileText, ImagePlus, LoaderCircle,
   MapPin, Route, Send, Square, Utensils, X } from "lucide-react";
 import { formatDay, type Thread, type Turn } from "@itinerary/schema";
-import { MAX_BOOKING_TEXT_CHARS } from "@/lib/chat";
+import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@/lib/chat";
 import { looksLikeBooking, screenshot } from "@/lib/booking";
 import { previewChange } from "@/lib/change-preview";
 import { type Doc } from "@/lib/editor";
@@ -14,6 +14,12 @@ import { AirMail, BotMark as PaperPlane } from "../TravelbotArt";
 import styles from "./tools.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
+
+const activities: Record<ChatStage, string> = {
+  route: "Checking the route with Azure Maps…",
+  detour: "Comparing routes with Azure Maps…",
+  weather: "Checking the forecast…",
+};
 
 export function BotMark() {
   return <PaperPlane className={styles.mark} />;
@@ -57,6 +63,9 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
   const messages = turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => turn.question);
   const started = messages.length > 0 || pending || stream;
   const disabled = !!stream || chat.task === "save";
+  const activity = chat.task === "chat" && stream && (stream.stage
+    ? activities[stream.stage]
+    : !stream.answer.trim() && (attachment ? "Reading your booking…" : "Thinking through your trip…"));
 
   useEffect(() => () => { generation.current++; }, []);
   useEffect(() => {
@@ -118,9 +127,9 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
       {pending && !stream && <Exchange turn={{ ...pending, answer: "" }}>
         <Proposal doc={doc} chat={chat} pending={pending} follow={follow} />
       </Exchange>}
-      {stream && <Exchange turn={stream} streaming />}
-      <span className="visually-hidden" role="status">
-        {chat.task === "chat" ? "Writing a reply" : chat.task === "save" ? "Saving" : pending ? "Proposed change ready" : turns.at(-1)?.answer}
+      {stream && <Exchange turn={stream} streaming={!activity && chat.task === "chat"} />}
+      <span className={activity ? styles.progress : "visually-hidden"} role="status">
+        {chat.task === "chat" ? activity || "Writing a reply" : chat.task === "save" ? "Saving" : pending ? "Proposed change ready" : turns.at(-1)?.answer}
       </span>
     </div>
 
@@ -191,7 +200,7 @@ function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.
     {turn.focus && <small>{turn.focus}</small>}
     {turn.question && <p className={styles.question}>{turn.question}</p>}
     <div className={styles.byline}><Send size={14} />Travelbot</div>
-    {turn.answer || streaming ? <p className={styles.reply}>{turn.answer}{streaming && <i aria-hidden="true" />}</p> : null}
+    {turn.answer && <p className={styles.reply}>{turn.answer}{streaming && <i aria-hidden="true" />}</p>}
     {turn.outcome && <span className={styles.receipt}><Check size={15} /> {turn.outcome === "applied" ? "Change applied" : "Change undone"}</span>}
     {children}
   </div>;

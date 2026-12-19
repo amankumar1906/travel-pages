@@ -15,24 +15,28 @@ import times from "./travel-times.module.css";
 
 type Props = { doc: Doc; chat: Discussion };
 
-export function ReviewDock({ doc, chat, busy }: Props & { busy?: boolean }) {
+export function ReviewButton({ chat, busy }: { chat: Discussion; busy?: boolean }) {
   const mode = chat.panel?.mode;
   // Only an apparent transfer merits a badge. Routine details stay in the drawer.
   const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight" && g.transfer).length;
+  return <button type="button" className={styles.review} disabled={busy}
+    aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
+    title={count ? "Review trip · " + count + " to check" : "Review trip"}
+    onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
+    <Compass size={18} /><span>Review<span className={styles.reviewSuffix}> trip</span></span>
+    {count > 0 && <span className={styles.badge}>{count}</span>}
+  </button>;
+}
+
+export function ConversationDock({ doc, chat, busy }: Props & { busy?: boolean }) {
+  const mode = chat.panel?.mode;
   return <>
-    <div className={styles.entrances} data-panel-open={mode}>
-      <button type="button" className={styles.review} disabled={busy}
-        aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
-        title={count ? "Review trip · " + count + " to check" : "Review trip"}
-        onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
-        <Compass size={18} /><span>Review<span className={styles.reviewSuffix}> trip</span></span>
-        {count > 0 && <span className={styles.badge}>{count}</span>}
-      </button>
+    <div className={styles.entrances} data-panel-open={mode} data-conversations="">
       <button type="button" className={styles.launcher} aria-label="Travelbot" disabled={busy}
         title={chat.thread.pending ? "Review a proposed change in Travelbot" : "Ask Travelbot about this trip"}
         aria-haspopup="dialog" aria-expanded={mode === "chat"}
         onClick={() => mode === "chat" ? chat.close() : void chat.open("chat")}>
-        <BotMark /><span className={styles.botLabel}>Travelbot</span>
+        <BotMark />Travelbot
         {chat.thread.pending && <span className={styles.pending} aria-label="Pending change" />}
       </button>
     </div>

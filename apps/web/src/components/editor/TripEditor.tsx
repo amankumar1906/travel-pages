@@ -24,12 +24,12 @@ import {
 } from "@/lib/editor";
 import { CalendarDays, Image as ImageIcon, Play } from "lucide-react";
 import dynamic from "next/dynamic";
-import { EditorTools } from "./EditorTools";
+import { ExportPdf } from "./ExportPdf";
 import { TravelLeg } from "./TravelLeg";
 import { OvernightPlan } from "./OvernightPlan";
 import type { SharedPlan } from "./useAutosave";
 import { useDiscussion } from "./useDiscussion";
-import { ReviewDock } from "./ReviewDock";
+import { ReviewButton, ConversationDock } from "./ReviewDock";
 import { CircleAlert } from "lucide-react";
 import { Board } from "./Board";
 import { CoverPhoto } from "./CoverPhoto";
@@ -52,6 +52,7 @@ type Props = {
   onChange: (trip: Trip) => void;
   /** Shown at the right of the top bar, e.g. the save state. */
   status?: React.ReactNode;
+  tripChat?: React.ReactNode;
   /** Shown under the top bar, e.g. a save failure. */
   notice?: React.ReactNode;
 };
@@ -64,7 +65,7 @@ type Undo = {
   movedTo?: number;
 };
 
-export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice, busy, shared, onThreadChange }: Props) {
+export function TripEditor({ initialTrip, remoteTitle, onChange, status, tripChat, notice, busy, shared, onThreadChange }: Props) {
   const uid = useId();
   const [doc, setDoc] = useState(() => fromTrip(initialTrip));
   const [highlight, setHighlight] = useState<string>();
@@ -205,10 +206,11 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
 
   return (
     <EditorFrame status={
-      <EditorTools doc={doc} busy={busy}>
+      <div className={styles.headerActions}>
         {status}
-        <ReviewDock doc={doc} chat={discussion} busy={busy} />
-      </EditorTools>
+        <ReviewButton chat={discussion} busy={busy} />
+        {tripChat}
+      </div>
     } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
       <header className={styles.cover} data-live="cover" data-cover={cover.startsWith("data:") ? "upload" : cover}>
         <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
@@ -266,7 +268,7 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
         </div>
       </header>
 
-      <Board days={doc.days} onDrop={drop} announce={setAnnouncement}>
+      <Board days={doc.days} onDrop={drop} announce={setAnnouncement} exportAction={<ExportPdf doc={doc} busy={busy} />}>
         {doc.days.map((day, index) => (
           <DaySection
             key={index}
@@ -299,6 +301,7 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, notice,
           />
         ))}
       </Board>
+      <ConversationDock doc={doc} chat={discussion} busy={busy} />
       {playback && <PlayTrip {...playback} cover={cover} onExit={key => {
         setPlayback(undefined);
         if (key && findStop(doc, key)) {

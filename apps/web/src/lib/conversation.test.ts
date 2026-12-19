@@ -47,6 +47,18 @@ describe("per-trip review", () => {
     expect(body.history.at(-2)?.text).toBe("Question 39");
   });
 
+  it("passes tool activity to the UI separately from the saved answer", async () => {
+    const progress = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response([
+      '{"type":"progress","stage":"detour"}',
+      '{"type":"delta","text":"That means doubling back."}',
+      '{"type":"done","change":null}',
+    ].join("\n"))));
+    const reply = await chatReply(input, new AbortController().signal, progress);
+    expect(progress.mock.calls).toEqual([["", "detour"], ["That means doubling back."]]);
+    expect(reply).toEqual({ answer: "That means doubling back.", reference: undefined, change: null });
+  });
+
   it("does not offer an action on an interrupted, malformed or ambiguous stream", async () => {
     for (const text of [
       '{"type":"delta","text":"Change it"}\n',

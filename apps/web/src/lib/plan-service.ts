@@ -74,14 +74,14 @@ Use to=0 except on moves. Use empty name and address except for places. Keep tit
 type PlanInput = Exclude<z.infer<typeof planRequest>, { task: "chat" }>;
 export class PlanningError extends Error {}
 
-export async function requestAzure(payload: object, signal: AbortSignal) {
+export async function requestAzure(payload: object, signal: AbortSignal, effort: "low" | "medium" = "low") {
   const { AZURE_OPENAI_ENDPOINT: endpoint, AZURE_OPENAI_API_KEY: key, AZURE_OPENAI_DEPLOYMENT: model } = process.env;
   if (!endpoint || !key || !model) throw new PlanningError("AI planning is unavailable right now. You can still edit your trip.");
   const response = await fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
     method: "POST", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "api-key": key },
     redirect: "error",
-    body: JSON.stringify({ ...payload, model, store: false, reasoning: { effort: "low" } }),
+    body: JSON.stringify({ ...payload, model, store: false, reasoning: { effort } }),
   });
   if (response.status === 429) throw new PlanningError("The planner is busy. Try again in a minute.");
   if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");

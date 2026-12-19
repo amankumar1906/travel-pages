@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../app/api/plan/route";
-import { routeTravel, tripWeather } from "./azure-maps";
+import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 import { chatEventSchema, MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS, type ChatInput } from "./chat";
 import { streamChat } from "./chat-service";
 import { planRequest } from "./plan-service";
 
-vi.mock("./azure-maps", () => ({ routeTravel: vi.fn(), tripWeather: vi.fn() }));
+vi.mock("./azure-maps", () => ({ compareDetour: vi.fn(), routeTravel: vi.fn(), tripWeather: vi.fn() }));
 const input: ChatInput = {
   task: "chat",
   days: [
@@ -177,7 +177,9 @@ it("streams split UTF-8 before completion and forwards only a validated complete
   expect(response.headers.get("content-type")).toContain("application/x-ndjson");
   expect(response.headers.get("cache-control")).toContain("no-store");
   const payload = JSON.parse(String(mock.mock.calls[0][1]?.body));
-  expect(payload).toMatchObject({ store: false, stream: true, parallel_tool_calls: false, model: "test" });
+  expect(payload).toMatchObject({
+    store: false, stream: true, parallel_tool_calls: false, model: "test", reasoning: { effort: "medium" },
+  });
   expect(JSON.parse(payload.input[0].content)).toEqual({ days: input.days, context: input.context, history: input.history });
   expect(payload.input[1].content).toBe(input.message);
   const reader = response.body!.getReader();
@@ -225,10 +227,94 @@ it.each([
   expect(events.map(e => e.type)).toEqual(["delta", "error"]);
 });
 
+const detour: ChatInput = {
+  task: "chat",
+  days: [
+    { date: "2027-04-07", stops: [{ name: "Takeshita Street", address: "Harajuku, Tokyo" }] },
+    { date: "2027-04-08", stops: [
+      { name: "Imperial Palace plaza", address: "Chiyoda, Tokyo", time: "15:45" },
+      { name: "Marunouchi terraces", address: "Tokyo Station, Japan", time: "17:30" },
+      { name: "Ramen Street", address: "Tokyo Station, Tokyo", time: "19:15" },
+    ] },
+  ],
+  history: [
+    { role: "user", text: "When should I do Takeshita Street if it’s closed Wednesday?" },
+    { role: "assistant", text: "Visit at 17:30 on Thursday after Imperial Palace plaza if it’s open." },
+  ],
+  message: "Is it on the way, or is it going to cost me a lot of distance and stuff like that?",
+};
+const ifUnavailable = "Harajuku is a detour before dinner at Tokyo Station. I can’t verify the extra distance.";
+const lookup = complete(call("calculate_route", { fromDay: 1, fromStop: 0, toDay: 0, toStop: 0, mode: "walk", ifUnavailable }));
+const compare = {
+  fromDay: 1, fromStop: 0, toDay: 1, toStop: 2, viaDay: 0, viaStop: 0, mode: "walk",
+  advice: "Allow time to get back for dinner.", ifUnavailable,
+};
+
+async function askForComparison(args: typeof compare) {
+  mock.mockResolvedValueOnce(new Response(encode(complete(call("compare_detour", args)))));
+  const response = await streamChat(detour, signal, true);
+  return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+}
+
+it("shows actual detour progress, with both travel times only on the temporary Maps card", async () => {
+  vi.mocked(compareDetour).mockResolvedValueOnce({ direct: { minutes: 10, km: 0.8 }, via: { minutes: 37, km: 3.1 } });
+  const events = await askForComparison(compare);
+  const [a, , c] = detour.days[1].stops;
+  expect(compareDetour).toHaveBeenCalledWith(a, detour.days[0].stops[0], c, "walk", expect.any(AbortSignal));
+  expect(events).toEqual([
+    { type: "progress", stage: "detour" },
+    { type: "reference", source: "route", text: expect.stringContaining("Direct · 10 min · 800 m\nVia Takeshita Street · 37 min · 3.1 km\nWalking only · 27 min longer · 2.3 km more") },
+    { type: "delta", text: compare.advice }, { type: "done", change: null },
+  ]);
+  expect(mock).toHaveBeenCalledOnce();
+});
+
+it("keeps the conversation going when a comparison is unavailable and skips the Maps citation", async () => {
+  vi.mocked(compareDetour).mockResolvedValueOnce(null);
+  expect(await askForComparison(compare)).toEqual([
+    { type: "progress", stage: "detour" }, { type: "delta", text: ifUnavailable }, { type: "done", change: null },
+  ]);
+});
+
+it("checks all three detour locations before announcing or running a tool", async () => {
+  for (const viaDay of [1, 99]) {
+    expect(await askForComparison({ ...compare, viaDay })).toEqual([{ type: "error", message: expect.any(String) }]);
+  }
+  expect(compareDetour).not.toHaveBeenCalled();
+});
+
+it("answers the detour follow-up even if Azure Maps cannot find a route", async () => {
+  vi.mocked(routeTravel).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(new Response(encode(lookup)));
+  const response = await streamChat(detour, signal);
+  const text = await response.text();
+  expect(text).not.toMatch(/lookup result|No route available/);
+  expect(text).toContain("Harajuku");
+  expect(text).toContain("Tokyo Station");
+  expect(text.trim().split("\n").map(line => JSON.parse(line))).toEqual([
+    { type: "delta", text: ifUnavailable }, { type: "done", change: null },
+  ]);
+  expect(mock).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(mock.mock.calls[0][1]?.body));
+  expect(JSON.parse(body.input[0].content).history).toEqual(detour.history);
+  const route = body.tools.find((tool: { name: string }) => tool.name === "calculate_route");
+  expect(route.parameters.required).toContain("ifUnavailable");
+});
+
+it("separates a failed route answer from an earlier streamed sentence", async () => {
+  vi.mocked(routeTravel).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(new Response(new Blob([encode(delta("Checking.")), encode(lookup)])));
+  const response = await streamChat(detour, signal);
+  const events = (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+  expect(events).toEqual([
+    { type: "delta", text: "Checking." }, { type: "delta", text: "\n\n" + ifUnavailable }, { type: "done", change: null },
+  ]);
+});
+
 it("returns an Azure Maps route separately from the model answer", async () => {
   vi.mocked(routeTravel).mockResolvedValueOnce({ mode: "walk", minutes: 14, km: 1.15, source: "route" });
   const events = await receive(delta("Looking up the route."), complete(call("calculate_route", {
-    fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "walk",
+    fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "walk", ifUnavailable,
   })));
   expect(events[1]).toMatchObject({ type: "reference", source: "route", text: expect.stringContaining("14 min") });
   expect(events.at(-1)).toEqual({ type: "done", change: null });
@@ -242,6 +328,19 @@ it("shows the selected day’s forecast separately without feeding it to AI", as
   expect(events[1]).toEqual({ type: "reference", source: "weather", text: "Day 2 · Kyoto · Rain" });
   expect(events.at(-1)).toEqual({ type: "done", change: null });
   expect(mock).toHaveBeenCalledOnce();
+});
+
+it("only shows weather progress to opted-in callers, with no citation if the forecast is missing", async () => {
+  vi.mocked(tripWeather).mockResolvedValueOnce([]);
+  mock.mockResolvedValueOnce(new Response(encode(complete(call("check_weather", { day: 0 })))));
+  const reply = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Travelbot-Progress": "1" },
+    body: JSON.stringify(input),
+  }));
+  expect((await reply.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)))).toEqual([
+    { type: "progress", stage: "weather" }, { type: "delta", text: expect.stringContaining("next five days") },
+    { type: "done", change: null },
+  ]);
 });
 
 it("cancels the upstream request when the browser closes the stream", async () => {

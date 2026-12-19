@@ -65,6 +65,30 @@ const test = base.extend<{ peer: Page }>({
   },
 });
 
+test("the saved trip header shows sharing, review and live presence in order", async ({ page, peer }) => {
+  const header = page.getByRole("banner");
+  const copy = header.getByRole("button", { name: "Copy link", exact: true });
+  const review = header.getByRole("button", { name: "Review trip", exact: true });
+  const chat = header.getByRole("button", { name: "Trip chat", exact: true });
+  for (const button of [copy, review, chat]) await expect(button).toBeInViewport({ ratio: 1 });
+  const [first, second, third] = await Promise.all([copy, review, chat].map(button =>
+    button.evaluate(el => el.getBoundingClientRect().toJSON())));
+  expect(first.right).toBeLessThanOrEqual(second.left);
+  expect(second.right).toBeLessThanOrEqual(third.left);
+  expect(Math.max(first.top, second.top, third.top)).toBeLessThan(Math.min(first.bottom, second.bottom, third.bottom));
+
+  const saved = header.getByRole("status").filter({ hasText: "Saved" });
+  await expect(saved).toHaveText("Saved");
+  await expect(saved).toHaveCSS("clip-path", "inset(50%)");
+  await expect(chat).toContainText("2 online", { useInnerText: true });
+  const dot = chat.locator('[data-online="true"]');
+  await expect(dot).toBeVisible();
+  const [red, green, blue] = await dot.evaluate(el => getComputedStyle(el).backgroundColor.match(/\d+/g)!.map(Number));
+  expect(green).toBeGreaterThan(Math.max(red, blue));
+  await peer.close();
+  await expect(chat).toContainText("1 online", { useInnerText: true });
+});
+
 test("a title arrives while typing, before the writer has committed it", async ({ page, peer }) => {
   const title = "Lisbon with friends";
   // Hold the write so a reload or a refetch could only return the old title.
@@ -196,6 +220,8 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   await expect(chat).toContainText("2 here");
   await rename(chat, "Mira");
   await expect(other).toContainText("Mira");
+  await rename(other, "Rui");
+  await expect(chat).toContainText("Rui");
   const message = "I can meet everyone in Alfama at 9.";
   const input = chat.getByRole("textbox", { name: "Message your group" });
   await input.fill(message);
@@ -208,6 +234,8 @@ test("group messages persist per trip and stay separate from Travelbot", async (
   expect(requests).toEqual([]);
   await peer.reload();
   await openChat(peer);
+  await expect(other.getByRole("button", { name: "Edit name" })).toContainText("Rui");
+  await expect(chat.getByRole("button", { name: "Edit name" })).toContainText("Mira");
   await expect(otherMessages.getByText(message, { exact: true })).toBeVisible();
   await expect(otherMessages.getByText("See you there!", { exact: true })).toBeVisible();
   const after = await stored(page);

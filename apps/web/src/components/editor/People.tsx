@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Check, Link2, LoaderCircle, MessageCircle, MessagesSquare, Pencil, X } from "lucide-react";
+import { ArrowUp, Check, Link2, LoaderCircle, MessagesSquare, Pencil, X } from "lucide-react";
 import type { Cursor, Peer, RoomMessage } from "@itinerary/schema";
 import type { LiveRoom } from "./useLiveRoom";
 import styles from "./people.module.css";
@@ -200,22 +200,8 @@ export function People({ room }: { room: LiveRoom }) {
   useLayoutEffect(() => {
     if (!open) return;
     const element = document.getElementById(id)!;
-    const button = trigger.current!;
-    const place = () => {
-      const rect = button.getBoundingClientRect();
-      element.style.top = Math.max(8, Math.min(rect.bottom + 10, window.innerHeight - element.offsetHeight - 8)) + "px";
-      element.style.left = Math.max(10, Math.min(rect.right - element.offsetWidth, window.innerWidth - element.offsetWidth - 10)) + "px";
-    };
-    place();
     stick.current = true;
     element.focus({ preventScroll: true });
-    const resize = new ResizeObserver(place);
-    resize.observe(button);
-    window.addEventListener("resize", place);
-    return () => {
-      resize.disconnect();
-      window.removeEventListener("resize", place);
-    };
   }, [open, id]);
 
   useLayoutEffect(() => {
@@ -267,17 +253,13 @@ export function People({ room }: { room: LiveRoom }) {
       title={"Trip chat · " + presence}
       aria-describedby={id + "-presence"}
       data-peer-count={count} onClick={() => open ? close() : setOpen(true)}>
-      <MessageCircle size={19} />
-      {room.peers.length > 0 && <span className={styles.faces} aria-hidden="true">
-        {room.peers.slice(0, 2).map(peer => <Avatar key={peer.id} id={peer.id} name={peer.name} />)}
-        {room.peers.length > 2 && <span>+{room.peers.length - 2}</span>}
-      </span>}
-      {count > 1 && <span className={styles.count}>{count}</span>}
+      <span data-online={room.connected} aria-hidden="true" />
+      {count ? count + " online" : "Connecting…"}
       {unread && <span className={styles.unread} />}
     </button>
     <span hidden id={id + "-presence"}>{unread ? "New message · " + presence : presence}</span>
     {room.peers.length > 0 && <PeerLayer peers={room.peers} />}
-    {open && createPortal(
+    {open && (
       <div className={styles.panel} id={id} role="dialog" aria-label="Trip chat" tabIndex={-1}
         onKeyDown={event => {
           if (event.key === "Escape") {
@@ -326,7 +308,7 @@ export function People({ room }: { room: LiveRoom }) {
           </form>
           <p>Anyone with the link can edit this trip and read the chat.</p>
         </footer>
-      </div>, document.body,
+      </div>
     )}
   </>;
 }

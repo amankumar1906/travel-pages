@@ -8,6 +8,7 @@ import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
 import { connections, dismissConnection, type Connection } from "@/lib/connections";
 import { previewChange } from "@/lib/change-preview";
+import type { ChatStage } from "@/lib/chat";
 import {
   activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
   record, withoutProposals, type Reference,
@@ -26,7 +27,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   const [panel, setPanel] = useState<Session | null>(null);
   const [attachment, setAttachment] = useState<Attachment>();
   const [draft, setDraft] = useState("");
-  const [stream, setStream] = useState<{ question: string; answer: string } | null>(null);
+  const [stream, setStream] = useState<{ question: string; answer: string; stage?: ChatStage } | null>(null);
   const [task, setTask] = useState<"refresh" | "review" | "chat" | "save" | null>(null);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -204,8 +205,8 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     try {
       // Attachments go to the model once. The thread stores only the caption.
       const input = { ...chatInput(doc, thread, question, key), ...attachment };
-      const reply = await chatReply(input, request.signal, answer => {
-        if (!request.signal.aborted) setStream({ question, answer });
+      const reply = await chatReply(input, request.signal, (answer, stage) => {
+        if (!request.signal.aborted) setStream({ question, answer, stage });
       });
       if (request.signal.aborted) return;
       if (reply.change && !previewChange(doc, reply.change)) {

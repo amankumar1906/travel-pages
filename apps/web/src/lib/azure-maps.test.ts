@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { routeTravel, tripWeather } from "./azure-maps";
+import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 
 const from = { name: "Station", address: "Porto", notes: "Private booking number" };
 const to = { name: "Museum", address: "12 Main Street, Porto" };
@@ -82,6 +82,28 @@ describe("Azure Maps travel", () => {
     expect(new URL(String(mock.mock.calls[2][0])).searchParams.get("query")).toBe("Station, Porto, Portugal");
   });
 
+  it("keeps a numbered street in the requested ZIP even when the provider marks another borough as high confidence", async () => {
+    const station = { name: "Station", address: "89 East 42nd Street, New York, NY 10017" };
+    const wrong = () => Response.json({ features: [point(-73.938, {
+      matchCodes: ["Good"], address: { locality: "Brooklyn", postalCode: "11203" },
+    })] });
+    mock.mockResolvedValueOnce(geocode(-73.986)).mockResolvedValueOnce(wrong()).mockResolvedValueOnce(wrong());
+    expect(await routeTravel({ name: "Breakfast" }, station, "walk", signal)).toBeNull();
+    expect(new URL(String(mock.mock.calls[1][0])).searchParams.get("query")).toBe("89 E 42nd St, New York, NY 10017");
+    expect(mock.mock.calls.every(([url]) => new URL(String(url)).pathname === "/geocode")).toBe(true);
+  });
+
+  it("accepts ZIP+4 addresses when the five-digit postal code matches", async () => {
+    const station = { name: "Station", address: "89 E 42nd St, New York, NY 10017-1234, USA" };
+    mock.mockResolvedValueOnce(geocode(-73.986))
+      .mockResolvedValueOnce(Response.json({ features: [point(-73.977, { address: { postalCode: "10017" } })] }))
+      .mockResolvedValueOnce(Response.json({ features: [
+        { properties: { type: "RoutePath", durationInSeconds: 821, distanceInMeters: 1141 } },
+      ] }));
+    expect(await routeTravel({ name: "Breakfast" }, station, "walk", signal))
+      .toMatchObject({ minutes: 14, km: 1.141 });
+  });
+
   it.each([
     [point(-8, { confidence: "Medium" })],
     [point(-8, { matchCodes: ["Ambiguous"] })],
@@ -98,6 +120,65 @@ describe("Azure Maps travel", () => {
     mock.mockResolvedValueOnce(geocode(-8)).mockResolvedValueOnce(geocode(-9))
       .mockResolvedValueOnce(new Response(null, { status: 429 }));
     expect(await routeTravel(from, to, "drive", signal)).toBeNull();
+  });
+});
+
+describe("Azure Maps detours", () => {
+  const via = { name: "Garden", address: "Porto" };
+  const summary = (seconds: number, meters: number) => Response.json({ features: [
+    { properties: { type: "RoutePath", durationInSeconds: seconds, distanceInMeters: meters } },
+  ] });
+
+  it.each([["walk", "walking"], ["drive", "driving"]] as const)(
+    "compares direct and via routes by %s under one deadline", async (mode, travelMode) => {
+      mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.67))
+        .mockResolvedValueOnce(geocode(-8.65)).mockResolvedValueOnce(summary(600, 950))
+        .mockResolvedValueOnce(summary(1081, 1820));
+      expect(await compareDetour(from, via, to, mode, signal)).toEqual({
+        direct: { minutes: 10, km: 0.95 }, via: { minutes: 19, km: 1.82 },
+      });
+      const calls = mock.mock.calls;
+      expect(calls).toHaveLength(5);
+      expect(new Set(calls.map(([, init]) => init?.signal)).size).toBe(1);
+      expect(calls.every(([, init]) => init?.cache === "no-store")).toBe(true);
+      const feature = (lon: number, pointIndex: number, pointType = "waypoint") => ({
+        geometry: { coordinates: [lon, 41] }, properties: { pointIndex, pointType },
+      });
+      const options = { travelMode, routeOutputOptions: ["routeSummary"] };
+      expect(JSON.parse(String(calls[3][1]?.body))).toMatchObject({
+        ...options, features: [feature(-8.61, 0), feature(-8.65, 1)],
+      });
+      expect(JSON.parse(String(calls[4][1]?.body))).toMatchObject({
+        ...options, features: [feature(-8.61, 0), feature(-8.67, 1, "viaWaypoint"), feature(-8.65, 2)],
+      });
+    },
+  );
+
+  it("rejects absent or repeated locations before any lookup", async () => {
+    expect(await compareDetour(from, { name: " " }, to, "walk", signal)).toBeNull();
+    expect(await compareDetour(from, { name: "Station", address: "PORTO" }, to, "walk", signal)).toBeNull();
+    expect(await compareDetour(from, via, from, "walk", signal)).toBeNull();
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it.each([null, -8.61, -8.65])("rejects unresolved or coincident stops (%s)", async lon => {
+    mock.mockResolvedValueOnce(geocode(-8.61))
+      .mockResolvedValueOnce(lon ? geocode(lon) : Response.json({ features: [] }))
+      .mockResolvedValueOnce(geocode(-8.65));
+    expect(await compareDetour(from, via, to, "walk", signal)).toBeNull();
+    expect(mock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["direct", "via", "cancel"])("discards partial results after %s failure", async fault => {
+    const abort = new AbortController();
+    mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.67))
+      .mockResolvedValueOnce(geocode(-8.65))
+      .mockResolvedValueOnce(fault === "direct" ? new Response(null, { status: 429 }) : summary(300, 450))
+      .mockImplementationOnce(async () => {
+        if (fault === "cancel") abort.abort();
+        return summary(450, fault === "via" ? 0 : 650);
+      });
+    expect(await compareDetour(from, via, to, "drive", abort.signal)).toBeNull();
   });
 });
 
@@ -146,9 +227,11 @@ describe("Azure Maps weather", () => {
 it("makes no requests without credentials or after caller cancellation", async () => {
   const days = [{ date: "2027-05-15", stops: [from] }];
   expect(await routeTravel(from, to, "walk", AbortSignal.abort())).toBeNull();
+  expect(await compareDetour(from, { name: "Garden" }, to, "walk", AbortSignal.abort())).toBeNull();
   expect(await tripWeather(days, AbortSignal.abort())).toEqual([]);
   vi.stubEnv("AZURE_MAPS_KEY", undefined);
   expect(await routeTravel(from, to, "drive", signal)).toBeNull();
+  expect(await compareDetour(from, { name: "Garden" }, to, "drive", signal)).toBeNull();
   expect(await tripWeather(days, signal)).toEqual([]);
   expect(mock).not.toHaveBeenCalled();
 });

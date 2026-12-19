@@ -1,0 +1,52 @@
+.export {
+  position: relative;
+  top: var(--export-inset);
+  height: 0;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.button, .close {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.button {
+  gap: .48rem;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 .75rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  font-size: .92rem;
+  font-weight: 560;
+  letter-spacing: -.018em;
+}
+.button:hover, .close:hover { background: var(--accent-soft); color: var(--ink); }
+.button:disabled { cursor: wait; }
+.button span { display: var(--export-label, inline); }
+.spin { animation: rotate 1.4s linear infinite; }
+@keyframes rotate { to { transform: rotate(360deg); } }
+.failure {
+  position: absolute;
+  top: calc(50% + 26px);
+  right: 0;
+  width: min(19rem, calc(100vw - 2rem));
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .65rem .65rem .65rem 1rem;
+  border-radius: .7rem;
+  color: var(--danger);
+  background: var(--danger-soft);
+  box-shadow: 0 3px 14px #2423111a;
+}
+.close { flex: none; width: 36px; height: 36px; }
+@media (max-width: 660px) {
+  .button span { display: none; }
+  .button svg { width: 20px; height: 20px; }
+}

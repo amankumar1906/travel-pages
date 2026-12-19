@@ -41,6 +41,7 @@ const geocodes = z.object({
       matchCodes: z.array(z.string()).optional(),
       address: z.object({
         locality: z.string().optional(),
+        postalCode: z.string().optional(),
         formattedAddress: z.string().optional(),
         countryRegion: z.object({ name: z.string().optional() }).optional(),
       }).optional(),
@@ -61,6 +62,11 @@ type Lookup = "general" | "landmark" | "intercity";
 
 async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general") {
   if (!query) return null;
+  // Azure can mark the same street in a different borough as High/Good.
+  // Standardize directional numbered streets and verify any explicit US ZIP.
+  const zip = /,\s*[a-z]{2}\s+(\d{5})(?:-\d{4})?(?:,\s*(?:USA?|United States))?$/i.exec(query)?.[1];
+  if (zip) query = query.replace(/\b(North|East|South|West)\s+(\d+(?:st|nd|rd|th))\s+Street\b/i,
+    (_, direction: string, ordinal: string) => direction[0].toUpperCase() + " " + ordinal + " St");
   const result = geocodes.safeParse(await request("geocode", {
     "api-version": "2026-01-01", query, top: "4",
   }, signal));
@@ -85,6 +91,7 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
   if (!airport && best.properties.confidence !== "High") return null;
   const { address, type, matchCodes } = best.properties;
   if (matchCodes?.some(code => code !== "Good")) return null;
+  if (zip && address?.postalCode?.split("-")[0] !== zip) return null;
   const [lon, lat] = best.geometry.coordinates;
   // Separate entrances to one landmark can have slightly different coordinates.
   // Reject distinct high-confidence matches, even if a provider picks one first.
@@ -109,14 +116,14 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
   return { lon, lat, type, location, city: address?.locality && location };
 }
 
-async function waypoint(place: Place, signal: AbortSignal) {
+async function waypoint(place: Place, signal: AbortSignal): Promise<Point | null> {
   const query = queryFor(place);
   const match = await geocode(query, signal);
-  if (match && !area.test(match.type)) return match;
+  if (match && !area.test(match.type)) return [match.lon, match.lat];
   if (query !== place.address?.trim() || !place.name.trim()) return null;
   // "Paris, France" identifies the city, so try the landmark with that context.
   const named = await geocode(place.name.trim() + ", " + query, signal);
-  return named && !area.test(named.type) ? named : null;
+  return named && !area.test(named.type) ? [named.lon, named.lat] : null;
 }
 
 const places = z.object({
@@ -167,17 +174,18 @@ export async function mapWaypoint(place: Place, allowCity: boolean, signal: Abor
   return context && !signal.aborted ? findPoi(name, context, signal) : null;
 }
 
+type RoutePoints = [Point, Point] | [Point, Point, Point];
 function directions(
-  a: Point, b: Point, mode: "walk" | "drive", option: "routePath" | "routeSummary", signal: AbortSignal,
+  points: RoutePoints, mode: "walk" | "drive", option: "routePath" | "routeSummary", signal: AbortSignal,
 ) {
   return request("route/directions", { "api-version": "2025-01-01" }, signal, {
     type: "FeatureCollection",
     travelMode: mode === "walk" ? "walking" : "driving",
     routeOutputOptions: [option],
-    features: [a, b].map((coordinates, pointIndex) => ({
+    features: points.map((coordinates, pointIndex) => ({
       type: "Feature",
       geometry: { type: "Point", coordinates },
-      properties: { pointIndex, pointType: "waypoint" },
+      properties: { pointIndex, pointType: points.length === 3 && pointIndex === 1 ? "viaWaypoint" : "waypoint" },
     })),
   });
 }
@@ -195,7 +203,7 @@ const geometry = z.discriminatedUnion("type", [
 export async function mapPath(
   a: Point, b: Point, mode: "walk" | "drive", signal: AbortSignal,
 ): Promise<Point[] | null> {
-  const result = routePaths.safeParse(await directions(a, b, mode, "routePath", signal));
+  const result = routePaths.safeParse(await directions([a, b], mode, "routePath", signal));
   if (!result.success || signal.aborted) return null;
   const feature = result.data.features.find(f => f.properties.type === "RoutePath");
   const parsed = geometry.safeParse(feature?.geometry);
@@ -220,6 +228,21 @@ const routes = z.object({
   })),
 });
 
+type Summary = { minutes: number; km: number };
+const samePoint = (a: Point, b: Point) => a[0] === b[0] && a[1] === b[1];
+
+async function routeSummary(points: RoutePoints, mode: "walk" | "drive", signal: AbortSignal): Promise<Summary | null> {
+  const data = await directions(points, mode, "routeSummary", signal);
+  const parsed = routes.safeParse(data);
+  if (!parsed.success || signal.aborted) return null;
+  const path = parsed.data.features.find(f => f.properties.type === "RoutePath")?.properties;
+  if (!path?.distanceInMeters || !path.durationInSeconds) return null;
+  return {
+    minutes: Math.ceil(path.durationInSeconds / 60),
+    km: Math.round(path.distanceInMeters) / 1000,
+  };
+}
+
 /** A route summary only. Do not send route geometry or turn-by-turn directions to the client. */
 export async function routeTravel(
   from: Place, to: Place, mode: "walk" | "drive", signal: AbortSignal,
@@ -227,17 +250,28 @@ export async function routeTravel(
   if (!env.AZURE_MAPS_KEY || signal.aborted || (mode !== "walk" && mode !== "drive")) return null;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
   const [a, b] = await Promise.all([waypoint(from, deadline), waypoint(to, deadline)]);
-  if (!a || !b || (a.lon === b.lon && a.lat === b.lat)) return null;
-  const data = await directions([a.lon, a.lat], [b.lon, b.lat], mode, "routeSummary", deadline);
-  const parsed = routes.safeParse(data);
-  if (!parsed.success || deadline.aborted) return null;
-  const path = parsed.data.features.find(f => f.properties.type === "RoutePath")?.properties;
-  if (!path?.distanceInMeters || !path.durationInSeconds) return null;
-  return {
-    mode, source: "route",
-    minutes: Math.ceil(path.durationInSeconds / 60),
-    km: Math.round(path.distanceInMeters) / 1000,
-  };
+  if (!a || !b || samePoint(a, b)) return null;
+  const summary = await routeSummary([a, b], mode, deadline);
+  return summary && { mode, source: "route", ...summary };
+}
+
+/** Compare travel only. Both routes share the same endpoints, mode and time budget.
+ * A viaWaypoint forces the route through the stop without adding visit time. */
+export async function compareDetour(
+  from: Place, via: Place, to: Place, mode: "walk" | "drive", signal: AbortSignal,
+): Promise<{ direct: Summary; via: Summary } | null> {
+  if (!env.AZURE_MAPS_KEY || signal.aborted || (mode !== "walk" && mode !== "drive")) return null;
+  const stops = [from, via, to];
+  const names = stops.map(stop => normalized([stop.name, stop.address].join(" ")));
+  if (names.includes("") || new Set(names).size !== stops.length) return null;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+  const [a, b, c] = await Promise.all(stops.map(place => waypoint(place, deadline)));
+  if (!a || !b || !c || samePoint(a, b) || samePoint(b, c) || samePoint(a, c)) return null;
+  const [direct, detour] = await Promise.all([
+    routeSummary([a, c], mode, deadline),
+    routeSummary([a, b, c], mode, deadline),
+  ]);
+  return direct && detour && !deadline.aborted ? { direct, via: detour } : null;
 }
 
 const celsius = z.object({ unit: z.literal("C"), value: z.number() });

@@ -1,5 +1,5 @@
 import { threadSchema, type Thread, type Turn } from "@itinerary/schema";
-import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type HistoryLine } from "./chat";
+import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "./chat";
 import { findStop, type Doc } from "./editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
 import { TOOL_LIMITS } from "./trip-tool-limits";
@@ -80,9 +80,10 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
 
 export type Reference = Extract<ChatEvent, { type: "reference" }>;
 
-export async function chatReply(input: ChatInput, signal: AbortSignal, progress: (text: string) => void) {
+export async function chatReply(input: ChatInput, signal: AbortSignal, progress: (text: string, stage?: ChatStage) => void) {
   const response = await fetch("/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
+    method: "POST", headers: { "Content-Type": "application/json", "X-Travelbot-Progress": "1" },
+    body: JSON.stringify(input), signal,
   });
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => null);
@@ -106,6 +107,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
         if (!result.success || change !== undefined) throw new Error(incomplete);
         const event = result.data;
         if (event.type === "error") throw new Error(event.message);
+        if (event.type === "progress") progress(answer, event.stage);
         if (event.type === "delta") {
           answer += event.text;
           progress(answer);

@@ -165,7 +165,11 @@ class Room {
 
   connect(id: string) {
     let name = this.state.name || guest();
-    try { name = localStorage.getItem(nameKey)?.trim().slice(0, 32) || name; } catch { /* Use a guest name. */ }
+    try {
+      const saved = localStorage.getItem(nameKey)?.trim().slice(0, 32);
+      if (saved) name = saved;
+      else localStorage.setItem(nameKey, name);
+    } catch { /* Storage may be disabled. Keep the name for this session. */ }
     this.publish({ name, connected: false, peers: [] });
     let closed = false;
     let attempt = 0;

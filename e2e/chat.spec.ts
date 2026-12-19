@@ -149,6 +149,69 @@ test("discarding a review item clears just its flag and stays discarded after re
   expect(await storedTrip(page)).toEqual(trip);
 });
 
+test("Travelbot shows progress until the next answer chunk and Stop restores the draft", async ({ page }) => {
+  const chat = await startChat(page, []);
+  // Send individual stream chunks on demand. Playwright's route.fulfill sends the whole body at once.
+  const emit = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    const stream = new TransformStream();
+    const writer = stream.writable.getWriter();
+    window.fetch = (input, options) => {
+      if (input !== "/api/plan") return original(input, options);
+      options?.signal?.addEventListener("abort", () => void writer.close());
+      return Promise.resolve(new Response(stream.readable));
+    };
+    return (event: object) => writer.write(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+  });
+  const question = "Would this add a detour before lunch?";
+  await chat.composer.fill(question);
+  await chat.dialog.getByRole("button", { name: "Send message" }).click();
+  const status = chat.dialog.getByRole("status");
+  await expect(status).toHaveText("Thinking through your trip…");
+  await expect(status).toBeInViewport();
+  await emit.evaluate(send => send({ type: "delta", text: "Let me check. " }));
+  await emit.evaluate(send => send({ type: "progress", stage: "detour" }));
+  await expect(status).toHaveText("Comparing routes with Azure Maps…");
+  await expect(status).toBeInViewport();
+  await emit.evaluate(send => send({ type: "delta", text: "It’s a detour." }));
+  await expect(chat.dialog).toContainText("It’s a detour.");
+  await expect(chat.dialog).not.toContainText("Comparing routes");
+  await chat.dialog.getByRole("button", { name: "Stop reply" }).click();
+  await expect(chat.composer).toHaveValue(question);
+  await expect(chat.dialog).not.toContainText(/Thinking through|It’s a detour/);
+  expect((await storedRecord(page)).thread?.turns ?? []).toEqual([]);
+});
+
+test("a detour follow-up keeps the shared advice when Maps cannot verify the route", async ({ page }) => {
+  const original = { title: "Tokyo", cover: "plain", days: [{ date: "2027-04-08", activities: [
+    { name: "Imperial Palace plaza", time: "15:00" },
+    { name: "Marunouchi terraces", time: "17:30" },
+    { name: "Tokyo Station ramen", time: "19:15" },
+  ] }] };
+  const question = "Then, when should I do Takeshita Street?";
+  const suggestion = "Consider Takeshita Street at 17:30 after the Imperial Palace plaza.";
+  const answer = "Harajuku would be a detour before your Tokyo Station dinner. I couldn’t verify the extra travel time.";
+  const chat = await prepareTrip(page, [
+    { answer: suggestion, change: null }, { answer, change: null },
+  ], [], original);
+  await chat.open.click();
+  await chat.send(question);
+  await chat.send("Is it on the way, or is it going to cost me a lot of distance and stuff like that?");
+  expect(chat.chats[1].history).toEqual([
+    { role: "user", text: question }, { role: "assistant", text: suggestion },
+  ]);
+  await expect(chat.dialog).toContainText(answer);
+  await expect(chat.dialog).not.toContainText(/lookup result|No route available|Microsoft Azure Maps/i);
+  await expect(chat.approve).toHaveCount(0);
+
+  await page.reload();
+  await chat.open.click();
+  await expect(chat.dialog).toContainText(answer);
+  expect(chat.chats).toHaveLength(2);
+  expect(chat.writes).toHaveLength(0);
+  expect(await storedTrip(page)).toEqual(original);
+});
+
 test("a detour previews both walks through the replacement before approval", async ({ page }) => {
   const change = { ...base, kind: "replace", time: "10:30", name: "Cat Street", address: "Jingumae, Tokyo" };
   const walk = { travel: { mode: "walk", minutes: 12, source: "estimate" } };
@@ -417,7 +480,10 @@ for (const kind of ["screenshot", "booking text"] as const) {
         const png = await new Promise<Blob>(resolve => canvas.toBlob(image => resolve(image!)));
         clipboardData.items.add(new File([png], "booking.png", { type: "image/png" }));
       }
-      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      // Firefox empties the supplied DataTransfer when constructing a ClipboardEvent.
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+      element.dispatchEvent(paste);
     }, kind === "booking text" ? booking : "");
     const remove = chat.dialog.getByRole("button", { name: "Remove attachment" });
     await expect(remove).toBeVisible();

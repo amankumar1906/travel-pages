@@ -37,7 +37,7 @@ export function DayNav({ days, board, target }: Props) {
     const link = list.children[active] as HTMLElement | undefined;
     if (!link) return;
     if (link.offsetLeft < list.scrollLeft || link.offsetLeft + link.offsetWidth > list.scrollLeft + list.clientWidth) {
-      list.scrollLeft = link.offsetLeft - 12;
+      list.scrollLeft = link.offsetLeft;
     }
   }, [active]);
 

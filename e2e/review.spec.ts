@@ -53,7 +53,8 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   await expect(header.getByRole("button", { name: "Review trip" })).toBeInViewport();
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
   await expect(open).toBeInViewport();
-  await expect(header.getByRole("button", { name: "Travelbot", exact: true })).toBeInViewport();
+  await expect(header.getByRole("button", { name: "Travelbot", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Travelbot", exact: true })).toBeInViewport();
   await open.click();
   expect(bodies).toHaveLength(0);
   await dialog.getByRole("button", { name: "Run AI review" }).click();

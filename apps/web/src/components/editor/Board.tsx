@@ -17,6 +17,7 @@ export const DragContext = createContext<Preview | null>(null);
 type Props = {
   days: DayDoc[];
   children: ReactNode;
+  exportAction?: ReactNode;
   onDrop: (key: string, day: number, index: number, keyboard: boolean) => void;
   announce: (message: string) => void;
 };
@@ -54,7 +55,7 @@ function edgeSpeed(position: number, min: number, max: number) {
 
 // Track a proposed slot while the card is in flight. Only a successful drop
 // changes the trip, so autosave never receives a half-finished move.
-export function Board({ days, children, onDrop, announce }: Props) {
+export function Board({ days, children, exportAction, onDrop, announce }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const session = useRef<Move | null>(null);
@@ -242,8 +243,12 @@ export function Board({ days, children, onDrop, announce }: Props) {
   }
 
   return (
-    <div data-live="board" className={styles.board} data-count={Math.min(days.length, 5)} data-dragging={preview ? "" : undefined}>
-      <DayNav days={days} board={list} target={preview?.target?.day} />
+    <div data-live="board" className={styles.board} data-count={Math.min(days.length, 5)}
+      data-export={exportAction ? "" : undefined} data-dragging={preview ? "" : undefined}>
+      <div className={styles.boardTools}>
+        <DayNav days={days} board={list} target={preview?.target?.day} />
+        {exportAction}
+      </div>
       <DragContext.Provider value={preview}>
         <ol
           ref={list} className={styles.days} aria-label="Trip itinerary"

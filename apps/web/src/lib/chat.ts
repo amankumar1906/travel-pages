@@ -17,9 +17,11 @@ export type ChatInput = {
 };
 
 export const chatEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("progress"), stage: z.enum(["route", "detour", "weather"]) }),
   z.strictObject({ type: z.literal("delta"), text: z.string() }),
   z.strictObject({ type: z.literal("reference"), text: z.string(), source: z.enum(["route", "weather"]) }),
   z.strictObject({ type: z.literal("done"), change: changeSchema.nullable() }),
   z.strictObject({ type: z.literal("error"), message: z.string() }),
 ]);
 export type ChatEvent = z.infer<typeof chatEventSchema>;
+export type ChatStage = Extract<ChatEvent, { type: "progress" }>["stage"];

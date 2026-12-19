@@ -46,7 +46,7 @@ function SaveStatus({ state }: { state: SaveState }) {
 
   return (
     <div className={styles.actions}>
-      <span role="status" className={styles.status} data-state={state.status}>
+      <span role="status" className={state.status === "saved" ? "visually-hidden" : styles.status} data-state={state.status}>
         {STATUS_LABEL[state.status]}
       </span>
       <button className={"btn btn-primary " + styles.copyLink} aria-label={result === "copied" ? "Copied" : "Copy link"}
@@ -113,7 +113,8 @@ function SavedEditor({ stored }: { stored: StoredTrip }) {
       remoteTitle={blocked || state.status !== "saved" ? undefined : remoteTitle}
       busy={!!conflict}
       onChange={queue}
-      status={<><Participants room={room} revision={state.status === "saved" ? displayedVersion : undefined} /><SaveStatus state={state} /></>}
+      status={<SaveStatus state={state} />}
+      tripChat={<Participants room={room} revision={state.status === "saved" ? displayedVersion : undefined} />}
       notice={
         conflict ? <div className={styles.conflict} role="alert">
           <div><strong>Conflicting edits</strong><p>{conflict.labels.join(", ")} changed while you were editing. Choose which version to keep.</p></div>

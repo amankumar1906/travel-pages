@@ -23,6 +23,7 @@
   width: var(--width);
   min-height: var(--bar-height);
 }
+.headerActions { position: relative; display: flex; align-items: center; gap: .72rem; }
 .actions { position: relative; display: flex; align-items: center; gap: 1.25rem; }
 .actions button { font-size: .92rem; }
 .example { font-size: .9rem; color: var(--muted); }
@@ -147,6 +148,8 @@
   --leg-gap: 32px;
   --space: var(--leg-gap);
   --offset: 5rem;
+  --export-space: 8.8rem;
+  --export-inset: 1.25rem;
   margin-top: clamp(1.6rem, 3.8svh, 2.6rem);
 }
 .board[data-count="1"] { --columns: 1; }
@@ -167,18 +170,28 @@
   scrollbar-width: thin;
   scrollbar-color: var(--rule-strong) transparent;
 }
-.nav {
+.boardTools {
   position: sticky;
   top: var(--bar-height);
+  z-index: 4;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .5rem;
+  background: var(--paper);
+}
+.nav {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: none;
   align-items: center;
   gap: .35rem;
-  background: var(--paper);
   padding-block: .68rem;
   overflow-x: auto;
-  z-index: 4;
   scrollbar-width: none;
-  margin-bottom: .8rem;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
 }
 .nav a {
   display: grid;
@@ -191,11 +204,13 @@
   white-space: nowrap;
   border-radius: 999px;
   outline-offset: -2px;
+  scroll-snap-align: start;
 }
 .nav a:hover { background: var(--accent-soft); }
 .nav a[aria-current] { background: var(--ink); color: white; }
 .nav a[data-over] { background: var(--red); color: white; }
-.board[data-count="5"] { margin-top: .65rem; --offset: 8.7rem; }
+.board[data-count="5"] { margin-top: .65rem; --offset: 8.7rem; --export-space: 0px; --export-inset: 0px; }
+.board[data-count="5"] .boardTools { margin-bottom: .8rem; }
 .board[data-count="5"] .nav { display: flex; }
 .day {
   min-width: 0;
@@ -220,6 +235,14 @@
 .dayNumber { font: italic 400 2.15rem/1 var(--editorial); letter-spacing: -.015em; word-spacing: .055em; }
 .dayTitle { font-size: .92rem; color: var(--muted); font-weight: 460; letter-spacing: -.02em; }
 .dayCount { color: var(--muted); font-size: .84rem; white-space: nowrap; letter-spacing: -.01em; }
+/* Without tabs, reserve the end of the last heading for the same action. */
+.board[data-export] .day:last-child .dayHeader {
+  padding-inline-end: var(--export-space);
+  container: end-day / inline-size;
+}
+@container end-day (max-width: 13rem) {
+  .dayCount { display: none; }
+}
 .day:target .dayNumber { animation: point 2.4s ease-out; }
 @keyframes point { from, 40% { color: var(--red); } }
 .empty {
@@ -358,6 +381,8 @@
 .stops[data-append]::after { top: calc(100% + .28rem); }
 .day :is(button, textarea, input, select) { scroll-margin-top: calc(var(--offset) - 4rem); }
 @media (min-width: 981px) {
+  .board:not([data-count="5"]) .boardTools { top: calc(var(--bar-height) + .8rem); }
+  .board[data-count="4"] { --export-label: none; --export-space: 3.75rem; }
   /* Keep each column in view while scrolling through longer days. */
   .board:not([data-count="5"]) .days { overflow: visible; }
   .board:not([data-count="5"]) .day > section {
@@ -411,9 +436,17 @@
   .dayTitle, .dayCount { font-size: .81rem; }
   .summary { padding-inline: .78rem; }
 }
+@media (min-width: 981px) and (max-width: 1219px) {
+  .board[data-count="3"] { --export-label: none; --export-space: 3.75rem; }
+}
+@media (min-width: 661px) and (max-width: 830px) {
+  .board[data-count="2"] { --export-label: none; --export-space: 3.75rem; }
+}
 @media (max-width: 980px) {
-  .board:is([data-count="3"],[data-count="4"],[data-count="5"]) { --columns: 2; --offset: 8.6rem; margin-top: .45rem; }
+  .board:is([data-count="3"],[data-count="4"],[data-count="5"]) { --columns: 2; --offset: 8.6rem; margin-top: .45rem; --export-space: 0px; --export-inset: 0px; }
+  .board:is([data-count="3"],[data-count="4"],[data-count="5"]) .boardTools { margin-bottom: .8rem; }
   .board:is([data-count="3"],[data-count="4"],[data-count="5"]) .nav { display: flex; }
+  .board:is([data-count="1"],[data-count="2"]) .boardTools { position: relative; top: auto; }
   .cover { padding: 1.6rem; min-height: 11rem; }
 }
 @media (max-width: 660px) {
@@ -427,9 +460,11 @@
   .coverActions { inset: .75rem .75rem auto auto; }
   .launchTrip { font-size: .84rem; padding-inline: .88rem; }
   .board { --leg-gap: 36px; }
-  .board:not([data-count="1"]) { --columns: 1; --offset: 8.5rem; margin-top: .3rem; }
-  .board:not([data-count="1"]) .nav { display: flex; margin-bottom: .3rem; }
-  .nav a { padding-inline: .94rem; flex: 1; }
+  .board[data-count="1"] { --export-space: 3.25rem; }
+  .board:not([data-count="1"]) { --columns: 1; --offset: 8.5rem; margin-top: .3rem; --export-space: 0px; --export-inset: 0px; }
+  .board:not([data-count="1"]) .boardTools { position: sticky; top: var(--bar-height); margin-bottom: .3rem; }
+  .board:not([data-count="1"]) .nav { display: flex; }
+  .nav a { padding-inline: .35rem; flex: 1 0 calc((100% + .35rem) / var(--visible-tabs, 4) - .35rem); }
   .days { scroll-snap-type: x mandatory; }
   .dayHeader { margin-bottom: .9rem; }
   .dayNumber { font-size: 2rem; }
@@ -442,11 +477,14 @@
   .topbarInner > a { font-size: 1.1rem; }
   .actions .status { font-size: .76rem; }
 }
+@media (min-width: 480px) and (max-width: 660px) {
+  .nav { --visible-tabs: 5; }
+}
 @media (max-width: 375px) {
   .topbarInner > a { font-size: .97rem; }
   .actions button { padding: .5rem .7rem; }
   .actions button svg { display: none; }
-  .nav a { padding-inline: .73rem; }
+  .nav { --visible-tabs: 3; }
 }
 /* Undo: floats above the page bottom after a delete. */
 
@@ -546,11 +584,6 @@
   text-underline-offset: 0.15em;
 }
 
-.status[data-state="saved"]::before {
-  content: "✓ ";
-  color: var(--accent);
-}
-
 .status[data-state="failed"] {
   font-weight: 600;
   color: var(--danger);
@@ -558,14 +591,11 @@
 
 @container itinerary-bar (max-width: 27rem) {
   .actions .copyLink { flex: none; }
-  .actions .tip { right: -4rem; }
+  .actions .tip { right: auto; left: -2rem; }
 }
 @container itinerary-bar (max-width: 22rem) {
-  /* Keep the live status text accessible alongside the small visual indicator. */
-  .actions .status[data-state] { width: 14px; font-size: 0; text-align: center; }
-  .actions .status[data-state]::before { font-size: .9rem; }
-  .actions .status:is([data-state="saving"], [data-state="pending"])::before { content: "…"; }
-  .actions .status[data-state="failed"]::before { content: "!"; }
+  .actions .copyLink { padding-inline: .58rem; font-size: .81rem; }
+  .actions .copyLink svg { display: none; }
 }
 
 .messageActions {
@@ -681,6 +711,7 @@
 @media (min-width: 1220px) {
   .shell:has([data-panel-open]) { margin-right: var(--chat-width); --width: min(calc(100% - 3.2rem), 87rem); }
   .shell:has([data-panel-open]) .board { --gap: 1rem; }
+  .shell:has([data-panel-open]) .board[data-count="3"] { --export-label: none; --export-space: 3.75rem; }
   .shell:has([data-panel-open]) .board:not([data-count="1"]) .summary { padding-inline: .75rem; }
   .shell:has([data-panel-open]) .dayHeading { gap: .38rem; }
   .shell:has([data-panel-open]) .dayTitle { font-size: .8rem; }
@@ -707,14 +738,11 @@
   .undo { margin-left: 1.2rem; max-width: calc(50vw - 11rem); }
 }
 @media (max-width: 819px) {
-  .main:has(.undo) { padding-bottom: 5rem; }
   .undo { max-width: calc(100% - 2rem); }
 }
 
 @media (max-width: 660px) {
   .main { padding-bottom: env(safe-area-inset-bottom); }
-  .undo { bottom: calc(1rem + env(safe-area-inset-bottom)); }
-  .main:has(.undo) :is(.day button, .stop) { scroll-margin-bottom: 5rem; }
 }
 @media (min-width: 981px) and (max-height: 760px) {
   .main { padding-block: .85rem; }
@@ -737,9 +765,9 @@
 .conflict > div:last-child { display: flex; gap: .5rem; flex-shrink: 0; }
 @media (max-width: 725px) {
   .conflict { flex-wrap: wrap; }
-  .actions .copyLink { width: 42px; height: 42px; padding: 0; }
-  .actions .copyLink span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .actions .copyLink svg { display: block; }
+  .headerActions { gap: .48rem; }
+  .actions button { min-height: 44px; }
+  .actions .status[data-state] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 }
 @media (max-width: 390px) {
   .actions { gap: .3rem; }
@@ -748,4 +776,16 @@
 
 @media (max-width: 660px) {
   .cover { padding-top: 4.1rem; }
+}
+
+/* Leave enough space to scroll the last stop, stay or Add stop past Travelbot. */
+.main:has([data-conversations]) {
+  --clearance: calc(5.4rem + env(safe-area-inset-bottom));
+  padding-bottom: var(--clearance);
+}
+.main:has([data-dragging]) [data-conversations] { visibility: hidden; }
+.main:has([data-conversations]) :is(.day button, .stop) { scroll-margin-bottom: var(--clearance); }
+@media (max-width: 819px) {
+  .main:has(.undo) { --clearance: calc(8.8rem + env(safe-area-inset-bottom)); }
+  .main .undo { bottom: calc(4.7rem + env(safe-area-inset-bottom)); }
 }
