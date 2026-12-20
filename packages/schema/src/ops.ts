@@ -4,11 +4,11 @@ import { z } from "zod";
 // No URLs, payloads, exception messages, user IDs or itinerary IDs.
 const count = z.int().nonnegative();
 const evaluation = z.strictObject({
-  check: z.enum(["dates", "outline", "coverage", "order", "connections", "grounding", "target", "booking", "budget", "completion"]),
+  check: z.enum(["dates", "outline", "coverage", "order", "connections", "grounding", "target", "booking", "budget", "completion", "memory"]),
   pass: z.boolean(),
 });
 const span = z.strictObject({
-  kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal"]),
+  kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal", "memory"]),
   startMs: count,
   durationMs: count,
   ok: z.boolean(),
@@ -21,6 +21,11 @@ export const opsEventSchema = z.strictObject({
   status: count.max(599),
   durationMs: count,
   modelCalls: count,
+  // Older traces have no memory counters. Never accept the summary or turns here.
+  historyTokens: count.optional(),
+  historyEntries: count.optional(),
+  foldedTurns: count.optional(),
+  memoryUsed: z.boolean().optional(),
   mapsCalls: count,
   tools: count,
   days: count,
@@ -38,8 +43,12 @@ export const opsEventSchema = z.strictObject({
   spans: z.array(span).max(64),
 });
 
+const scenarios = z.enum([
+  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour",
+  "memory_recall", "memory_correction", "memory_avoid", "memory_board",
+]);
 const scenarioResult = z.strictObject({
-  scenario: z.enum(["la_dates", "clarification", "la_draft", "park_swap", "flight", "detour"]),
+  scenario: scenarios,
   pass: z.boolean(),
   durationMs: count,
   result: z.enum(["passed", "mismatch", "unavailable"]),
@@ -48,7 +57,7 @@ const scenarioResult = z.strictObject({
 export const opsRunSchema = z.strictObject({
   id: z.uuid(),
   version: z.string().regex(/^[a-f0-9]{7,12}$/),
-  cases: z.array(scenarioResult).min(1).max(6)
+  cases: z.array(scenarioResult).min(1).max(scenarios.options.length)
     .refine(items => new Set(items.map(item => item.scenario)).size === items.length),
 });
 

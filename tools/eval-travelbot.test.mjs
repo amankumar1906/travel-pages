@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { opsRunSchema } from "@itinerary/schema";
 import { grade, run, scenarios } from "./eval-travelbot.mjs";
 
 const plan = {
@@ -26,6 +27,14 @@ const days = [0, 1, 2].map(index => ({
   activities: [{ time: "09:00", pin }, { time: "10:00", pin: { ...pin, lat: 34.012 }, travel: route }],
 }));
 
+const delta = text => ({ type: "delta", text });
+const memory = {
+  covered: 21, summary: { preferences: ["Pescatarian meals"], avoid: [], constraints: [], decisions: [] },
+};
+const breakfast = {
+  ...arrival, kind: "update", day: 0, stop: 0, name: null, address: null, time: "09:15",
+};
+const park = { ...proposal, name: "Palisades Park", address: "Ocean Ave, Santa Monica" };
 const examples = {
   la_dates: [done({ result: { plan } })],
   clarification: [done({ result: { plan: null, answer: "What dates should I use?" } })],
@@ -33,6 +42,10 @@ const examples = {
   park_swap: [done({ change: proposal })],
   flight: [done({ change: arrival })],
   detour: [detour, done({ change: null })],
+  memory_recall: [delta("Pesca"), delta("tarian."), done({ change: null, memory })],
+  memory_correction: [done({ change: breakfast })],
+  memory_avoid: [done({ change: park })],
+  memory_board: [delta("The pier is at 13:30."), done({ change: null })],
 };
 
 test("recognises one passing response per scenario", () => {
@@ -89,14 +102,57 @@ test("prose alone, the wrong via stop or a proposed edit cannot pass the detour 
   assert.ok(grade("detour", [detour, done({ change: proposal })]));
 });
 
-test("six independent requests and a single redacted report, including failed and unavailable checks", async t => {
+test("recall requires both a real summary and an answer after 30 unrelated exchanges", () => {
+  const { threadContext, message } = scenarios.memory_recall;
+  assert.equal(threadContext.turns.length, 31);
+  assert.equal(threadContext.memory, undefined);
+  assert.doesNotMatch(JSON.stringify([message, ...threadContext.turns.slice(1)]), /pescatarian/i);
+  const end = examples.memory_recall.at(-1);
+  for (const events of [
+    [delta("Pescatarian"), done({ change: null })],
+    [delta("Pescatarian"), { ...end, memory: { ...memory, covered: 0 } }],
+    [delta("Pescatarian"), { ...end, memory: { ...memory, summary: { ...memory.summary, preferences: [] } } }],
+    [delta("Vegan"), end], [delta("Not pescatarian"), end], [delta("Pescatarian"), { ...end, change: proposal }],
+  ]) assert.ok(grade("memory_recall", events));
+});
+
+test("a new preference wins over old memory and only the requested card changes", () => {
+  for (const change of [null, { ...breakfast, time: "07:30" }, { ...breakfast, day: 1 },
+    { ...breakfast, stop: 1 }, { ...breakfast, kind: "add" }, { ...breakfast, notes: "New plan" }]) {
+    assert.ok(grade("memory_correction", [done({ change })]));
+  }
+});
+
+test("the replacement must respect an earlier rejection, not just name a different place", () => {
+  for (const change of [proposal, { ...park, stop: 2 }, { ...park, name: "Another park" },
+    { ...park, address: "Tongva Park" }, { ...park, time: "14:30" }]) {
+    assert.ok(grade("memory_avoid", [done({ change })]));
+  }
+});
+
+test("the board takes precedence over stale memory with no unrequested edit", () => {
+  for (const text of ["11:30", "11:30 or 13:30", "13:35", "I don't know"]) {
+    assert.ok(grade("memory_board", [delta(text), done({ change: null })]));
+  }
+  assert.ok(grade("memory_board", [delta("13:30"), done({ change: proposal })]));
+});
+
+test("the same operations schema reads historical runs and all ten cases without raw memory", () => {
+  const base = { id: "115a3d22-86b3-4348-90cf-2bab2ab92489", version: "0123456" };
+  const cases = Object.keys(examples).map(scenario => ({ scenario, pass: true, result: "passed", durationMs: 200 }));
+  assert.equal(opsRunSchema.safeParse({ ...base, cases: cases.slice(0, 6) }).success, true);
+  assert.equal(opsRunSchema.safeParse({ ...base, cases }).success, true);
+  assert.equal(opsRunSchema.safeParse({ ...base, cases: [{ ...cases[6], memory }] }).success, false);
+});
+
+test("ten independent requests and a single redacted report, including failed and unavailable checks", async t => {
   const calls = [];
   const logs = t.mock.method(console, "log", () => {});
   const token = "synthetic-test-secret-key";
   const base = "https://travel.example";
   const passed = await run(base, token, "abc1234", async (url, init) => {
     calls.push({ url, ...init });
-    if (calls.length === 7) return new Response(null, { status: 204 });
+    if (url.endsWith("/api/ops/runs")) return new Response(null, { status: 204 });
     if (calls.length === 1) return Response.json({ message: token }, { status: 429 });
     if (calls.length === 2) return new Response(JSON.stringify(done({ result: { plan } })));
     if (calls.length === 3) return new Response('{"type":"error","message":"sensitive"}' + "\n" + JSON.stringify(done()));
@@ -104,8 +160,8 @@ test("six independent requests and a single redacted report, including failed an
     return new Response(events.map(e => JSON.stringify(e)).join("\n") + "\n");
   });
   assert.equal(passed, false);
-  assert.equal(calls.length, 7);
-  for (const [index, call] of calls.slice(0, 6).entries()) {
+  assert.equal(calls.length, 11);
+  for (const [index, call] of calls.slice(0, -1).entries()) {
     assert.equal(call.url, base + "/api/plan");
     assert.equal(call.headers["X-Ops-Synthetic"], token);
     assert.equal(call.headers["X-Travelbot-Journeys"], "1");
@@ -117,9 +173,9 @@ test("six independent requests and a single redacted report, including failed an
   assert.equal(last.headers.Authorization, "Bearer " + token);
   const report = JSON.parse(last.body);
   assert.equal(report.version, "abc1234");
-  assert.deepEqual(report.cases.map(c => c.result), ["unavailable", "mismatch", "unavailable", "passed", "passed", "passed"]);
+  assert.deepEqual(report.cases.map(c => c.result), ["unavailable", "mismatch", "unavailable", ...Array(7).fill("passed")]);
   const logged = logs.mock.calls.map(call => call.arguments.join(" ")).join("\n");
-  assert.doesNotMatch(logged + last.body, /synthetic-test-secret|sensitive|ZD42K9|Tongva Park|headings|preferences/);
+  assert.doesNotMatch(logged + last.body, /synthetic-test-secret|sensitive|ZD42K9|Tongva Park|headings|preferences|pescatarian|threadContext/i);
 });
 
 test("refuses unsafe origins, missing tokens and invalid revisions before any request", async () => {

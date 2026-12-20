@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import type { StoredTrip, Thread, Turn } from "@itinerary/schema";
+import type { StoredTrip, Thread, TripMemory, Turn } from "@itinerary/schema";
 import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
@@ -270,11 +270,18 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       }
       const turn = {
         question,
+        ...(attachment && { booking: true }),
         answer: reply.answer || "I checked this for you.",
         ...(selected && { focus: "Day " + (selected.day + 1) + " · " + selected.stop.name }),
       };
-      const next = reply.change ? { ...thread, pending: { ...turn, change: reply.change } }
-        : record(thread, turn);
+      // A compacted prefix and the reply are committed with one version
+      // check. A cancelled or stale turn can never publish its memory.
+      const updated = reply.memory ? { ...thread, memory: {
+        summary: reply.memory.summary,
+        covered: (thread.memory?.covered ?? 0) + reply.memory.covered,
+      } } : thread;
+      const next = reply.change ? { ...updated, pending: { ...turn, change: reply.change } }
+        : record(updated, turn);
       if (await save(next)) {
         setPanel(current => current && { mode: current.mode });
         setDraft("");
@@ -320,11 +327,21 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     const proposal = pending?.change;
     const affected = proposal && (changes[proposal.day] || (proposal.toDay !== null && changes[proposal.toDay]));
     const updated = issue ? { ...retained, pending: affected ? null : pending }
-      : record(retained, { ...turn, outcome: "applied" });
+      : record(retained, { ...turn, ...(pending?.booking && { booking: true }), outcome: "applied" });
     if (await save(updated, next, highlight)) {
       setUndo({ before: doc, thread: issue ? thread : { ...thread, pending: null },
         key: highlight, review: issue ? turn.answer : undefined });
     }
+  }
+
+  async function forget(category: keyof TripMemory, index: number) {
+    const memory = thread.memory;
+    if (locked || !memory?.summary[category][index]) return;
+    // Keep the covered prefix so removing a remembered detail doesn't
+    // cause its source messages to be summarized again next time.
+    const summary = { ...memory.summary,
+      [category]: memory.summary[category].filter((_, i) => i !== index) };
+    if (await save({ ...thread, memory: { ...memory, summary } })) setUndo(null);
   }
 
   async function revert() {
@@ -338,7 +355,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     thread, panel, draft, stream, task, error, conflict, extras, findings, gaps, selected,
     canUndo: Boolean(undo && !undo.review), reviewUndo: undo?.review, locked, shared: Boolean(shared), ready,
     attachment, setAttachment, ask,
-    open, close, edited, review, addPins, send, discard, approve, revert, cancel, setDraft,
+    open, close, edited, review, addPins, send, discard, approve, revert, forget, cancel, setDraft,
     unfocus: () => setPanel(current => current && { mode: current.mode }),
   };
 }

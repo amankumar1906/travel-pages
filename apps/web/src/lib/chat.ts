@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { changeSchema, type Pin, type Travel } from "@itinerary/schema";
+import { memoryStateSchema, type ThreadContext, changeSchema, type Pin, type Travel } from "@itinerary/schema";
 export { changeSchema, type Change } from "@itinerary/schema";
 export const MAX_CHAT_IMAGE_CHARS = 1_000_000;
 export const MAX_BOOKING_TEXT_CHARS = 12_000;
@@ -13,6 +13,7 @@ export type ChatInput = {
   image?: string;
   bookingText?: string;
   history: HistoryLine[];
+  threadContext?: ThreadContext;
   context?: { day: number; stop: number };
 };
 
@@ -20,7 +21,7 @@ export const chatEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("progress"), stage: z.enum(["route", "detour", "weather", "place", "proposal"]) }),
   z.strictObject({ type: z.literal("delta"), text: z.string() }),
   z.strictObject({ type: z.literal("reference"), text: z.string().trim().min(1), source: z.enum(["route", "weather", "place"]) }),
-  z.strictObject({ type: z.literal("done"), change: changeSchema.nullable(), rationale: z.string().max(500).trim().optional() }),
+  z.strictObject({ type: z.literal("done"), memory: memoryStateSchema.optional(), change: changeSchema.nullable(), rationale: z.string().max(500).trim().optional() }),
   z.strictObject({ type: z.literal("error"), message: z.string() }),
 ]);
 export type ChatEvent = z.infer<typeof chatEventSchema>;

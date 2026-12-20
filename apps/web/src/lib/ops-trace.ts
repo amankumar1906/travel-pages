@@ -19,7 +19,7 @@ type Trace = {
 const traces = new AsyncLocalStorage<Trace>();
 const elapsed = (start: number) => Math.max(0, Math.round(performance.now() - start));
 
-function synthetic(request: Request) {
+export function synthetic(request: Request) {
   const token = process.env.OPS_TOKEN;
   const value = request.headers.get("x-ops-synthetic");
   return token && value && Buffer.byteLength(token) === Buffer.byteLength(value)
@@ -110,6 +110,11 @@ export function traceCancellation(signal: AbortSignal) {
   else signal.addEventListener("abort", cancel, { once: true });
 }
 
+export function traceContext(counts: Pick<OpsEvent, "historyEntries" | "historyTokens" | "foldedTurns" | "memoryUsed">) {
+  const trace = traces.getStore();
+  if (trace && !trace.closed) Object.assign(trace.event, counts);
+}
+
 export function countLookup() {
   const trace = traces.getStore();
   if (trace && !trace.closed) trace.event.tools++;
@@ -143,11 +148,11 @@ export function startMapCall(path: string, signal: AbortSignal) {
     : path === "geocode" || path.startsWith("search/") ? "place" : "maps", signal);
 }
 
-export async function traceStep<T>(kind: "repair" | "verify" | "proposal", work: () => Promise<T>) {
+export async function traceStep<T>(kind: "repair" | "verify" | "proposal" | "memory", work: () => Promise<T>) {
   const end = span(kind);
   try {
     const result = await work();
-    end(kind !== "repair" || !!result);
+    end((kind !== "repair" && kind !== "memory") || !!result);
     return result;
   } catch (error) {
     end(false);

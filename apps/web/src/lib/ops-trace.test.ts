@@ -156,3 +156,41 @@ it("bounds spans but retains exact call counts and allows only authenticated syn
   expect(records[0].spans).toHaveLength(64);
   expect(records[0].spans[0]).toMatchObject({ kind: "verify", ok: true });
 });
+
+const recall = {
+  ...chat, message: "What are my food preferences?",
+  threadContext: { turns: Array.from({ length: 30 }, (_, i) => ({
+    question: i ? "Public question " + i : "Our group is vegetarian.",
+    answer: "Private assistant text " + i,
+  })) },
+};
+it("condenses a trip before answering, passes only the recap and recent pairs to chat, and redacts the trace", async () => {
+  const summary = { preferences: ["Our group is vegetarian."], decisions: [], avoid: [], constraints: [] };
+  azure.mockResolvedValueOnce(Response.json({ status: "completed", output: [
+    { type: "message", content: [{ type: "output_text", text: JSON.stringify({ ...summary, remove: [] }) }] },
+  ] })).mockResolvedValueOnce(sse(delta("Vegetarian"), completed()));
+  const result = await post(recall);
+  const events = (await result.text()).trim().split("\n").map(line => JSON.parse(line));
+  expect(events.at(-1)).toMatchObject({ type: "done", change: null, memory: { summary, covered: 20 } });
+  const inputs = azure.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).input);
+  expect(inputs[0]).not.toMatch(/Private assistant|203\.0|Public question 20/);
+  const packed = JSON.parse(inputs[1][0].content);
+  expect(packed.memory).toEqual(summary);
+  expect(packed.history).toHaveLength(20);
+  expect(packed.history[0].text).toBe("Public question 20");
+  expect(inputs[1].at(-1).content).toBe(recall.message);
+  await pending[0]();
+  expect(records[0]).toMatchObject({ outcome: "ok", modelCalls: 2, historyEntries: 20,
+    memoryUsed: true, foldedTurns: 20, evaluations: expect.arrayContaining([{ check: "memory", pass: true }]) });
+  expect(records[0].historyTokens).toBeGreaterThan(0);
+  expect(JSON.stringify(records[0])).not.toMatch(/vegetarian|assistant|question|203\.0/i);
+});
+
+it("keeps recent context, skips the checkpoint and records a failed memory check on a bad summary", async () => {
+  azure.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(sse(delta("Hello"), completed()));
+  const reply = await post(recall);
+  expect(await reply.text()).toContain('"type":"done","change":null}');
+  await pending[0]();
+  expect(records[0]).toMatchObject({ outcome: "ok", memoryUsed: false, historyEntries: 30,
+    foldedTurns: 0, evaluations: expect.arrayContaining([{ check: "memory", pass: false }]) });
+});

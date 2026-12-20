@@ -15,6 +15,7 @@ export const checks: Record<Check, string> = {
   dates: "Heading count matches trip dates", outline: "Distinct day headings", coverage: "All planned stops have pins",
   connections: "Travel times between stops", order: "Start times in order, no flagged conflicts",
   completion: "All requested days returned", target: "Valid card position", grounding: "New venue has a pin",
+  memory: "Older turns summarized successfully",
   budget: "Within model and tool limits", booking: "Booking only adds or updates, without notes",
 };
 
@@ -25,6 +26,10 @@ export const scenarios: Record<OpsRun["cases"][number]["scenario"], [string, str
   park_swap: ["Replace a beach with a park", "Tongva Park keeps the original time. Both neighboring journeys get measured."],
   flight: ["Read an overnight flight", "Use the local arrival date and time at Kansai. Leave the booking code out."],
   detour: ["Compare a detour", "Measure the direct route and the detour. Leave the itinerary unchanged."],
+  memory_recall: ["Recall a dietary preference", "Keep the group’s diet in memory and recall it after 30 unrelated exchanges."],
+  memory_correction: ["Use a corrected preference", "Propose the newer breakfast time, even when memory holds an earlier one."],
+  memory_avoid: ["Respect a rejected stop", "Choose the alternative park without suggesting the one the group ruled out."],
+  memory_board: ["Prioritize the current board", "Report the time on the pier card when an older plan in memory disagrees."],
 };
 
 export function time(value: string, full = false) {
@@ -34,8 +39,8 @@ export function time(value: string, full = false) {
 export function elapsed(ms: number) {
   return ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(2)) + " s";
 }
-export function count(n: number, noun: string) {
-  return n + " " + noun + (n === 1 ? "" : "s");
+export function count(n: number, noun: string, plural = noun + "s") {
+  return n + " " + (n === 1 ? noun : plural);
 }
 export const needsAttention = (row: Row) => row.outcome !== "ok" || row.evaluations.some(e => !e.pass);
 export function summarize(events: Row[]) {

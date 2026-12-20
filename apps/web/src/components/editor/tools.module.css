@@ -208,6 +208,11 @@
   box-shadow: 0 1px 6px #3025180a;
 }
 .checks { margin-top: .38rem; }
+.facts { margin: .85rem 0 .35rem; }
+.facts h3 { font-size: .85rem; color: var(--ink-soft); }
+.facts > div { display: flex; align-items: center; justify-content: space-between; gap: .7rem; font-size: .91rem; }
+.facts span { overflow-wrap: anywhere; }
+.facts button.link { min-height: 38px; margin: 0; }
 .checks summary {
   display: flex;
   align-items: center;

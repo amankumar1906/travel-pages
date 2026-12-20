@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isIsoDate, LIMITS, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
+import { threadContextSchema, isIsoDate, LIMITS, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
 import { routeTravel, tripWeather } from "./azure-maps";
 import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
@@ -38,6 +38,7 @@ const chat = z.strictObject({
   days,
   message: z.string().trim().min(1).max(1600),
   image: screenshot.optional(),
+  threadContext: threadContextSchema.optional(),
   bookingText: z.string().max(MAX_BOOKING_TEXT_CHARS).refine(value => !!value.trim()).optional(),
   history: z.array(z.strictObject({
     role: z.enum(["user", "assistant"]),

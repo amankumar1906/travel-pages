@@ -1,4 +1,4 @@
-import { traceOutput, traceRequest } from "@/lib/ops-trace";
+import { synthetic, traceOutput, traceRequest } from "@/lib/ops-trace";
 import { z } from "zod";
 import { MAX_DRAFT_DAYS } from "@itinerary/schema";
 import { briefInput, draftInput } from "@/lib/draft";
@@ -11,7 +11,10 @@ import { countStops, maxPinBytes, pinBytes, TOOL_LIMITS, tripCapacity } from "@/
 const plannerInput = z.union([planRequest, briefInput, draftInput]);
 const maxTextBytes = TOOL_LIMITS.planBytes;
 const tooLarge = Symbol();
-const maxBytes = maxTextBytes + maxPinBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
+// Saved exchanges have an independent transport limit. They are packed
+// server-side, and the serialized archive is never sent to the chat model.
+const maxThreadBytes = 160_000;
+const maxBytes = maxThreadBytes + 32 + maxTextBytes + maxPinBytes + MAX_CHAT_IMAGE_CHARS + ',"image":""'.length;
 const noStore = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers: noStore });
 
@@ -20,6 +23,7 @@ const fail = (error: string, status: number) => Response.json({ error }, { statu
 let minute = -1;
 let hourly = 0;
 let total = 0;
+let evaluationCount = 0;
 const clients = new Map<string, number>();
 function admit(request: Request) {
   const now = Math.floor(Date.now() / 60000);
@@ -27,7 +31,15 @@ function admit(request: Request) {
     if (Math.floor(now / 60) !== Math.floor(minute / 60)) hourly = 0;
     minute = now;
     total = 0;
+    evaluationCount = 0;
     clients.clear();
+  }
+  // Keep the signed-in operator’s ten-case run separate from user traffic.
+  if (synthetic(request)) {
+    if (evaluationCount >= 12 || hourly >= 120) return false;
+    evaluationCount++;
+    hourly++;
+    return true;
   }
   const ip = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "local";
   const count = clients.get(ip) ?? 0;
@@ -56,6 +68,11 @@ async function readBody(request: Request) {
     offset += value.length;
   }
   const data = JSON.parse(text + decoder.decode());
+  if (data?.task === "chat" && data.threadContext !== undefined) {
+    const size = Buffer.byteLength(JSON.stringify(data.threadContext));
+    if (size > maxThreadBytes) return tooLarge;
+    offset -= size + ',"threadContext":'.length;
+  }
   // Attachments and validated pins have separate budgets from model context.
   if (offset > maxTextBytes && data?.task === "chat") {
     const key = typeof data.image === "string" ? "image" : "bookingText";

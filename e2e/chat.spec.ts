@@ -28,6 +28,7 @@ const tip = {
 };
 
 type Reply = {
+  memory?: import("@itinerary/schema").MemoryState;
   answer: string;
   change: Record<string, unknown> | null;
   rationale?: string;
@@ -39,6 +40,7 @@ type ChatRequest = {
   context?: { day: number; stop: number };
   image?: string;
   bookingText?: string;
+  threadContext: { memory?: import("@itinerary/schema").MemoryState; turns: { question: string; answer: string; outcome?: string }[] };
   history: { role: string; text: string }[];
 };
 
@@ -99,7 +101,7 @@ async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip
         ...(reply.references ?? []).map(reference => ({ type: "reference", ...reference })),
         { type: "delta", text: reply.answer.slice(0, 4) },
         { type: "delta", text: reply.answer.slice(4) },
-        { type: "done", change: reply.change, rationale: reply.rationale },
+        { type: "done", change: reply.change, rationale: reply.rationale, memory: reply.memory },
       ];
       await route.fulfill({
         contentType: "application/x-ndjson",
@@ -279,9 +281,7 @@ test("a detour follow-up keeps the shared advice when Maps cannot verify the rou
   await chat.open.click();
   await chat.send(question);
   await chat.send("Is it on the way, or is it going to cost me a lot of distance and stuff like that?");
-  expect(chat.chats[1].history).toEqual([
-    { role: "user", text: question }, { role: "assistant", text: suggestion },
-  ]);
+  expect(chat.chats[1].threadContext.turns).toEqual([{ question, answer: suggestion }]);
   await expect(chat.dialog).toContainText(answer);
   await expect(chat.dialog).not.toContainText(/lookup result|No route available|Microsoft Azure Maps/i);
   await expect(chat.approve).toHaveCount(0);
@@ -480,7 +480,7 @@ test("a time edit can be undone from the drawer, and the next answer sees the re
   await expect(dialog).toContainText(question);
   await send("What time is lunch now?");
   await expect(dialog).toContainText(answer);
-  expect(chats[1].history).toContainEqual({ role: "user", text: question });
+  expect(chats[1].threadContext.turns).toContainEqual(expect.objectContaining({ question, outcome: "undone" }));
   expect(chats[1].message).toBe("What time is lunch now?");
   expect(chats[1].days[0].stops[1].time).toBe("12:00");
   expect(JSON.stringify(chats)).not.toMatch(/Private|"(notes|key|title|cover)":/);
@@ -658,3 +658,56 @@ for (const kind of ["screenshot", "booking text"] as const) {
     expect(chat.reviews).toHaveLength(0);
   });
 }
+
+test("trip memory is shared, survives reload and edits, and can be removed without replaying covered turns", async ({ page, browser }) => {
+  const summary = { preferences: ["We like quiet gardens."], constraints: [], avoid: [], decisions: [] };
+  const chat = await prepareTrip(page, [
+    { answer: "A garden fits.", change: null, memory: { summary, covered: 20 } },
+    { answer: "A quiet garden.", change: null },
+    { answer: "What would you like?", change: null },
+    { answer: "Tell me about the new trip.", change: null },
+  ]);
+  const original = await storedRecord(page);
+  const turns = Array.from({ length: 30 }, (_, i) => ({
+    question: i ? "Question " + i : summary.preferences[0], answer: "Reply " + i,
+  }));
+  const seeded = await page.request.post("/api/trips/" + original.id + "/review", { data: {
+    expected: original.updatedAt, thread: { turns, reviewed: false, dismissed: [], pending: null, suggestions: [] },
+  } });
+  expect(seeded.ok()).toBe(true);
+  await page.reload();
+  await chat.open.click();
+  await chat.send("Any ideas?");
+  await chat.close.click();
+  expect((await storedRecord(page)).thread.memory).toEqual({ summary, covered: 20 });
+  const edit = await editStop(stop(day(page, 1), "Lunch"));
+  await edit.getByLabel(/^Time/).fill("13:30");
+  await andSaved(page, () => edit.getByRole("button", { name: "Save changes" }).click());
+  const peer = await browser.newPage();
+  try {
+    await chat.observe(peer);
+    await peer.goto(page.url());
+    const other = controls(peer);
+    await other.open.click();
+    await other.send("What do we like?");
+    expect(chat.chats[1].threadContext.memory).toEqual({ summary, covered: 0 });
+    expect(chat.chats[1].threadContext.turns[0].question).toBe("Question 20");
+    await other.close.click();
+  } finally {
+    await peer.close();
+  }
+  await page.reload();
+  await chat.open.click();
+  await chat.dialog.getByText("Trip memory", { exact: true }).click();
+  await saved(page, "POST", () => chat.dialog.getByRole("button", { name: "Forget We like quiet gardens." }).click());
+  await chat.send("What do we like now?");
+  expect(chat.chats[2].threadContext.memory?.summary.preferences).toEqual([]);
+  expect(JSON.stringify(chat.chats[2])).not.toContain(summary.preferences[0]);
+  expect((await storedRecord(page)).thread.memory.covered).toBe(20);
+  await chat.close.click();
+  await importTrip(page, JSON.stringify(trip));
+  expect((await storedRecord(page)).thread?.memory).toBeUndefined();
+  await chat.open.click();
+  await chat.send("What do we like on this trip?");
+  expect(chat.chats[3].threadContext).toEqual({ turns: [] });
+});

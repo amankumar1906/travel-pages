@@ -20,6 +20,10 @@ test("operations is unlinked and protected, with read-only sessions, traces and 
   const run = { id: randomUUID(), version: "0123456", cases: [
     { scenario: "flight", result: "mismatch", pass: false, durationMs: 3150 },
     { scenario: "la_dates", result: "passed", pass: true, durationMs: 1500 },
+    { scenario: "memory_recall", result: "passed", pass: true, durationMs: 4800 },
+    { scenario: "memory_correction", result: "passed", pass: true, durationMs: 1100 },
+    { scenario: "memory_avoid", result: "passed", pass: true, durationMs: 3200 },
+    { scenario: "memory_board", result: "passed", pass: true, durationMs: 950 },
   ] };
   const submission = await page.request.post("/api/ops/runs", { data: run,
     headers: { Authorization: "Bearer " + process.env.E2E_OPS_TOKEN } });
@@ -35,7 +39,12 @@ test("operations is unlinked and protected, with read-only sessions, traces and 
   expect(log).toContain(run.id);
   expect((await page.request.post("/api/ops/runs", { data: run })).status()).toBe(401);
   await page.getByRole("button", { name: "Evaluations", exact: true }).click();
-  await expect(page.getByText("Read an overnight flight")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trip memory", exact: true })).toBeVisible();
+  for (const name of ["Recall a dietary preference", "Use a corrected preference", "Respect a rejected stop",
+    "Prioritize the current board", "Read an overnight flight"]) {
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByText("Mismatch", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Request log" }).click();
   await page.getByLabel("Request type").selectOption("brief");

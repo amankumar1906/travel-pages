@@ -83,6 +83,25 @@ function Welcome({ chat, suggest }: { chat: Discussion; suggest: (value: string)
   </div>;
 }
 
+function TripMemory({ chat }: { chat: Discussion }) {
+  const summary = chat.thread.memory?.summary;
+  if (!summary || !Object.values(summary).some(values => values.length)) return null;
+  const labels = { preferences: "Preferences", constraints: "Requirements", avoid: "Avoid", decisions: "Decisions" };
+  return <details className={styles.checks}>
+    <summary>Trip memory <ChevronDown size={16} aria-hidden="true" /></summary>
+    <p>From earlier messages. Removing a detail updates memory for everyone and keeps the chat history.</p>
+    {(Object.keys(labels) as (keyof typeof labels)[]).map(category => summary[category].length > 0 &&
+      <section className={styles.facts} key={category}>
+        <h3>{labels[category]}</h3>
+        {summary[category].map((fact, index) => <div key={index}>
+          <span>{fact}</span>
+          <button type="button" className={styles.link} disabled={chat.locked} aria-label={"Forget " + fact}
+            onClick={() => void chat.forget(category, index)}>Forget</button>
+        </div>)}
+      </section>)}
+  </details>;
+}
+
 export function Travelbot({ doc, chat, children }: Props & { children: React.ReactNode }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -157,6 +176,7 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
         chat.setDraft(value);
         input.current?.focus();
       }} />}
+      <TripMemory chat={chat} />
       {messages.length > 8 && !showAll && <button className={styles.link} onClick={() => setShowAll(true)}>Show earlier messages</button>}
       {(showAll ? messages : messages.slice(-8)).map(({ turn, index }) => (
         <Exchange key={index} turn={turn}>

@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { chatInput, chatReply, discardFinding, activeFindings, emptyThread, boundedThread } from "./conversation";
 import { fromTrip } from "./editor";
+import { planContext } from "./context-budget";
 
 const doc = fromTrip({ title: "private title", cover: "plain", days: [
   { date: "2027-03-03", activities: [
@@ -10,7 +11,7 @@ const doc = fromTrip({ title: "private title", cover: "plain", days: [
 ] });
 const input = chatInput(doc, emptyThread(), "Change the time");
 const change = {
-  kind: "update", day: 0, stop: 0, toDay: null, to: null, time: "10:30",
+  kind: "update" as const, day: 0, stop: 0, toDay: null, to: null, time: "10:30",
   name: null, address: null, notes: null,
 };
 function respond(...events: object[]) {
@@ -51,9 +52,40 @@ describe("per-trip review", () => {
     const thread = boundedThread({ ...emptyThread(), turns });
     expect(new Blob([JSON.stringify(thread)]).size).toBeLessThan(160000);
     const body = chatInput(doc, thread, "Continue");
-    expect(new Blob([JSON.stringify(body)]).size).toBeLessThanOrEqual(28000);
-    expect(body.history.length).toBeLessThanOrEqual(12);
-    expect(body.history.at(-2)?.text).toBe("Question 39");
+    expect(new Blob([JSON.stringify(body.threadContext)]).size).toBeLessThanOrEqual(160000);
+    expect(body.history).toEqual([]);
+    expect(body.threadContext?.turns.at(-1)?.question).toBe("Question 39");
+  });
+
+  it("drops both lines of a pending change when only its reply would fit beside the brief", () => {
+    const large = fromTrip({ title: "Trip", days: [{
+      date: "2027-03-04", activities: Array.from({ length: 100 }, () => ({
+        name: "Garden", address: "x".repeat(228),
+      })),
+    }] });
+    const thread = {
+      ...emptyThread(), preferences: "Visit gardens",
+      pending: { question: "q".repeat(1600), answer: "a".repeat(800), change },
+    };
+    const packed = chatInput(large, thread, "What changed?");
+    expect(packed.history).toEqual([{ role: "user", text: "Original trip brief · Visit gardens" }]);
+  });
+
+  it("keeps a truncated pending reply and its time after completed turns", () => {
+    const thread = {
+      ...emptyThread(), preferences: "Visit gardens",
+      turns: [{ question: "Where first?", answer: "Gallery" }],
+      pending: { question: "Move the gallery", answer: "a".repeat(6000), change },
+    };
+    const packed = planContext(chatInput(doc, thread, "What changed?"));
+    const pending = packed.recent.at(-1)!;
+    expect(packed.recent.map(line => line.text).slice(0, -1)).toEqual([
+      "Original trip brief · Visit gardens", "Where first?", "Gallery", "Move the gallery",
+    ]);
+    expect(pending.role).toBe("assistant");
+    expect(pending.text.length).toBeLessThanOrEqual(2400);
+    expect(pending.text).toContain("Pending only");
+    expect(pending.text).toContain("10:30");
   });
 
   it("retains the same chat history when the map has a pin for every stop", () => {
@@ -66,8 +98,8 @@ describe("per-trip review", () => {
     const thread = { ...emptyThread(), turns: [{ question: "What next?", answer: "Dinner." }] };
     const pinned = chatInput(trip(true), thread, "Change it");
     expect(pinned.days[0].stops[99].pin).toEqual(pin);
-    expect(pinned.history).toHaveLength(2);
-    expect(pinned.history).toEqual(chatInput(trip(false), thread, "Change it").history);
+    expect(pinned.threadContext?.turns).toEqual(thread.turns);
+    expect(pinned.threadContext).toEqual(chatInput(trip(false), thread, "Change it").threadContext);
   });
 
   it("passes tool activity to the UI separately from the saved answer", async () => {
@@ -140,4 +172,22 @@ describe("per-trip review", () => {
       await expect(chatReply(input, new AbortController().signal, vi.fn())).rejects.toThrow();
     }
   });
+});
+
+it("preserves per-trip memory across manual edits and counts covered turns after both retention limits", async () => {
+  const { record, withoutProposals } = await import("./conversation");
+  const summary = { preferences: ["Vegan"], constraints: [], decisions: [], avoid: [] };
+  const turns = Array.from({ length: 40 }, (_, i) => ({ question: "Question " + i, answer: "OK" }));
+  const first = { ...emptyThread(), memory: { covered: 30, summary }, turns };
+  const latest = withoutProposals(record(first, { question: "Latest", answer: "Thanks" }));
+  expect(latest.memory).toEqual({ covered: 29, summary });
+  expect(first.memory.covered).toBe(30);
+  const resized = boundedThread({ ...latest, turns: latest.turns.map(t => ({ ...t, answer: "夜".repeat(1800) })) });
+  expect(resized.turns.length).toBeLessThan(40);
+  expect(resized.memory?.covered).toBe(resized.turns.length - 11);
+  expect(resized.turns[resized.memory!.covered].question).toBe("Question 30");
+  const sent = chatInput(doc, resized, "Dinner?");
+  expect(sent.threadContext?.turns[0].question).toBe("Question 30");
+  expect(sent.threadContext?.memory).toEqual({ covered: 0, summary });
+  expect(chatInput(doc, emptyThread(), "Morning?").threadContext?.memory).toBeUndefined();
 });

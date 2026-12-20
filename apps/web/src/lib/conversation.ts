@@ -1,4 +1,4 @@
-import { threadSchema, type Thread, type Turn } from "@itinerary/schema";
+import { threadSchema, type MemoryState, type Thread, type Turn } from "@itinerary/schema";
 import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "./chat";
 import { findStop, type Doc } from "./editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
@@ -9,7 +9,7 @@ export function emptyThread(): Thread {
 }
 
 export function withoutProposals(thread: Thread): Thread {
-  return { ...emptyThread(), turns: thread.turns, reviewed: thread.reviewed, preferences: thread.preferences };
+  return { ...emptyThread(), turns: thread.turns, memory: thread.memory, reviewed: thread.reviewed, preferences: thread.preferences };
 }
 
 const timingId = (issue: Finding) => [issue.day, issue.stop, issue.title].join(".");
@@ -28,12 +28,19 @@ export function discardFinding(thread: Thread, item: Finding): Thread {
 }
 
 export function record(thread: Thread, turn: Turn): Thread {
-  return { ...thread, pending: null, turns: [...thread.turns, turn].slice(-40) };
+  const turns = [...thread.turns, turn];
+  const memory = thread.memory && {
+    ...thread.memory, covered: Math.max(0, thread.memory.covered - Math.max(0, turns.length - 40)),
+  };
+  return { ...thread, pending: null, turns: turns.slice(-40), ...(memory && { memory }) };
 }
 
 export function boundedThread(thread: Thread) {
   const next = threadSchema.parse(thread);
-  while (next.turns.length > 1 && new Blob([JSON.stringify(next)]).size > 158_000) next.turns.shift();
+  while (next.turns.length > 1 && new Blob([JSON.stringify(next)]).size > 158_000) {
+    next.turns.shift();
+    if (next.memory?.covered) next.memory.covered--;
+  }
   return next;
 }
 
@@ -41,23 +48,24 @@ export function boundedThread(thread: Thread) {
 // or a full thread as chat input. Map results also stay out of model context.
 export function chatInput(doc: Doc, thread: Thread, message: string, key?: string): ChatInput {
   const selected = key ? findStop(doc, key) : null;
-  const history: HistoryLine[] = [];
+  // Trim whole groups so a pending reply can never be paired with the brief.
+  const groups: HistoryLine[][] = [];
+  if (thread.preferences) {
+    groups.push([{ role: "user", text: "Original trip brief · " + thread.preferences }]);
+  }
   if (thread.suggestions.length) {
-    history.push({ role: "assistant", text: "Review findings\n" + thread.suggestions.map(item =>
+    const review = "Review findings\n" + thread.suggestions.map(item =>
       "Day " + (item.day + 1) + " · " + doc.days[item.day]?.stops[item.stop]?.name +
-      " · " + item.title + " — " + item.reason + (item.name ? " (" + item.name + ")" : "")).join("\n") });
+      " · " + item.title + " — " + item.reason + (item.name ? " (" + item.name + ")" : "")).join("\n");
+    groups.push([{ role: "assistant", text: review.slice(0, 2400) }]);
   }
-  for (const turn of thread.turns.slice(-6)) {
-    if (turn.question) history.push({ role: "user", text: turn.question });
-    history.push({ role: "assistant", text: [
-      turn.focus, turn.answer, turn.outcome ? "Change " + turn.outcome : "",
-    ].filter(Boolean).join("\n") });
-  }
-  if (thread.pending) {
+  if (thread.pending?.question.trim()) {
     const { question, answer, change, focus } = thread.pending;
     const { kind, day, stop, toDay, to, time, name, address } = change;
-    history.push({ role: "user", text: question }, { role: "assistant",
-      text: [focus, answer, "Pending only", JSON.stringify({ kind, day, stop, toDay, to, time, name, address })].filter(Boolean).join("\n") });
+    const proposal = JSON.stringify({ kind, day, stop, toDay, to, time, name, address });
+    // Keep the pending marker and proposed fields ahead of a long rationale.
+    const text = ["Pending only", proposal, focus, answer].filter(Boolean).join("\n");
+    groups.push([{ role: "user", text: question }, { role: "assistant", text: text.slice(0, 2400) }]);
   }
   const body: ChatInput = {
     task: "chat",
@@ -65,17 +73,21 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
       date, stops: stops.map(({ name, address, pin, time, travel }) => ({ name, address, pin, time, travel })),
     })),
     message,
-    history: history.filter(h => h.text.trim()).slice(-12).map(h => ({ ...h, text: h.text.slice(0, 2400) })),
+    history: groups.flat(),
     ...(selected && { context: { day: selected.day, stop: selected.index } }),
   };
-  // The original brief stays available even after older turns age out.
-  if (thread.preferences) {
-    body.history = [{ role: "user", text: "Original trip brief · " + thread.preferences }, ...body.history.slice(-11)];
-  }
   const budget = TOOL_LIMITS.planBytes + pinBytes(body.days);
-  while (body.history.length && new Blob([JSON.stringify(body)]).size > budget) {
-    body.history.splice(thread.preferences && body.history.length > 1 ? 1 : 0, 1);
+  while (groups.length && new Blob([JSON.stringify(body)]).size > budget) {
+    groups.splice(thread.preferences && groups.length > 1 ? 1 : 0, 1);
+    body.history = groups.flat();
   }
+  // Only send unsummarized exchanges to our server. It packs whole turns
+  // within the token budget before passing them to the model. The local
+  // coverage offset stays in the versioned thread, never in global state.
+  body.threadContext = {
+    turns: thread.turns.slice(thread.memory?.covered ?? 0),
+    ...(thread.memory && { memory: { summary: thread.memory.summary, covered: 0 } }),
+  };
   return body;
 }
 
@@ -99,6 +111,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
   const incomplete = "The reply was interrupted. Please try again.";
   let buffer = "", answer = "";
   const references: Reference[] = [];
+  let memory: MemoryState | undefined;
   let change: Change | null | undefined;
   try {
     for (;;) {
@@ -126,6 +139,11 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
         }
         if (event.type === "done") {
           change = event.change;
+          if (event.memory) {
+            if (!input.threadContext || event.memory.covered > input.threadContext.turns.length ||
+                event.memory.covered <= (input.threadContext.memory?.covered ?? 0)) throw new Error(incomplete);
+            memory = event.memory;
+          }
           // Only an explicit reason may accompany a validated proposal. Deltas
           // can describe an earlier option, and bookings can contain private codes.
           if (change) answer = (!input.image && !input.bookingText && event.rationale) || PROPOSAL_FALLBACK;
@@ -137,5 +155,5 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
     await reader.cancel().catch(() => {});
   }
   if (change === undefined || (!answer.trim() && !references.length && !change)) throw new Error(incomplete);
-  return { change, references, answer: answer.trim().slice(0, 6000) };
+  return { change, references, ...(memory && { memory }), answer: answer.trim().slice(0, 6000) };
 }

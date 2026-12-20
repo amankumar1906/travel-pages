@@ -93,7 +93,10 @@ export function finishChecks(event: OpsEvent, input: unknown) {
   if (["invalid", "limited", "cancelled"].includes(event.outcome)) return;
   if (event.task === "chat" || event.task === "booking") {
     const booking = event.task === "booking";
-    grade(event, "budget", event.modelCalls <= (booking ? 1 : 4) && event.tools <= (booking ? 0 : 3));
+    const memory = event.spans.find(s => s.kind === "memory");
+    if (memory) grade(event, "memory", memory.ok);
+    // Compaction has its own one-call allowance outside the agent loop.
+    grade(event, "budget", event.modelCalls <= (booking ? 1 : memory ? 5 : 4) && event.tools <= (booking ? 0 : 3));
   }
   if (event.task === "draft") {
     const draft = input as DraftInput;

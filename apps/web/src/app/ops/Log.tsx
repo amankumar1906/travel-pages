@@ -7,7 +7,7 @@ import s from "./ops.module.css";
 const issue = { none: "", validation: "Invalid request", quota: "Rate limit", upstream: "Provider error",
   incomplete: "Interrupted response", timeout: "Timeout", cancelled: "Request cancelled", internal: "Internal error" };
 const spans = { model: "Azure AI", maps: "Azure Maps", weather: "Weather", route: "Routing",
-  place: "Location", repair: "Repair", verify: "Verification", proposal: "Proposal" };
+  place: "Location", memory: "Trip memory", repair: "Repair", verify: "Verification", proposal: "Proposal" };
 
 function Trace({ row }: { row: Row }) {
   const stages = [...row.spans].sort((a,b) => a.startMs - b.startMs);
@@ -15,6 +15,12 @@ function Trace({ row }: { row: Row }) {
   return <div className={s.trace}>
     <p className={s.note}>HTTP {row.status} · {count(row.modelCalls, "model call")} · {count(row.mapsCalls, "Maps call")} · {count(row.tools, "chat lookup")}
       {row.proposal && " · Edit proposed"}{row.issue !== "none" && " · " + issue[row.issue]}</p>
+    {row.historyEntries !== undefined && <p className={s.note}>{[
+      count(row.historyEntries, "history entry", "history entries"),
+      row.historyTokens !== undefined && "≈" + count(row.historyTokens, "token"),
+      row.memoryUsed && "Trip memory included",
+      !!row.foldedTurns && count(row.foldedTurns, "turn") + " summarized",
+    ].filter(Boolean).join(" · ")}</p>}
     {(row.days > 0 || row.legs > 0 || row.repairs > 0) && <p className={s.note}>{[
       row.days > 0 && count(row.days, "day"),
       row.stops > 0 && row.pins + " of " + count(row.stops, "stop") + " pinned",

@@ -69,6 +69,7 @@ it("requires the internal token for reads and writes, even when the server has n
 it("rejects unapproved fields, invalid counters and oversized traces without returning private text", async () => {
   const secret = "A private hotel address";
   for (const change of [
+    { memory: secret }, { historyTokens: -1 }, { historyEntries: 0.5 }, { foldedTurns: -2 }, { memoryUsed: secret },
     { prompt: secret }, { userId: randomUUID() }, { issue: secret }, { id: "trip-link" },
     { modelCalls: -1 }, { pins: 0.5 }, { at: new Date().toISOString() },
     { spans: [{ ...event.spans[0], error: secret }] }, { spans: Array(65).fill(event.spans[0]) },
@@ -86,6 +87,19 @@ it("rejects unapproved fields, invalid counters and oversized traces without ret
     expect((await post("runs", { ...run, ...change })).statusCode).toBe(422);
   }
   expect((await pool.query("SELECT * FROM ops_samples")).rowCount).toBe(0);
+});
+
+it("reads memory measurements and legacy requests together without storing memory text", async () => {
+  const chat: OpsEvent = {
+    ...event, task: "chat", id: randomUUID(), historyTokens: 350, historyEntries: 20, foldedTurns: 6, memoryUsed: true,
+    spans: [{ kind: "memory", startMs: 0, durationMs: 450, ok: true }],
+    evaluations: [{ check: "memory", pass: true }],
+  };
+  expect((await post("events", chat)).statusCode).toBe(204);
+  expect((await post("events", event)).statusCode).toBe(204);
+  const snapshot = await get();
+  expect(snapshot.events).toEqual(expect.arrayContaining([expect.objectContaining(chat), expect.objectContaining(event)]));
+  expect(snapshot.events.find(row => row.id === event.id)).not.toHaveProperty("historyTokens");
 });
 
 it("concurrent retries count once and cannot overwrite a run or a production event", async () => {

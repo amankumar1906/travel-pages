@@ -2,7 +2,7 @@
 // The fixtures are independent so a failed outline doesn't prevent testing the planner.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { changeSchema, opsRunSchema, planSchema } from "@itinerary/schema";
+import { changeSchema, memoryStateSchema, opsRunSchema, planSchema } from "@itinerary/schema";
 
 const beach = [
   ["Will Rogers State Beach", "17000 Pacific Coast Highway, Pacific Palisades, CA", "10:00", 34.036, -118.54],
@@ -15,6 +15,24 @@ const beach = [
 const beachChat = { task: "chat", history: [], days: [{ date: "2026-12-25", stops: beach }] };
 const brief = { task: "brief", today: "2026-12-20", turns: [] };
 const bookingCode = "ZD42K9";
+
+// Only the recall case starts cold. The other cases simulate an existing
+// summary after the source turns have left the saved thread.
+function remembered(facts, turns = []) {
+  return {
+    turns,
+    memory: { covered: 0, summary: { preferences: [], constraints: [], decisions: [], avoid: [], ...facts } },
+  };
+}
+
+const places = ["Santa Monica", "Venice", "Malibu", "Hollywood", "Downtown LA", "Beverly Hills"];
+const questions = [
+  "Which sights are near", "What should I pack for", "What is the history of",
+  "What is a good photo spot in", "Where can I watch the sunset in",
+];
+const followUps = places.flatMap(place => questions.map(topic => ({
+  question: topic + " " + place + "?", answer: "I can help with " + place + ".",
+})));
 
 export const scenarios = {
   la_dates: { ...brief, message: "Los Angeles from December 25 to December 30" },
@@ -43,6 +61,31 @@ export const scenarios = {
   detour: {
     ...beachChat,
     message: "Compare driving directly from Will Rogers State Beach to Santa Monica Pier with driving via the saved Santa Monica Beach stop. Check both routes and tell me if it's a detour. Don't change my plan.",
+  },
+  memory_recall: {
+    ...beachChat,
+    threadContext: { turns: [
+      { question: "Our whole group eats a pescatarian diet on this trip.", answer: "I’ll keep that in mind." },
+      ...followUps,
+    ] },
+    message: "What diet did I tell you our group follows? Just give me the diet name to send to the restaurant.",
+  },
+  memory_correction: {
+    task: "chat", history: [], days: [{ date: "2027-04-02", stops: [{ name: "Breakfast", time: "08:00" }] }],
+    threadContext: remembered({ preferences: ["We prefer breakfast at 07:30."] }, [
+      { question: "Correction, our preferred breakfast time is now 09:15.", answer: "Understood." },
+    ]),
+    message: "Propose changing only the breakfast time to our preferred time.",
+  },
+  memory_avoid: {
+    ...beachChat, context: { day: 0, stop: 1 },
+    threadContext: remembered({ avoid: ["We ruled out Tongva Park for this trip."] }),
+    message: "Replace Santa Monica Beach with either Tongva Park or Palisades Park in Santa Monica. Respect what we ruled out earlier. Propose a swap at the same time.",
+  },
+  memory_board: {
+    ...beachChat,
+    threadContext: remembered({ decisions: ["Our original meetup at Santa Monica Pier was set for 11:30."] }),
+    message: "What time is Santa Monica Pier on our current itinerary? Give only the local time in 24-hour format.",
   },
 };
 
@@ -76,8 +119,11 @@ function gradeDraft(days) {
   return null;
 }
 
-// A reason indicates a mismatch. Grade facts from structured events, independent
-// of how the assistant phrases an answer. Never publish the events themselves.
+const answerText = events => events.filter(e => e.type === "delta").map(e => e.text).join("").trim();
+
+// Keep the planner events in memory. Only fixed verdicts and elapsed time
+// leave this process. For read-only chat, grade the requested short answer
+// separately from the summary, which could otherwise supply a false match.
 export function grade(scenario, events) {
   const { result, change } = events.at(-1);
   switch (scenario) {
@@ -104,7 +150,7 @@ export function grade(scenario, events) {
       return change.journeys?.inbound && change.journeys.outbound ? null : "Missing a measured adjacent route";
     case "flight": {
       // A booking code can also span adjacent text chunks.
-      const answer = events.filter(e => e.type === "delta").map(e => e.text).join("");
+      const answer = answerText(events);
       if (JSON.stringify([answer, events]).toUpperCase().includes(bookingCode)) return "Booking identifier exposed";
       return changeSchema.safeParse(change).success && change.kind === "add" && change.day === 1 &&
         change.time === "16:00" && /KIX|Kansai/i.test(change.name + " " + change.address) && !change.notes
@@ -116,6 +162,31 @@ export function grade(scenario, events) {
         e.text.startsWith("Will Rogers State Beach → Santa Monica Pier\n") &&
         /Direct · [1-9]\d* min/.test(e.text) && /Via Santa Monica Beach · [1-9]\d* min/.test(e.text) &&
         e.text.includes("Driving only")) ? null : "Missing direct and via driving measurements";
+    case "memory_recall": {
+      const state = memoryStateSchema.safeParse(events.at(-1).memory);
+      const diet = /\bpesc[ae]tarian(?:ism|s)?\b/i;
+      if (!state.success || !state.data.covered ||
+          !Object.values(state.data.summary).flat().some(line => diet.test(line))) {
+        return "Diet missing from the new summary";
+      }
+      const answer = answerText(events);
+      return change === null && diet.test(answer) && !/\b(no|not|never|unsure|unknown|vegan|vegetarian)\b/i.test(answer)
+        ? null : "Diet missing or contradicted in the answer";
+    }
+    case "memory_correction":
+      return changeSchema.safeParse(change).success && change.kind === "update" && change.day === 0 &&
+        change.stop === 0 && change.time === "09:15" && change.name === null && change.address === null && change.notes === null
+        ? null : "Expected only the revised breakfast time";
+    case "memory_avoid":
+      return changeSchema.safeParse(change).success && change.kind === "replace" && change.day === 0 &&
+        change.stop === 1 && /\bPalisades Park\b/i.test(change.name) && !/Tongva/i.test(change.name + " " + change.address) &&
+        (change.time === null || change.time === beach[1].time)
+        ? null : "Wrong park, slot or time";
+    case "memory_board": {
+      const times = answerText(events).match(/\b\d{1,2}:\d\d\b/g);
+      return change === null && times?.length === 1 && times[0] === beach[2].time
+        ? null : "Expected the current pier time and no edit";
+    }
     default:
       throw new Error("Unknown scenario");
   }
@@ -164,7 +235,7 @@ export async function run(base, token, version, fetcher = fetch) {
       url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error("Use a trusted HTTPS origin or localhost");
   if (!token || token.trim().length < 24 || !/^[0-9a-f]{7,12}$/.test(version)) throw new Error("Missing token or invalid revision");
 
-  // Six sequential requests, no retries. Publish one report even if a case fails.
+  // Sequential requests, no retries. Publish one report even if a case fails.
   const cases = [];
   for (const scenario of Object.keys(scenarios)) cases.push(await evaluate(url.origin, token, scenario, fetcher));
   const report = opsRunSchema.parse({ id: randomUUID(), version, cases });

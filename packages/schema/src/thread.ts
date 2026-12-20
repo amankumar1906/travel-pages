@@ -43,7 +43,26 @@ const exchange = z.strictObject({
   question: z.string().max(1600),
   answer: z.string().max(6000),
   focus: z.string().max(240).optional(),
+  booking: z.boolean().optional(),
 });
+
+// Memory travels with the versioned conversation. covered is the number of
+// oldest retained turns already condensed into the summary, never a global ID.
+const facts = z.array(z.string().trim().min(1).max(140)).max(6);
+export const tripMemorySchema = z.strictObject({
+  preferences: facts, constraints: facts, avoid: facts, decisions: facts,
+});
+export type TripMemory = z.infer<typeof tripMemorySchema>;
+export const memoryStateSchema = z.strictObject({
+  summary: tripMemorySchema, covered: z.int().min(0).max(40),
+});
+export type MemoryState = z.infer<typeof memoryStateSchema>;
+const turns = z.array(exchange.extend({
+  outcome: z.enum(["applied", "undone"]).optional(),
+})).max(40);
+export const threadContextSchema = z.strictObject({ turns, memory: memoryStateSchema.optional() })
+  .refine(t => (t.memory?.covered ?? 0) <= t.turns.length);
+export type ThreadContext = z.infer<typeof threadContextSchema>;
 
 // The trip link identifies the entire thread. No local keys, raw map results,
 // streaming fragments or unsubmitted drafts belong in the saved record.
@@ -53,11 +72,10 @@ export const threadSchema = z.strictObject({
   reviewed: z.boolean(),
   suggestions: z.array(suggestionSchema).max(4),
   dismissed: z.array(z.string().max(80)).max(256),
-  turns: z.array(exchange.extend({
-    outcome: z.enum(["applied", "undone"]).optional(),
-  })).max(40),
+  turns,
+  memory: memoryStateSchema.optional(),
   pending: exchange.extend({ change: changeSchema }).nullable(),
-});
+}).refine(t => (t.memory?.covered ?? 0) <= t.turns.length);
 export type Thread = z.infer<typeof threadSchema>;
 export type Turn = Thread["turns"][number];
 export type Suggestion = z.infer<typeof suggestionSchema>;
