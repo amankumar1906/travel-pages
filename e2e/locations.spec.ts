@@ -58,7 +58,7 @@ test("area suggestions never choose a pin, and a manual point can be saved and r
   await page.route("**/api/places", route => route.fulfill({ json: { results: [], center: point } }));
   await page.route("**/api/trip-map/**", route => route.abort());
   await importTrip(page, oldTrip);
-  await page.getByRole("button", { name: "Review trip", exact: true }).click();
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
   await page.getByText("Check locations", { exact: false }).first().click();
   await page.getByRole("button", { name: "Day 1 Meet friends" }).click();
   const edit = page.getByRole("dialog", { name: "Edit stop" });

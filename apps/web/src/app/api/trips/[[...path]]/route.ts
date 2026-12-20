@@ -5,7 +5,7 @@
  * CORS setup and does not have to be reachable from the internet. `API_URL`
  * is read on every request, which lets one build run against any API.
  */
-import { MAX_BODY_BYTES } from "@itinerary/schema";
+import { isTripId, MAX_BODY_BYTES } from "@itinerary/schema";
 
 const DEFAULT_API_URL = "http://127.0.0.1:4000";
 const TIMEOUT_MS = 15_000;
@@ -24,10 +24,24 @@ function unavailable(): Response {
 
 async function forward(request: Request, ctx: RouteContext<"/api/trips/[[...path]]">) {
   const { path = [] } = await ctx.params;
+  if (request.method === "DELETE") {
+    // Validate here, before replacing the public browser origin with an internal URL.
+    const origin = request.headers.get("origin");
+    const site = request.headers.get("sec-fetch-site");
+    const url = new URL(request.url);
+    if ((site && site !== "same-origin") ||
+        (origin && origin !== url.protocol + "//" + (request.headers.get("host") ?? url.host))) {
+      return Response.json({ message: "Delete this itinerary from Travel Pages." }, { status: 403, headers: NO_STORE });
+    }
+    if (path.length !== 1 || !isTripId(path[0])) return new Response(null, { status: 404, headers: NO_STORE });
+    if (Number(request.headers.get("content-length")) || (request.body && !(await request.body.getReader().read()).done)) {
+      return Response.json({ message: "Send no request body." }, { status: 400, headers: NO_STORE });
+    }
+  }
   const base = (process.env.API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
   const target = [base, "api", "trips", ...path.map(encodeURIComponent)].join("/");
 
-  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const hasBody = request.method === "POST" || request.method === "PUT";
   const maxBytes = path[1] === "review" ? MAX_BODY_BYTES + 170_000 : MAX_BODY_BYTES;
   if (hasBody && Number(request.headers.get("content-length") ?? 0) > maxBytes) {
     return Response.json(
@@ -44,7 +58,7 @@ async function forward(request: Request, ctx: RouteContext<"/api/trips/[[...path
   if (version) headers.set("X-Trip-Version", version);
   if (request.headers.get("x-trip-pins") === "1") headers.set("X-Trip-Pins", "1");
   const contentType = request.headers.get("content-type");
-  if (contentType) headers.set("Content-Type", contentType);
+  if (hasBody && contentType) headers.set("Content-Type", contentType);
   // One id follows the request through both services' logs.
   headers.set("X-Request-Id", request.headers.get("x-request-id") ?? crypto.randomUUID());
 
@@ -69,4 +83,4 @@ async function forward(request: Request, ctx: RouteContext<"/api/trips/[[...path
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
 
-export { forward as GET, forward as POST, forward as PUT };
+export { forward as GET, forward as POST, forward as PUT, forward as DELETE };

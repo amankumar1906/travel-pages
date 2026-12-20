@@ -163,7 +163,7 @@ class Room {
     }));
   }
 
-  connect(id: string) {
+  connect(id: string, onMissing: () => void) {
     let name = this.state.name || guest();
     try {
       const saved = localStorage.getItem(nameKey)?.trim().slice(0, 32);
@@ -195,7 +195,12 @@ class Room {
         this.socket = undefined;
         if (this.pending) this.delivery("Connection lost. Check the chat before resending.");
         this.publish({ connected: false, peers: [] });
-        if (code === 1008 || code === 4404 || !navigator.onLine) return;
+        if (code === 4404) {
+          closed = true;
+          onMissing();
+          return;
+        }
+        if (code === 1008 || !navigator.onLine) return;
         // Reconnect only a broken socket. A welcome carries the latest revision.
         retry = setTimeout(start, Math.min(30000, 600 * 2 ** attempt++) * (.8 + Math.random() * .4));
       };
@@ -282,9 +287,9 @@ class Room {
   }
 }
 
-export function useLiveRoom(id: string, planning = false) {
+export function useLiveRoom(id: string, onMissing: () => void, planning = false) {
   const [room] = useState(() => new Room());
-  useEffect(() => room.connect(id), [room, id]);
+  useEffect(() => room.connect(id, onMissing), [room, id, onMissing]);
   useEffect(() => room.setPlanning(planning), [room, planning]);
   return {
     room,

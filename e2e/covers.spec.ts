@@ -5,6 +5,9 @@ import { andSaved, day, editorReady, importTrip, tripId } from "./helpers";
 const tripHeader = (page: Page) => page.locator("header[data-cover]").filter({ visible: true });
 
 async function openGallery(page: Page) {
+  if (new URL(page.url()).pathname.startsWith("/i/")) {
+    await page.getByRole("button", { name: "Trip options" }).click();
+  }
   await page.getByRole("button", { name: "Change cover" }).click();
   const gallery = page.getByRole("dialog", { name: "Trip cover" });
   await expect(gallery).toBeVisible();
@@ -81,7 +84,7 @@ test("follows the Day 3 postcard and reaches Day 4 in the saved copy", async ({ 
   await expect(day(page, 4).getByRole("heading")).toBeInViewport();
   const gallery = await openGallery(page);
   await gallery.press("Escape");
-  await expect(page.getByRole("button", { name: "Change cover" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Trip options" })).toBeFocused();
 });
 
 test("legacy day covers survive changing the trip cover", async ({ page }) => {

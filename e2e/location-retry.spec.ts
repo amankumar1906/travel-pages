@@ -9,8 +9,8 @@ const title = "Los Angeles";
 const date = "2027-05-02";
 
 async function openLocations(page: Page) {
-  await page.getByRole("button", { name: "Review trip", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Trip review" });
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Trip checks" });
   await review.locator("summary").filter({ hasText: "Check locations" }).click();
   const find = review.getByRole("button", { name: /^Find and add pins/ });
   await expect(find).toBeEnabled();

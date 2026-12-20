@@ -34,6 +34,7 @@ import { CircleAlert } from "lucide-react";
 import { Board } from "./Board";
 import { CoverPhoto } from "./CoverPhoto";
 import { CoverPicker } from "./CoverPicker";
+import { TripMenu, type SavedTripControls } from "./TripMenu";
 import { AutoTextarea } from "./AutoTextarea";
 import { DaySection, type FocusRequest } from "./DaySection";
 import { EditorFrame } from "./EditorFrame";
@@ -44,6 +45,7 @@ const PlayTrip = dynamic(() => import("./PlayTrip"), { ssr: false });
 
 type Props = {
   initialTrip: Trip;
+  savedTrip?: SavedTripControls;
   remoteTitle?: string;
   shared?: SharedPlan;
   onThreadChange?: (thread: Thread) => void;
@@ -65,7 +67,7 @@ type Undo = {
   movedTo?: number;
 };
 
-export function TripEditor({ initialTrip, remoteTitle, onChange, status, tripChat, notice, busy, shared, onThreadChange }: Props) {
+export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, status, tripChat, notice, busy, shared, onThreadChange }: Props) {
   const uid = useId();
   const [doc, setDoc] = useState(() => fromTrip(initialTrip));
   const [highlight, setHighlight] = useState<string>();
@@ -225,10 +227,15 @@ export function TripEditor({ initialTrip, remoteTitle, onChange, status, tripCha
               <Play size={14} fill="currentColor" /> Play trip
             </button>
           )}
-          <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}
-            aria-label="Change cover" title="Change cover">
-            <ImageIcon size={17} />
-          </button>
+          {savedTrip ? (
+            <TripMenu {...savedTrip} title={doc.title.trim()} disabled={savedTrip.disabled || !!busy || !!discussion.task}
+              onChangeCover={() => setPicking(true)} />
+          ) : (
+            <button type="button" aria-haspopup="dialog" className={styles.change} onClick={() => setPicking(true)}
+              aria-label="Change cover" title="Change cover">
+              <ImageIcon size={17} />
+            </button>
+          )}
         </div>
         <div className={styles.titleBlock}>
           <h1 className="visually-hidden">{doc.title.trim()}</h1>

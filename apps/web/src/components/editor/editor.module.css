@@ -185,9 +185,40 @@
   gap: .5rem;
   background: var(--paper);
 }
+.carousel {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-right: auto;
+}
+.carousel button, .viewSwitch {
+  flex: none;
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+  background: var(--paper);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .18s, border-color .18s;
+}
+.carousel button { width: 36px; height: 36px; padding: 0; }
+.carousel button:disabled { color: var(--muted); opacity: .42; cursor: default; }
+.viewSwitch {
+  height: 40px;
+  gap: .5rem;
+  padding: 0 1rem;
+  background: var(--tint);
+  font-size: .89rem;
+  font-weight: 580;
+  white-space: nowrap;
+  letter-spacing: -.016em;
+}
+.carousel button:enabled:hover, .viewSwitch:hover { background: var(--accent-soft); border-color: var(--rule-strong); }
 .nav {
   position: relative;
-  flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -467,7 +498,14 @@
   .board[data-count="1"] { --export-space: 3.25rem; }
   .board:not([data-count="1"]) { --columns: 1; --offset: 8.5rem; margin-top: .3rem; --export-space: 0px; --export-inset: 0px; }
   .board:not([data-count="1"]) .boardTools { position: sticky; top: var(--bar-height); margin-bottom: .3rem; }
-  .nav a { padding-inline: .35rem; flex: 1 0 calc((100% + .35rem) / var(--visible-tabs, 4) - .35rem); }
+  .boardTools { gap: .25rem; }
+  .carousel { flex: 1; gap: .15rem; }
+  .carousel button { width: 32px; height: 40px; border: none; }
+  .nav { flex: 1; gap: .15rem; }
+  .nav a { min-height: 40px; font-size: .87rem; padding-inline: .3rem; flex: 1 0 calc((100% + .15rem) / var(--visible-tabs, 2) - .15rem); }
+  .viewSwitch { font-size: .8rem; gap: .32rem; padding-inline: .72rem; }
+  .viewVerb { display: none; }
+  .viewSwitch > span::first-letter { text-transform: uppercase; }
   .days { scroll-snap-type: x mandatory; }
   .dayHeader { margin-bottom: .9rem; }
   .dayNumber { font-size: 2rem; }
@@ -481,13 +519,14 @@
   .actions .status { font-size: .76rem; }
 }
 @media (min-width: 480px) and (max-width: 660px) {
-  .nav { --visible-tabs: 5; }
+  .nav { --visible-tabs: 3; }
 }
 @media (max-width: 375px) {
   .topbarInner > a { font-size: .97rem; }
   .actions button { padding: .5rem .7rem; }
   .actions button svg { display: none; }
-  .nav { --visible-tabs: 3; }
+  .viewSwitch { padding-inline: .55rem; }
+  .viewSwitch svg { display: none; }
 }
 /* Undo: floats above the page bottom after a delete. */
 
@@ -969,7 +1008,11 @@
 .board .days[data-detail="mini"] .name { font-size: calc(9.5 * var(--unit)); }
 .days[data-detail="mini"] [data-overnight] { font-size: calc(8 * var(--unit)); }
 .days[data-detail="mini"] .time svg { width: 1em; height: 1em; }
-.days[data-detail="mini"] .day { container: thumbnail / inline-size; }
+.days:is([data-detail="compact"],[data-detail="mini"]) .day { container: thumbnail / inline-size; }
+/* Keep the first stop aligned when a two-digit day would wrap its date. */
+@container thumbnail (max-width: 132px) {
+  .days[data-detail="compact"] .dayHeading { flex-direction: column; align-items: flex-start; }
+}
 @container thumbnail (max-width: 60px) {
   .main .board .days[data-detail="mini"] .summary {
     align-items: center;
@@ -1041,7 +1084,11 @@
 .main .board:has(.days[data-fit]) .boardTools { min-height: 44px; }
 .main .board:has(.days[data-fit]) .boardTools { margin-bottom: .35rem; }
 /* Also hide the tabs during the synchronous fit measurement. */
-.main .board:has(.days[data-fit]) .nav { display: none; }
+.main .board:has(.days[data-fit]) .carousel { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .days[data-fit] { animation: pullBack .28s ease-out; transform-origin: center top; }
+  @keyframes pullBack { from { opacity: .6; transform: scale(1.025); } }
+}
 .main .board:has(.days:is([data-fit], [data-overview]:not([data-overflow]))) .overviewHint {
   display: flex;
   gap: .8rem;
@@ -1064,4 +1111,6 @@
   .main:has(.days[data-fit]) .title { font-size: 1.4rem; }
   .main:has(.days[data-fit]) .meta { font-size: .76rem; }
   .main .board:has(.days[data-overview]) .overviewHint { font-size: .8rem; }
+  .board:has(.days[data-overview]) .overviewHint strong { display: none; }
+  .overviewHint span { border: 0; padding: 0; }
 }

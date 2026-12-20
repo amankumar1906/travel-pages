@@ -19,13 +19,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<StoredTrip> {
+async function fetchTrip(path: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(path, {
       ...init,
       headers: {
-        Accept: "application/json", "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(init.body && { "Content-Type": "application/json" }),
         ...(init.method === "PUT" && { "X-Trip-Pins": "1" }),
         ...init.headers,
       },
@@ -35,7 +36,7 @@ async function request(path: string, init: RequestInit = {}): Promise<StoredTrip
     throw new ApiError("Could not reach the server.", 0);
   }
 
-  if (response.ok) return (await response.json()) as StoredTrip;
+  if (response.ok) return response;
 
   let body: { message?: string; issues?: TripIssue[] } = {};
   try {
@@ -48,6 +49,11 @@ async function request(path: string, init: RequestInit = {}): Promise<StoredTrip
     response.status,
     body.issues ?? [],
   );
+}
+
+async function request(path: string, init: RequestInit = {}): Promise<StoredTrip> {
+  const response = await fetchTrip(path, init);
+  return response.json();
 }
 
 // A trip that was just created is handed to the editor without a second
@@ -76,6 +82,17 @@ export async function loadTrip(id: string, signal?: AbortSignal): Promise<Stored
     return fresh;
   }
   return request(`/api/trips/${encodeURIComponent(id)}`, { signal });
+}
+
+/** A stale deletion requires another explicit confirmation. Never retry it. */
+export async function deleteTrip(id: string, version: string) {
+  const response = await fetchTrip("/api/trips/" + encodeURIComponent(id), {
+    method: "DELETE",
+    headers: { "X-Trip-Version": version },
+    signal: AbortSignal.timeout(18_000),
+  });
+  if (response.status !== 204) throw new ApiError("Couldn’t confirm deletion.", response.status);
+  justCreated.delete(id);
 }
 
 export async function saveTrip(

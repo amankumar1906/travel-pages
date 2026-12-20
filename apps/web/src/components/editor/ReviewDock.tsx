@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, Compass, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, Compass, ListChecks, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
 import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
 import { previewMove, type Finding } from "@/lib/planner";
@@ -21,11 +21,13 @@ export function ReviewButton({ chat, busy }: { chat: Discussion; busy?: boolean 
   const mode = chat.panel?.mode;
   // Only an apparent transfer merits a badge. Routine details stay in the drawer.
   const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight").length;
+  const description = "Check timing, routes and map pins, or ask AI for suggestions.";
   return <button type="button" className={styles.review} disabled={busy}
-    aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
-    title={count ? "Review trip · " + count + " to check" : "Review trip"}
+    aria-label="Trip checks" aria-haspopup="dialog" aria-expanded={mode === "review"}
+    title={count ? count + " to check. " + description : description}
     onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
-    <Compass size={18} /><span>Review<span className={styles.reviewSuffix}> trip</span></span>
+    <ListChecks size={20} />
+    <span className={styles.checkLabel}>Trip checks<small>Timing &amp; routes</small></span>
     {count > 0 && <span className={styles.badge}>{count}</span>}
   </button>;
 }
@@ -97,8 +99,8 @@ function Drawer({ doc, chat, mode }: Props & { mode: "review" | "chat" }) {
           <div className={styles.identity}>
             {isBot && <BotMark />}
             <div>
-              <h2 id="panel-heading">{isBot ? "Travelbot" : "Trip review"}</h2>
-              <p className={styles.subtitle}>{isBot ? "AI assistant" : "Schedule & suggestions"} · {chat.shared ? "Shared with this trip" : "Example trip"}</p>
+              <h2 id="panel-heading">{isBot ? "Travelbot" : "Trip checks"}</h2>
+              <p className={styles.subtitle}>{isBot ? "AI assistant" : "Timing, routes & pins"} · {chat.shared ? "Shared with this trip" : "Example trip"}</p>
             </div>
           </div>
           <button type="button" className={styles.close} aria-label={isBot ? "Close Travelbot" : "Close review"}
@@ -172,7 +174,7 @@ function Overview({ chat, count }: { chat: Discussion; count: number }) {
       <h3><Check size={17} />{!count ? "Start planning" : caughtUp ? "You’re all caught up" : "No timing conflicts detected"}</h3>
       <p>{!count ? "Ask for a stop to add to your first day." : caughtUp
         ? "There are no open suggestions. Run another review after changing your plans."
-        : "Start times and travel times are checked as you edit. Run a review for suggestions and a forecast."}</p>
+        : "We check the time between stops as you edit. Run an AI review for suggestions and a weather forecast."}</p>
     </div>
   </>;
 }

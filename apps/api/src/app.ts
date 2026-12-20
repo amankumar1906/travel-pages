@@ -5,6 +5,7 @@ import {
   parseTrip, threadSchema, type Thread, type Trip, type TripIssue,
 } from "@itinerary/schema";
 import { StorageError, type SaveResult, type TripStore } from "./store.ts";
+import { sameOrigin } from "./origin.ts";
 
 /** Every error response has this shape. */
 export type ErrorBody = {
@@ -150,6 +151,26 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     const { id } = request.params;
     const stored = isTripId(id) ? await store.get(id) : null;
     return stored ?? reply.code(404).send(NOT_FOUND);
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/trips/:id", async (request, reply) => {
+    const { id } = request.params;
+    if (!isTripId(id)) return reply.code(404).send(NOT_FOUND);
+    // The internal web proxy omits Origin. Check it on direct browser requests.
+    if (request.headers["sec-fetch-site"] === "cross-site" ||
+        (request.headers.origin !== undefined && !sameOrigin(request.raw))) {
+      return reply.code(403).send({ error: "bad_request", message: "Delete this itinerary from Travel Pages." });
+    }
+    const expected = version.safeParse(request.headers["x-trip-version"]);
+    if (!expected.success || request.body !== undefined) {
+      return reply.code(400).send({ error: "bad_request", message: "Send the saved updatedAt as x-trip-version with no request body." });
+    }
+    const result = await store.remove(id, expected.data);
+    if (result === "conflict") {
+      return reply.code(409).send({ ...CONFLICT, message: "This itinerary changed elsewhere. Reload it before deleting." });
+    }
+    if (!result) return reply.code(404).send(NOT_FOUND);
+    return reply.code(204).send();
   });
 
   async function saveDocument(

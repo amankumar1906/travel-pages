@@ -20,7 +20,7 @@ test("an overnight hint is optional, shared, dismissible and never starts an AI 
   try {
     await peer.goto(page.url());
     await expect(button(peer, "Trip chat")).toHaveAttribute("data-peer-count", "2");
-    await button(page, "Review trip").click();
+    await button(page, "Trip checks").click();
     const text = "How will you get from Paris to Rome?";
     await expect(page.getByText(text)).toBeVisible();
     await button(page, "Dismiss overnight suggestion for Day 1").click();
@@ -29,8 +29,8 @@ test("an overnight hint is optional, shared, dismissible and never starts an AI 
     await button(page, "Close review").click();
     await expect(button(page, "Play trip")).toBeEnabled();
     await expect(await read()).toEqual(before);
-    await button(peer, "Review trip").click();
-    await expect(peer.getByRole("dialog", { name: "Trip review" })).toBeVisible();
+    await button(peer, "Trip checks").click();
+    await expect(peer.getByRole("dialog", { name: "Trip checks" })).toBeVisible();
     await expect(peer.getByText(text)).toHaveCount(0);
     await expect(peer.getByRole("region", { name: "Connections" })).toHaveCount(0);
     await button(peer, "Close review").click();
@@ -64,10 +64,10 @@ test("six days in one metro area have five optional stay slots and no overnight 
   };
   await importTrip(page, JSON.stringify(local));
   await expect(page.locator("[data-overnight]")).toHaveText(Array(5).fill("Add stay"));
-  const review = button(page, "Review trip");
-  await expect(review).toHaveAttribute("title", "Review trip");
+  const review = button(page, "Trip checks");
+  await expect(review).toHaveAttribute("title", "Check timing, routes and map pins, or ask AI for suggestions.");
   await review.click();
-  const drawer = page.getByRole("dialog", { name: "Trip review" });
+  const drawer = page.getByRole("dialog", { name: "Trip checks" });
   await expect(drawer).toBeVisible();
   await expect(drawer).not.toContainText(/Connections|Check locations|Where will you spend the night/);
   await button(page, "Close review").click();
@@ -97,7 +97,7 @@ test("reusing last night's stay copies the pin without guessing new travel modes
 test("a hotel can be reused across nights, edited independently and removed without moving activities", async ({ page }) => {
   await importTrip(page, trip);
   await expect(page.locator("[data-overnight]")).toHaveCount(2);
-  await button(page, "Review trip").click();
+  await button(page, "Trip checks").click();
   await button(page, "Plan overnight").click();
   const dialog = page.getByRole("dialog", { name: "Night 1" });
   await dialog.getByLabel("Place to stay").fill("Canal House");
@@ -125,8 +125,8 @@ test("a missing travel mode opens the relevant connector from review", async ({ 
     { date: days[0].date, activities: [{ name: "Quay" }, { name: "Garden" }] },
   ] }));
   await expect(page.locator("[data-overnight]")).toHaveCount(0);
-  await button(page, "Review trip").click();
-  const review = page.getByRole("dialog", { name: "Trip review" });
+  await button(page, "Trip checks").click();
+  const review = page.getByRole("dialog", { name: "Trip checks" });
   await review.getByRole("button", { name: "Add travel" }).click();
   await expect(review).toBeHidden();
   await expect(page.getByRole("dialog")).toContainText("Quay");

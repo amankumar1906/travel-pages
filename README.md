@@ -4,7 +4,9 @@ Plan a trip with Travelbot, start with blank days or import JSON. Send the trip 
 
 Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can read the conversation, edit the trip and approve or discard suggestions. Share the link only with your group.
 
-The board opens with up to four days side by side. Choose **Fit all** to see the whole trip. The day tabs and horizontal scrollbar disappear when every day fits across the board. A tip shows how to zoom the first time you open a trip with days offscreen.
+Use **Trip options** (••• on the cover) to change the cover or delete a saved itinerary. Anyone with the link can permanently delete the trip and its chats for the whole group. Confirm the trip name before deleting. A new edit invalidates an open confirmation and connected screens close the deleted trip.
+
+The board opens with up to four days side by side. If days are offscreen, use the arrows to slide one column at a time or **View all days** to zoom out. The day tabs, arrows and horizontal scrollbar disappear when every day fits. Choose **Day view** to return to the selected day. A short tip introduces zoom the first time you open a longer trip.
 
 Select a day heading to zoom in on it, or click the percentage to reset to 100%. Pinch, use the + and − controls or scroll with Ctrl or ⌘ held down to zoom. Drag the background or hold Space and drag to pan. Your view stays local to the tab.
 
@@ -16,7 +18,7 @@ Click a stop to edit its name, time, address and notes in a dialog. Save commits
 
 ## Play trip
 
-Search **Address** in a stop or overnight stay and choose a result, or select **Drop a pin** to mark a meeting point. A city match only centers the map. You can save free text at any time and revisit unpinned stops under **Review trip → Check locations**. Changing an address clears its pin. In **Check locations**, select up to 12 stops or stays and choose **Find and add pins**. Only names and addresses are sent for matching. The results save together and can be undone. Ambiguous matches stay editable.
+Search **Address** in a stop or overnight stay and choose a result, or select **Drop a pin** to mark a meeting point. A city match only centers the map. You can save free text at any time and revisit unpinned stops under **Trip checks → Check locations**. Changing an address clears its pin. In **Check locations**, select up to 12 stops or stays and choose **Find and add pins**. Only names and addresses are sent for matching. The results save together and can be undone. Ambiguous matches stay editable.
 
 The shared trip can store a `pin` with numeric `lat` and `lon` and a `source` of `search`, `manual` or `auto`. Map tools use saved points before looking up an address. The server keeps these coordinates out of model prompts. Search uses `POST /api/places` with the search text and optional nearby stop context. Older tabs must refresh before saving changes that could remove pins.
 
@@ -26,7 +28,7 @@ This is a private preview of the board as you opened it. Your group can keep edi
 
 Each day except the last has an optional **Add stay** placeholder. Choose **Same as last night** to reuse a confirmed stay and its pin. Select a stay for one or more nights, with optional travel modes to the hotel and to the first stop the next morning. Choose overnight travel for a direct transfer such as a sleeper train. The shared document and PDF keep these plans separate from activities.
 
-The map shifts from daylight to evening on the way to a stay, shows a crescent over the hotel and lifts into sunrise before leaving. The lighting follows playback time, including seeks, and does not predict local sunrise or sunset. A blank night keeps the day transition without drawing an assumed journey. Review trip flags missing journeys between stops and likely overnight transfers. When both stops are pinned, a gap of at least 80 km in a straight line prompts a transfer question. Otherwise address labels provide a rough hint. Blank local stays are optional and create no review item. These hints never block editing, sharing, export or playback.
+The map shifts from daylight to evening on the way to a stay, shows a crescent over the hotel and lifts into sunrise before leaving. The lighting follows playback time, including seeks, and does not predict local sunrise or sunset. A blank night keeps the day transition without drawing an assumed journey. Trip checks flags missing journeys between stops and likely overnight transfers. When both stops are pinned, a gap of at least 80 km in a straight line prompts a transfer question. Otherwise address labels provide a rough hint. Blank local stays are optional and create no review item. These hints never block editing, sharing, export or playback.
 
 - Solid blue follows a walking or driving path. When a mode is missing the player suggests walking for short distances or driving for longer ones. It leaves the saved mode alone. Paths can start or end at a nearby street entrance.
 - Dots indicate an illustrative connection, including flights, trains, transit and legs with no verified route. Missing locations keep their place in the stop sequence without a pin. If WebGL or map data is unavailable you can still step through the stops.
@@ -45,9 +47,9 @@ The board shows one live status line. Open Travelbot for a summary and expand **
 
 Other tabs see the saved days arrive. Opening a link never starts an AI call. **Pause** cancels generation. After an interruption, **Resume planning** starts at the first incomplete day and **Keep this itinerary** leaves the rest blank for manual editing. Two simultaneous resumes may both begin generating, but only a save against the current version can commit.
 
-## Review trip and Travelbot
+## Trip checks and Travelbot
 
-**Review trip** sits beside the share button. Timing warnings appear locally as you edit. Choose **Run AI review** to check the schedule and look up a forecast. You can approve an addition or move, discard a suggestion, or choose **Ask Travelbot** to prepare a question about that finding. Open Travelbot from the bottom right at any time. **Export PDF** sits at the right end of the day tabs or beside the last heading when all days fit.
+**Trip checks** sits beside the share button. Timing warnings appear locally as you edit. Choose **Run AI review** to check the schedule and look up a forecast. You can approve an addition or move, discard a suggestion, or choose **Ask Travelbot** to prepare a question about that finding. Open Travelbot from the bottom right at any time. **Export PDF** sits at the right end of the day tabs or beside the last heading when all days fit.
 
 **Travelbot** is available from the start. Ask “Find the best time to add Ginkaku-ji” or “Could we reorder day two to cut down on backtracking?” Use the three dots on a stop to ask about the place, alternatives, timing or food nearby. These shortcuts fill an editable draft. You choose when to send.
 
@@ -59,7 +61,7 @@ Each saved itinerary has one shared Travelbot thread. New replies and decisions 
 
 ## Live collaboration
 
-Open a saved link in two browser windows. Click the green online count beside **Review trip** to open **Trip chat**, change your display name and message the group. The count includes your own connected session. Your browser remembers your name in local storage. Each saved message records the name you used when sending it. Move a pointer over a stop, open its editor and change the time. The other window sees your cursor and an editing outline. Title typing appears immediately. Changes inside a stop dialog stay private until **Save changes**. Guest names are self-chosen and unverified. Anyone with the URL can edit and read both conversations.
+Open a saved link in two browser windows. Click the green online count beside **Trip checks** to open **Trip chat**, change your display name and message the group. The count includes your own connected session. Your browser remembers your name in local storage. Each saved message records the name you used when sending it. Move a pointer over a stop, open its editor and change the time. The other window sees your cursor and an editing outline. Title typing appears immediately. Changes inside a stop dialog stay private until **Save changes**. Guest names are self-chosen and unverified. Anyone with the URL can edit and read both conversations.
 
 1. The browser opens a same-origin WebSocket at `/live/:id` through Next.js. The private Fastify service checks the origin and trip, subscribes before reading the snapshot and sends the current revision and chat history. Each API instance shares one dedicated PostgreSQL `LISTEN` connection across rooms.
 2. A save compares its starting revision with the current row. After the transaction commits, a PostgreSQL trigger publishes the trip ID and revision. Every API instance forwards the event only to that trip's sockets. The live subscription fetches a fresh snapshot only when behind. A reconnect retries a missed refresh even when the server revision is unchanged. Position markers from an older revision are hidden to avoid identifying the wrong stop after a move. An open edit, drag or unsaved change defers the refresh.
@@ -176,6 +178,7 @@ What the suites cover:
 | `POST /api/trips/draft` | Creates the itinerary and Travelbot brief together from a validated `{ plan, turns }`. |
 | `GET /api/trips/:id` | `200` with the stored trip and optional `thread`, or `404`. |
 | `PUT /api/trips/:id` | Replaces the document. Autosave sends the last `updatedAt` as `X-Trip-Version`. A missing header returns `428`. A stale header returns `409`. |
+| `DELETE /api/trips/:id` | Send `X-Trip-Version` with no body. Deletes the matching version and its chats, then closes live sessions with code `4404`. Returns `204`, `409` for a stale version, or `404` if already gone. |
 | `POST /api/trips/:id/review` | Saves `{ expected, thread }` without changing the itinerary. |
 | `PUT /api/trips/:id/review` | Saves `{ expected, thread, trip }` in a single database update on a planning checkpoint, approval or undo. |
 | `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. API service only. |

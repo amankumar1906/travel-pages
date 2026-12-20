@@ -291,6 +291,67 @@ describe("PUT /api/trips/:id", () => {
   });
 });
 
+describe("DELETE /api/trips/:id", () => {
+  it("requires a saved revision with no body and rejects cross-origin requests", async () => {
+    const stored = await create();
+    const url = `/api/trips/${stored.id}`;
+    const headers = { "x-trip-version": stored.updatedAt };
+    for (const value of [undefined, "invalid", "0000-01-01T00:00:00.000Z", stored.updatedAt.slice(0, 10)]) {
+      const result = await app.inject({ method: "DELETE", url, headers: value ? { "x-trip-version": value } : {} });
+      expect(result.statusCode).toBe(400);
+    }
+    const body = await app.inject({ method: "DELETE", url, headers, payload: { expected: stored.updatedAt } });
+    expect(body.statusCode).toBe(400);
+    const crossOrigin = await app.inject({ method: "DELETE", url, headers: { ...headers, origin: "https://other.example" } });
+    expect(crossOrigin.statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url })).json()).toEqual(stored);
+  });
+
+  it("rejects stale deletion and deletes only the confirmed revision, including on retries", async () => {
+    const stored = await create();
+    const other = await create();
+    const url = `/api/trips/${stored.id}`;
+    const headers = { "x-trip-version": stored.updatedAt };
+    const edit = await app.inject({ method: "PUT", url, headers, payload: { ...LISBON, title: "Updated" } });
+    expect(edit.statusCode).toBe(200);
+    const stale = await app.inject({ method: "DELETE", url, headers });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error).toBe("version_conflict");
+    expect((await app.inject({ method: "GET", url })).json()).toEqual(edit.json());
+
+    const current = { "x-trip-version": edit.json().updatedAt, host: "travel.example", origin: "https://travel.example" };
+    const removed = await app.inject({ method: "DELETE", url, headers: current });
+    expect(removed.statusCode).toBe(204);
+    expect(removed.body).toBe("");
+    expect(removed.headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ method: "DELETE", url, headers: current })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: "/api/trips/bad-id", headers })).statusCode).toBe(404);
+    expect((await app.inject({ method: "PUT", url, headers: current, payload: LISBON })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: `/api/trips/${other.id}` })).json()).toEqual(other);
+    expect(await countTrips(pool)).toBe(1);
+  });
+
+  it("lets exactly one racing edit or deletion commit", async () => {
+    const stored = await create();
+    const url = `/api/trips/${stored.id}`;
+    const headers = { "x-trip-version": stored.updatedAt, "x-trip-pins": "1" };
+    const [edited, removed] = await Promise.all([
+      app.inject({ method: "PUT", url, headers, payload: { ...LISBON, title: "Updated" } }),
+      app.inject({ method: "DELETE", url, headers }),
+    ]);
+    const result = await app.inject({ method: "GET", url });
+    if (removed.statusCode === 204) {
+      expect(edited.statusCode).toBe(404);
+      expect(result.statusCode).toBe(404);
+    } else {
+      expect(removed.statusCode).toBe(409);
+      expect(edited.statusCode).toBe(200);
+      expect(result.json()).toEqual(edited.json());
+    }
+  });
+});
+
 describe("durability and health", () => {
   it("serves a trip again after the service restarts", async () => {
     const stored = await create();

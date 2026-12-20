@@ -13,6 +13,7 @@ export interface TripStore {
   get(id: string): Promise<StoredTrip | null>;
   /** Null when no trip has this id. A stale version never changes the row. */
   save(id: string, edit: Save): Promise<SaveResult>;
+  remove(id: string, expected: string): Promise<"deleted" | "conflict" | null>;
   /** Resolves when the store can answer queries. */
   ping(): Promise<void>;
 }
@@ -77,6 +78,22 @@ export class PostgresTripStore implements TripStore {
     );
     if (rows[0]) return toStored(rows[0]);
     // This read only distinguishes 409 from 404. It never authorizes a write.
+    if ((await this.#query("SELECT 1 FROM trips WHERE id = $1", [id])).length) return "conflict";
+    return null;
+  }
+
+  async remove(id: string, expected: string): Promise<"deleted" | "conflict" | null> {
+    // The row, its chat history (ON DELETE CASCADE) and the live notification
+    // commit together. A stale revision deletes nothing and sends no event.
+    const rows = await this.#query(
+      `DELETE FROM trips
+        WHERE id = $1 AND date_trunc('milliseconds', updated_at) = $2::timestamptz
+        RETURNING pg_notify('travel_pages_live', json_build_object(
+          'trip', id, 'event', json_build_object('type', 'deleted')
+        )::text)`,
+      [id, expected],
+    );
+    if (rows.length) return "deleted";
     if ((await this.#query("SELECT 1 FROM trips WHERE id = $1", [id])).length) return "conflict";
     return null;
   }

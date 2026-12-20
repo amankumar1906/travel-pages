@@ -68,7 +68,7 @@ const test = base.extend<{ peer: Page }>({
 test("the saved trip header shows sharing, review and live presence in order", async ({ page, peer }) => {
   const header = page.getByRole("banner");
   const copy = header.getByRole("button", { name: "Copy link", exact: true });
-  const review = header.getByRole("button", { name: "Review trip", exact: true });
+  const review = header.getByRole("button", { name: "Trip checks", exact: true });
   const chat = header.getByRole("button", { name: "Trip chat", exact: true });
   for (const button of [copy, review, chat]) await expect(button).toBeInViewport({ ratio: 1 });
   const [first, second, third] = await Promise.all([copy, review, chat].map(button =>

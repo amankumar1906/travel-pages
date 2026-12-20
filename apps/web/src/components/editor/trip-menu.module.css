@@ -1,0 +1,55 @@
+.options, .confirm {
+  position: fixed;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 12px 42px #2417081c, 0 3px 10px #2417080d;
+}
+.options {
+  inset: auto;
+  margin: 0;
+  border-radius: 15px;
+  padding: .35rem;
+  width: min(12.5rem, 90vw);
+}
+.options::backdrop { background: transparent; }
+.options button {
+  width: 100%;
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  background: none;
+  border: 0;
+  font-size: .94rem;
+  font-weight: 550;
+  text-align: left;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.options button:hover { background: var(--accent-soft); }
+.options .destructive { color: var(--danger); }
+.options .destructive:hover:enabled { background: var(--danger-soft); }
+.options button:disabled { opacity: .55; cursor: default; }
+.options p { padding: 0 .75rem .5rem; }
+.confirm {
+  width: min(26rem, 92vw);
+  max-width: none;
+  border-radius: var(--radius-lg);
+  padding: clamp(1rem, 5vw, 1.6rem);
+}
+.confirm::backdrop { background: #15110d55; backdrop-filter: blur(3px); }
+.confirm h2 { font-size: 1.4rem; line-height: 1.2; letter-spacing: -.035em; }
+.confirm p { margin-top: .8rem; }
+.confirm p:first-of-type { color: var(--ink-soft); font-size: .96rem; }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  justify-content: flex-end;
+  margin-top: 1.5rem;
+}
+.actions button { font-size: .93rem; padding-inline: 1rem; }
+.delete { color: white; background: var(--danger); }
+.delete:hover:enabled { background: #902814; }

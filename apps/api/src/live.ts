@@ -7,6 +7,7 @@ import pg from "pg";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import type { Pool } from "./db.ts";
+import { sameOrigin } from "./origin.ts";
 
 const channel = "travel_pages_live";
 const anchor = z.string().max(40).regex(/^(board|title|cover|day-\d+|stop-\d+-\d+)$/);
@@ -23,7 +24,8 @@ const input = z.discriminatedUnion("type", [
 
 type Committed = { type: "version"; version: string } | { type: "message"; message: RoomMessage };
 type Event = Committed | { type: "presence"; peer: Peer } | { type: "leave"; id: string };
-type Broadcast = { trip: string; event: Event | { type: "join"; id: string }; target?: string; replica?: string }
+type Arrival = { pending: Committed[]; deleted: boolean };
+type Broadcast = { trip: string; event: Event | { type: "join"; id: string } | { type: "deleted" }; target?: string; replica?: string }
   | { pulse: string };
 type Member = { ws: WebSocket; peer: Peer; alive: boolean; introduced: boolean };
 type Room = { members: Set<Member>; remote: Map<string, string> };
@@ -68,11 +70,8 @@ function send(ws: WebSocket, event: Event | { type: "welcome"; id: string; versi
   ws.send(JSON.stringify(event));
 }
 
-function sameOrigin(req: IncomingMessage) {
-  const origin = req.headers.origin && URL.parse(req.headers.origin);
-  const forwarded = req.headers["x-forwarded-host"];
-  const host = typeof forwarded === "string" ? forwarded.split(",")[0].trim() : req.headers.host;
-  return origin && ["https:", "http:"].includes(origin.protocol) && origin.host === host && origin.origin === req.headers.origin;
+function closeDeleted(ws: WebSocket) {
+  ws.close(4404, "Itinerary no longer available");
 }
 
 function reject(socket: Duplex, reason: string) {
@@ -85,7 +84,7 @@ export function attachLive(app: FastifyInstance, pool: Pool, { heartbeatMs = 25_
   const replica = randomUUID();
   const leases = new Map<string, number>();
   const rooms = new Map<string, Room>();
-  const joining = new Map<string, Set<Committed[]>>();
+  const joining = new Map<string, Set<Arrival>>();
   let listening: Promise<pg.Client> | undefined;
   let closing = false;
   let opening = 0;
@@ -102,9 +101,14 @@ export function attachLive(app: FastifyInstance, pool: Pool, { heartbeatMs = 25_
       return;
     }
     const { trip, event, target, replica: owner } = broadcast;
+    if (event.type === "deleted") {
+      joining.get(trip)?.forEach(arrival => { arrival.deleted = true; });
+      rooms.get(trip)?.members.forEach(({ ws }) => closeDeleted(ws));
+      return;
+    }
     // Queue updates that race the initial snapshot, never before welcome.
     if (event.type === "message" || event.type === "version") {
-      joining.get(trip)?.forEach(pending => pending.push(event));
+      joining.get(trip)?.forEach(({ pending }) => pending.push(event));
     }
     const room = rooms.get(trip);
     if (!room) return;
@@ -221,28 +225,34 @@ export function attachLive(app: FastifyInstance, pool: Pool, { heartbeatMs = 25_
       return reject(socket, "503 Service Unavailable");
     }
     opening++;
-    const pending: Committed[] = [];
-    const arrivals = joining.get(trip) ?? new Set<Committed[]>();
-    arrivals.add(pending);
+    const arrival: Arrival = { pending: [], deleted: false };
+    const arrivals = joining.get(trip) ?? new Set<Arrival>();
+    arrivals.add(arrival);
     joining.set(trip, arrivals);
     try {
       const listener = listening ??= listen();
       await listener;
       const { rows } = await pool.query<{ updated_at: Date }>("SELECT updated_at FROM trips WHERE id = $1", [trip]);
-      if (!rows[0]) return reject(socket, "404 Not Found");
-      const history = await pool.query<MessageRow>(
+      const version = rows[0]?.updated_at.toISOString();
+      const history = version && !arrival.deleted ? await pool.query<MessageRow>(
         "SELECT * FROM trip_messages WHERE trip_id = $1 ORDER BY created_at DESC, id DESC LIMIT 50", [trip],
-      );
+      ) : null;
       if (closing || listener !== listening) return reject(socket, "503 Service Unavailable");
       if (socket.destroyed) return;
       sockets.handleUpgrade(req, socket, head, ws => {
-        join(ws, trip, rows[0].updated_at.toISOString(), history.rows.reverse().map(message), pending);
+        // Browsers hide HTTP handshake errors. A close code lets a reconnecting
+        // client retire its tab even if it was offline during the deletion.
+        if (!version || !history || arrival.deleted) {
+          ws.on("error", () => ws.terminate());
+          return closeDeleted(ws);
+        }
+        join(ws, trip, version, history.rows.reverse().map(message), arrival.pending);
       });
     } catch {
       reject(socket, "503 Service Unavailable");
     } finally {
       opening--;
-      arrivals.delete(pending);
+      arrivals.delete(arrival);
       if (!arrivals.size) joining.delete(trip);
     }
   }

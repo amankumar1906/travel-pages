@@ -192,7 +192,7 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
     }
     const gaps = days.reduce((n, item) => n + item.activities.filter(stop => !stop.pin).length, 0);
     const locations = gaps ? gaps + (gaps === 1 ? " stop needs" : " stops need") +
-      " a map pin. You can check locations in Review trip." : "";
+      " a map pin. Open Trip checks to find missing pins." : "";
     updated.turns = [...thread.turns, {
       question: day ? "Build this itinerary." : "Keep this itinerary.",
       answer: [summary, locations, explanation].filter(Boolean).join("\n\n"),

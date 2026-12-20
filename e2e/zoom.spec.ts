@@ -53,6 +53,41 @@ test("fit shows ten days in one row, zoom is local and the last stop stays edita
   expect(writes).toHaveLength(1);
 });
 
+test("day arrows and the persistent overview switch work after the zoom tip is gone", async ({ page, isMobile }) => {
+  await page.addInitScript(() => localStorage.setItem("travel-pages.zoom-hint", "seen"));
+  await importTrip(page, trip);
+  const previous = control(page, "Previous day");
+  const next = control(page, "Next day");
+  const overview = control(page, "View all 10 days");
+  const current = page.locator('[data-jump][aria-current="location"]');
+  for (const button of [previous, next, overview]) await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(current).toHaveText("Day 2");
+  await expect(day(page, isMobile ? 2 : 5).getByRole("heading")).toBeInViewport({ ratio: .99 });
+  await previous.click();
+  await expect(previous).toBeDisabled();
+  await expect(current).toHaveText("Day 1");
+  await page.getByRole("link", { name: /^Day 10 / }).click();
+  await expect(next).toBeDisabled();
+  await overview.click();
+  await expect(previous).toBeHidden();
+  await expect(next).toBeHidden();
+  await expect(day(page, 1)).toBeInViewport({ ratio: .99 });
+  await expect(day(page, 10)).toBeInViewport({ ratio: .99 });
+  const firstStops = await page.locator("[data-column] [data-row]").evaluateAll(rows =>
+    rows.map(row => row.getBoundingClientRect().top));
+  expect(firstStops).toHaveLength(10);
+  expect(Math.max(...firstStops) - Math.min(...firstStops)).toBeLessThan(1);
+  await control(page, "Back to day view").click();
+  await expect(current).toHaveText("Day 10");
+  await expect(day(page, 10).getByRole("heading")).toBeInViewport({ ratio: .99 });
+  await expect(control(page, "Reset zoom")).toHaveText("100%");
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(current).toHaveText(isMobile ? "Day 9" : "Day 6");
+});
+
 test("the first zoom tip fits the trip and stays dismissed on reload", async ({ page }) => {
   await importTrip(page, trip);
   const tip = page.getByRole("button", { name: /^See all 10 days/ });

@@ -56,8 +56,8 @@ function controls(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Travelbot", exact: true });
   const composer = dialog.getByRole("textbox", { name: "Ask about your trip" });
   const close = dialog.getByRole("button", { name: "Close Travelbot" });
-  const openReview = page.getByRole("button", { name: "Review trip", exact: true });
-  const review = page.getByRole("dialog", { name: "Trip review", exact: true });
+  const openReview = page.getByRole("button", { name: "Trip checks", exact: true });
+  const review = page.getByRole("dialog", { name: "Trip checks", exact: true });
   const closeReview = review.getByRole("button", { name: "Close review" });
   const approve = dialog.getByRole("button", { name: "Approve", exact: true });
   const discard = dialog.getByRole("button", { name: "Discard", exact: true });

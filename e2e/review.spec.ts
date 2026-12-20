@@ -19,12 +19,12 @@ test("warns on save without an AI call, restores chronological order and support
   await form.getByLabel(/^Time/).fill("07:30");
   await andSaved(page, () => form.getByRole("button", { name: "Save changes" }).click());
   await page.getByRole("button", { name: "Review Lunch", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Trip review", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Trip checks", exact: true });
   await expect(dialog.getByText("Stops out of time order")).toBeVisible();
   await andSaved(page, () => dialog.getByRole("button", { name: "Apply new order" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/07:30.*Lunch/, /08:00.*Garden/, /Gallery/]);
-  await page.getByRole("button", { name: "Review trip", exact: true }).click();
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
   await andSaved(page, () => dialog.getByRole("button", { name: "Undo" }).click());
   await dialog.getByRole("button", { name: "Close review" }).click();
   await expect(stops(first)).toHaveText([/Garden/, /07:30.*Lunch/, /Gallery/]);
@@ -46,16 +46,19 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   });
   await importTrip(page, trip);
   const first = day(page, 1);
-  const dialog = page.getByRole("dialog", { name: "Trip review", exact: true });
-  const open = page.getByRole("button", { name: "Review trip", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Trip checks", exact: true });
+  const open = page.getByRole("button", { name: "Trip checks", exact: true });
   // Both tools remain available after reading the end of a long day.
   const header = page.getByRole("banner");
-  await expect(header.getByRole("button", { name: "Review trip" })).toBeInViewport();
+  await expect(header.getByRole("button", { name: "Trip checks" })).toBeInViewport();
+  await expect(open).toContainText("Trip checks", { useInnerText: true });
+  await expect(open).toHaveAccessibleDescription(/timing, routes and map pins/);
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
   await expect(open).toBeInViewport();
   await expect(header.getByRole("button", { name: "Travelbot", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Travelbot", exact: true })).toBeInViewport();
   await open.click();
+  await expect(dialog.getByText(/Timing, routes & pins/)).toBeVisible();
   expect(bodies).toHaveLength(0);
   await dialog.getByRole("button", { name: "Run AI review" }).click();
   await expect(dialog.getByText("Shorter walk")).toBeVisible();
@@ -89,7 +92,7 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
 test("a failed review leaves editing available", async ({ page }) => {
   await page.route("**/api/plan", route => route.fulfill({ status: 429, json: { error: "Try later." } }));
   await importTrip(page, trip);
-  await page.getByRole("button", { name: "Review trip" }).click();
+  await page.getByRole("button", { name: "Trip checks" }).click();
   await page.getByRole("button", { name: "Run AI review" }).click();
   await expect(page.getByText("Try later.")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -110,7 +113,7 @@ test("daily travel shows one total and reveals named journeys, including missing
     ] },
     { date: "2028-05-13", activities: [] },
   ] }));
-  await page.getByRole("button", { name: "Review trip", exact: true }).click();
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
   const travel = page.getByRole("region", { name: "Travel time", exact: true });
   const selector = travel.getByRole("combobox", { name: "Travel day" });
   const journeys = travel.getByRole("list");

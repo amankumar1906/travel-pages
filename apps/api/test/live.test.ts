@@ -62,11 +62,43 @@ async function connect(id: string, replica = 0, origin = servers[replica].url) {
 const state = { type: "presence", name: "Sam", editing: "title", title: "Three days in Kyoto",
   revision: "2027-01-01T00:00:00.123Z", cursor: { anchor: "stop-0-2", x: 0.1, y: 0.6 } };
 
-it("accepts only an existing room and a matching origin", async () => {
+it("rejects malformed room IDs and mismatched origins", async () => {
   const { id } = await store.create(trip);
   await expect(connect(id, 0, "https://other.example")).rejects.toThrow(/403/);
   await expect(connect("missing")).rejects.toThrow(/404/);
-  await expect(connect(randomUUID())).rejects.toThrow(/404/);
+});
+
+it("closes only the deleted room on every replica and retires clients reconnecting later", async () => {
+  const { id, updatedAt } = await store.create(trip);
+  const other = await store.create(trip);
+  const sam = await connect(id);
+  const joe = await connect(id, 1);
+  const elsewhere = await connect(other.id, 1);
+  const remove = (revision: string) => servers[0].app.inject({
+    method: "DELETE", url: `/api/trips/${id}`, headers: { "x-trip-version": revision },
+  });
+  expect((await remove("2000-01-01T00:00:00.000Z")).statusCode).toBe(409);
+  sam.send({ type: "message", text: "Still here" });
+  expect((await joe.next("message")).message?.text).toBe("Still here");
+
+  const closing = [sam, joe].map(({ ws }) => once(ws, "close", { signal: AbortSignal.timeout(2000) }));
+  expect((await remove(updatedAt)).statusCode).toBe(204);
+  for (const [code] of await Promise.all(closing)) expect(code).toBe(4404);
+  expect(await store.get(id)).toBeNull();
+  expect((await pool.query("SELECT 1 FROM trip_messages WHERE trip_id = $1", [id])).rowCount).toBe(0);
+  elsewhere.send({ type: "message", text: "Unaffected" });
+  expect((await elsewhere.next("message")).message?.text).toBe("Unaffected");
+
+  // HTTP handshake failures hide the status from browsers. Late tabs must
+  // receive a terminal close code, without a stale welcome or room history.
+  const origin = servers[1].url;
+  const late = new WebSocket(origin.replace("http:", "ws:") + "/live/" + id, { origin });
+  clients.add(late);
+  const packets: unknown[] = [];
+  late.on("message", data => packets.push(data));
+  const [code] = await once(late, "close", { signal: AbortSignal.timeout(2000) });
+  expect(code).toBe(4404);
+  expect(packets).toEqual([]);
 });
 
 it("relays presence, joins, editing and departures across replicas and isolates rooms", async () => {

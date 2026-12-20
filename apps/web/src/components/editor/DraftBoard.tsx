@@ -11,20 +11,21 @@ import { CoverPhoto } from "./CoverPhoto";
 import { EditorFrame } from "./EditorFrame";
 import { StopSummary } from "./StopSummary";
 import { TravelLeg } from "./TravelLeg";
+import { TripMenu } from "./TripMenu";
 import { BotMark } from "./Travelbot";
 import { useLiveRoom } from "./useLiveRoom";
 import styles from "./editor.module.css";
 import progress from "./draft.module.css";
 
-type Props = { stored: StoredTrip; finish: (saved: StoredTrip) => void };
+type Props = { stored: StoredTrip; finish: (saved: StoredTrip) => void; onMissing: () => void };
 
-export function DraftBoard({ stored, finish }: Props) {
+export function DraftBoard({ stored, finish, onMissing }: Props) {
   const [snapshot, setSnapshot] = useState(stored);
   const [status, setStatus] = useState<"starting" | "running" | "paused" | "saving">("starting");
   const [error, setError] = useState("");
   const [step, setStep] = useState("");
   const active = useRef<AbortController | null>(null);
-  const room = useLiveRoom(stored.id, status === "running");
+  const room = useLiveRoom(stored.id, onMissing, status === "running");
   const [refresh, setRefresh] = useState(0);
   const [stale, setStale] = useState(false);
   const update = useRef(finish);
@@ -121,6 +122,12 @@ export function DraftBoard({ stored, finish }: Props) {
   return <EditorFrame status={<span className={progress.indicator}><BotMark /> Travelbot</span>}>
     <header className={styles.cover} data-cover={trip.cover}>
       <CoverPhoto cover={trip.cover!} eager sizes="(max-width: 1500px) 93vw, 1400px" />
+      {paused && (
+        <div className={styles.coverActions}>
+          <TripMenu id={stored.id} version={snapshot.updatedAt} title={trip.title} onMissing={onMissing}
+            disabled={watching || stale || room.version > snapshot.updatedAt} />
+        </div>
+      )}
       <div className={styles.titleBlock}>
         <h1 className={styles.title}>{trip.title}</h1>
         <p className={styles.meta}><CalendarDays size={17} />{pluralDays(days.length)} · {formatRange(days[0].date, days.at(-1)!.date)}</p>

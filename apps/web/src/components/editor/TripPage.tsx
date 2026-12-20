@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Link2, Check } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { StoredTrip } from "@itinerary/schema";
 import { ApiError, loadTrip } from "@/lib/api";
 import type { SaveState } from "@/lib/autosave";
@@ -18,6 +18,7 @@ type LoadState =
   | { status: "loading" }
   | { status: "ready"; stored: StoredTrip }
   | { status: "missing" }
+  | { status: "deleted" }
   | { status: "failed"; message: string };
 
 const STATUS_LABEL: Record<SaveState["status"], string> = {
@@ -50,13 +51,13 @@ function SaveStatus({ state }: { state: SaveState }) {
         {STATUS_LABEL[state.status]}
       </span>
       <button className={"btn btn-primary " + styles.copyLink} aria-label={result === "copied" ? "Copied" : "Copy link"}
-        title="Anyone with this link can edit the trip" onClick={copy}>
+        title="Anyone with this link can edit or delete the trip and read both chats" onClick={copy}>
         {result === "copied" ? <Check size={17} /> : <Link2 size={17} />}
         <span aria-live="polite">{result === "copied" ? "Copied" : "Copy link"}</span>
       </button>
       {result && (
         <span role="status" className={styles.tip}>
-          {result === "failed" ? "Copy the address from your browser." : "Anyone with the link can edit this trip and see its chat."}
+          {result === "failed" ? "Copy the address from your browser." : "Anyone with the link can edit or delete this trip and read both chats."}
         </span>
       )}
     </div>
@@ -101,14 +102,18 @@ function Participants({ room, revision }: { room: ReturnType<typeof useLiveRoom>
   return <People room={{ ...snapshot, peers }} />;
 }
 
-function SavedEditor({ stored }: { stored: StoredTrip }) {
-  const { room, version, remoteTitle, blocked, connection } = useLiveRoom(stored.id);
+function SavedEditor({ stored, onMissing }: { stored: StoredTrip; onMissing: () => void }) {
+  const { room, version, remoteTitle, blocked, connection } = useLiveRoom(stored.id, onMissing);
   const { state, displayedVersion, queue, retry, shared, conflict, resolve, syncError, retrySync } =
     useAutosave(stored, version, blocked, connection);
   useEffect(() => room.setRevision(displayedVersion), [room, displayedVersion]);
   return (
     <TripEditor
       initialTrip={stored.trip}
+      savedTrip={{
+        id: stored.id, version: displayedVersion, onMissing,
+        disabled: state.status !== "saved" || syncError || version > displayedVersion,
+      }}
       shared={shared}
       remoteTitle={blocked || state.status !== "saved" ? undefined : remoteTitle}
       busy={!!conflict}
@@ -134,11 +139,11 @@ function SavedEditor({ stored }: { stored: StoredTrip }) {
 export function TripPage({ id }: { id: string }) {
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const loaded = load.status === "ready";
+  const onMissing = useCallback(() => setLoad({ status: "deleted" }), []);
 
   useEffect(() => {
     // Returning to a page that is already open keeps its unsaved state.
-    if (loaded) return;
+    if (load.status !== "loading") return;
     const controller = new AbortController();
     loadTrip(id, controller.signal).then(
       (stored) => setLoad({ status: "ready", stored }),
@@ -154,20 +159,22 @@ export function TripPage({ id }: { id: string }) {
       },
     );
     return () => controller.abort();
-  }, [id, attempt, loaded]);
+  }, [id, attempt, load.status]);
 
   if (load.status === "ready" && load.stored.thread?.planning) {
-    return <DraftBoard key={id} stored={load.stored} finish={stored => setLoad({ status: "ready", stored })} />;
+    return <DraftBoard key={id} stored={load.stored} onMissing={onMissing} finish={stored => setLoad({ status: "ready", stored })} />;
   }
-  if (load.status === "ready") return <SavedEditor key={id} stored={load.stored} />;
+  if (load.status === "ready") return <SavedEditor key={id} stored={load.stored} onMissing={onMissing} />;
   if (load.status === "loading") return <EditorLoading />;
 
-  if (load.status === "missing") {
+  if (load.status === "missing" || load.status === "deleted") {
+    const deleted = load.status === "deleted";
     return (
       <EditorFrame>
-        <h1 className={styles.messageTitle}>No itinerary at this link</h1>
+        <h1 className={styles.messageTitle}>{deleted ? "Itinerary deleted" : "No itinerary at this link"}</h1>
         <p className={styles.messageText}>
-          Check the link for a typo, or <Link href="/">create or open an itinerary</Link>.
+          {deleted ? "This trip and its chats were removed for everyone. You can " : "Check the link for a typo, or "}
+          <Link href="/">create or open an itinerary</Link>.
         </p>
       </EditorFrame>
     );

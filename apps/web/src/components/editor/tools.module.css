@@ -42,12 +42,17 @@
   transition: background .2s, border-color .2s;
 }
 .review {
-  padding: 0 1.05rem;
-  border: 1px solid var(--rule-strong);
+  padding: 0 1.1rem;
+  gap: .6rem;
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--paper);
+  background: var(--tint);
+  color: var(--ink);
 }
-.review:hover, .review[aria-expanded="true"] { background: var(--accent-soft); color: var(--ink); }
+.review:hover, .review[aria-expanded="true"] { border-color: var(--rule-strong); background: var(--accent-soft); }
+.review > svg { color: var(--red); }
+.checkLabel { display: grid; text-align: left; font-weight: 630; line-height: 1.2; }
+.checkLabel small { margin-top: .08rem; color: var(--muted); font-size: .72rem; font-weight: 480; letter-spacing: -.005em; }
 .badge {
   border-radius: 1rem;
   background: #f9eae2;
@@ -79,6 +84,7 @@
 }
 @container itinerary-bar (max-width: 38rem) {
   .review { gap: .35rem; font-size: .85rem; padding-inline: .75rem; }
+  .checkLabel small { display: none; }
   .badge {
     position: absolute;
     top: .1rem;
@@ -93,8 +99,8 @@
   }
 }
 @container itinerary-bar (max-width: 27rem) {
-  .review { gap: .3rem; font-size: .86rem; padding-inline: .72rem; }
-  .reviewSuffix { display: none; }
+  .review { gap: .3rem; padding-inline: .6rem; }
+  .review > svg { width: 17px; }
 }
 @container itinerary-bar (max-width: 21rem) {
   .review > svg { display: none; }

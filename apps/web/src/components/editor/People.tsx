@@ -306,7 +306,7 @@ export function People({ room }: { room: LiveRoom }) {
               {sending ? <LoaderCircle size={18} className={styles.spin} /> : <ArrowUp size={18} />}
             </button>
           </form>
-          <p>Anyone with the link can edit this trip and read the chat.</p>
+          <p>Anyone with the link can edit or delete this trip and read both chats.</p>
         </footer>
       </div>
     )}

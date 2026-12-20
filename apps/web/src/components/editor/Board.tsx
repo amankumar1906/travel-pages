@@ -5,7 +5,7 @@ import {
   type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 import { LIMITS } from "@itinerary/schema";
-import { Minus, Plus, Scan } from "lucide-react";
+import { Columns3, Minus, Plus, Scan, ZoomIn } from "lucide-react";
 import type { DayDoc, Stop } from "@/lib/editor";
 import { DayNav, useDayNavigation } from "./DayNav";
 import { ZoomHint } from "./ZoomHint";
@@ -67,9 +67,10 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
   const suppressClick = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [floating, setFloating] = useState<Stop | null>(null);
-  const { active, setActive, overflow } = useDayNavigation(list, days.length);
+  const { active, setActive, overflow, atStart, atEnd, slide } = useDayNavigation(list, days.length);
   const count = days.reduce((total, day) => total + day.stops.length, 0);
   const view = useBoardZoom(list, days);
+  const overview = view.fit || (!overflow && view.scale < 1);
   function selectDay(index: number) {
     setActive(index);
     view.focusDay(index);
@@ -266,12 +267,23 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
       data-export={exportAction ? "" : undefined} data-dragging={preview ? "" : undefined}>
       <div className={styles.boardTools}>
         {overflow && !view.fit && days.length > 1 && (
-          <DayNav days={days} target={preview?.target?.day} onSelect={selectDay} active={active} />
+          <DayNav days={days} target={preview?.target?.day} onSelect={selectDay} active={active}
+            atStart={atStart} atEnd={atEnd} slide={slide} />
         )}
         <div className={styles.overviewHint}>
           <strong>{count} {count === 1 ? "stop" : "stops"}</strong>
           <span>Select a day to zoom in</span>
         </div>
+        {days.length > 1 && (overflow || overview) && (
+          <button type="button" className={styles.viewSwitch} disabled={!!preview}
+            aria-label={overview ? "Back to day view" : `View all ${days.length} days`}
+            title={overview ? "Return to 100%" : "Zoom out to see the entire trip"}
+            onClick={overview ? () => selectDay(Math.min(active, days.length - 1)) : view.fitAll}>
+            {overview ? <><ZoomIn size={17} />Day view</> : <>
+              <Columns3 size={17} /><span><span className={styles.viewVerb}>View </span>all {days.length} days</span>
+            </>}
+          </button>
+        )}
         {exportAction}
       </div>
       <DragContext.Provider value={preview}>
