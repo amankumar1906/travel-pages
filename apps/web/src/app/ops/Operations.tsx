@@ -6,7 +6,7 @@ import type { OpsSnapshot } from "@itinerary/schema";
 import { Wordmark } from "@/components/Wordmark";
 import { Evaluations, Latest } from "./Evaluations";
 import { Log } from "./Log";
-import { elapsed, histogram, summarize, time, type Check } from "./metrics";
+import { count, elapsed, histogram, summarize, time, type Check } from "./metrics";
 import s from "./ops.module.css";
 
 const pages = ["Overview", "Evaluations", "Request log"] as const;
@@ -22,10 +22,10 @@ function Traffic({ data }: { data: OpsSnapshot }) {
     <p className={s.note}>{data.events.length ? <>{failed} incomplete · {data.events.length - failed} completed</> : "No requests in this window."}</p>
     <div className={s.plot} aria-label="Request volume">
       {bins.map(b => <div key={b.start} title={time(new Date(b.start).toISOString(), true) + " · " +
-        b.total + " requests, " + b.failed + " incomplete"}>
-        <div style={{ height: b.total / max * 100 + "%" }}>
+        count(b.total, "request") + ", " + b.failed + " incomplete"}>
+        {!!b.total && <div style={{ height: b.total / max * 100 + "%" }}>
           {!!b.failed && <i style={{ height: b.failed / b.total * 100 + "%" }} />}
-        </div>
+        </div>}
       </div>)}
     </div>
     <div className={s.axis}><span>{data.hours === 1 ? "1 hour" : data.hours === 24 ? "24 hours" : "7 days"} ago</span>
@@ -45,7 +45,7 @@ function Summary({ data }: { data: OpsSnapshot }) {
     <dl className={s.stats}>{items.map(([label, value, caption]) => <div key={label}>
       <dt>{label}</dt><dd>{value}</dd><dd>{caption}</dd>
     </div>)}</dl>
-    {(days > 0 || repairs > 0) && <p className={s.note}>{days} days returned · {repairs} repair attempts</p>}
+    {(days > 0 || repairs > 0) && <p className={s.note}>{count(days, "day")} returned · {count(repairs, "repair attempt")}</p>}
     {data.truncated && <p className={s.warning}>All metrics use only the latest 500 requests. Choose a shorter time window to see finer detail.</p>}
   </>;
 }
@@ -148,7 +148,7 @@ export function Operations() {
       <Wordmark />
       {data && <button disabled={busy} onClick={() => void load(24, "DELETE")}><LogOut size={15} /> Sign out</button>}
     </header>
-    {auth ? <form className={s.login} onSubmit={event => {
+    {auth ? <form method="post" className={s.login} onSubmit={event => {
       event.preventDefault();
       const key = String(new FormData(event.currentTarget).get("key")).trim();
       if (key) void load(24, "POST", key);

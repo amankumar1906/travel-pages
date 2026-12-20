@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { OpsEvent } from "@itinerary/schema";
 import { ChevronDown, X } from "lucide-react";
-import { checks, elapsed, labels, needsAttention, outcomes, time, type Row, type Check } from "./metrics";
+import { checks, count, elapsed, labels, needsAttention, outcomes, time, type Row, type Check } from "./metrics";
 import s from "./ops.module.css";
 
 const issue = { none: "", validation: "Invalid request", quota: "Rate limit", upstream: "Provider error",
@@ -13,13 +13,17 @@ function Trace({ row }: { row: Row }) {
   const stages = [...row.spans].sort((a,b) => a.startMs - b.startMs);
   const scale = Math.max(row.durationMs, 1, ...stages.map(span => span.startMs + span.durationMs));
   return <div className={s.trace}>
-    <p className={s.note}>HTTP {row.status} · {row.modelCalls} model calls · {row.mapsCalls} Maps calls · {row.tools} chat lookups
+    <p className={s.note}>HTTP {row.status} · {count(row.modelCalls, "model call")} · {count(row.mapsCalls, "Maps call")} · {count(row.tools, "chat lookup")}
       {row.proposal && " · Edit proposed"}{row.issue !== "none" && " · " + issue[row.issue]}</p>
-    {row.days > 0 && <p className={s.note}>{row.days} days
-      {!!row.stops && " · " + row.pins + " of " + row.stops + " stops pinned"}
-      {!!row.legs && " · " + row.routed + " of " + row.legs + " journeys measured"}
-      {row.task === "draft" && " · " + row.repairs + " repair attempts · " + row.adjusted + " days adjusted · " +
-        row.conflicts + " conflicts · " + row.savedMinutes + " minutes saved"}</p>}
+    {(row.days > 0 || row.legs > 0 || row.repairs > 0) && <p className={s.note}>{[
+      row.days > 0 && count(row.days, "day"),
+      row.stops > 0 && row.pins + " of " + count(row.stops, "stop") + " pinned",
+      row.legs > 0 && row.routed + " of " + count(row.legs, "journey") + " measured",
+      row.task === "draft" && count(row.repairs, "repair attempt"),
+      row.task === "draft" && count(row.adjusted, "day") + " adjusted",
+      row.task === "draft" && count(row.conflicts, "conflict"),
+      row.savedMinutes > 0 && count(row.savedMinutes, "minute") + " saved",
+    ].filter(Boolean).join(" · ")}</p>}
     {row.evaluations.map(g => <div key={g.check} className={s.grade}>
       <span className={g.pass ? s.good : s.bad}>{g.pass ? "Pass" : "Fail"}</span> {checks[g.check]}</div>)}
     {!!stages.length && <div className={s.timeline}>
@@ -55,7 +59,7 @@ export function Log({ events, preview, check, clear }: Props) {
       </select>
       <label><input type="checkbox" checked={attention} onChange={e => setAttention(e.target.checked)} /> Needs attention</label>
       {check && <button onClick={clear}>{checks[check]} <X size={14} /></button>}
-      <small>{matching.length} requests</small>
+      <small>{count(matching.length, "request")}</small>
     </div>}
     {!rows.length ? <p className={s.empty}>No matching requests in this window.</p> : <>
       <div className={s.columns}>

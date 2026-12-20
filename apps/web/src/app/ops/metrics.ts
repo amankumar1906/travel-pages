@@ -34,6 +34,9 @@ export function time(value: string, full = false) {
 export function elapsed(ms: number) {
   return ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(2)) + " s";
 }
+export function count(n: number, noun: string) {
+  return n + " " + noun + (n === 1 ? "" : "s");
+}
 export const needsAttention = (row: Row) => row.outcome !== "ok" || row.evaluations.some(e => !e.pass);
 export function summarize(events: Row[]) {
   const completed = events.filter(e => e.outcome === "ok");
