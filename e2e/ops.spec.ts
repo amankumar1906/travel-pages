@@ -12,7 +12,7 @@ test("operations is unlinked and protected, with read-only sessions, traces and 
   expect((await page.request.get("/api/ops")).status()).toBe(401);
   await page.getByLabel("Access key").fill("wrong");
   await page.getByRole("button", { name: "Open dashboard" }).click();
-  await expect(page.getByRole("alert")).toContainText("didn’t work");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("didn’t work");
   const ask = { task: "brief", today: "2026-12-20", turns: [], message: "Do not retain this private text" };
   // Test services have no model keys. Even a rejected provider call should get a trace.
   const trace = await page.request.post("/api/plan", { data: ask });
