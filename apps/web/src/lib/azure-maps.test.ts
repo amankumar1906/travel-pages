@@ -155,6 +155,16 @@ describe("Azure Maps detours", () => {
     expect(await compareDetour(gate(-8), gate(-8.05), gate(-8.005), "walk", signal)).toBeNull();
   });
 
+  it("does not reschedule a Kyoto walk on a large detour contradicted by the local pedestrian network", async () => {
+    const shrine = { name: "Yasaka", pin: { lon: 135.778387, lat: 35.003485, source: "auto" as const } };
+    const pagoda = { name: "Pagoda", pin: { lon: 135.779249, lat: 34.998556, source: "auto" as const } };
+    mock.mockResolvedValueOnce(summary(2040, 2795)).mockResolvedValueOnce(summary(780, 910))
+      .mockResolvedValueOnce(summary(720, 2795));
+    expect(await routeTravel(shrine, pagoda, "walk", signal)).toBeNull();
+    expect(await routeTravel(shrine, pagoda, "walk", signal)).toMatchObject({ minutes: 13 });
+    expect(await routeTravel(shrine, pagoda, "drive", signal)).toMatchObject({ minutes: 12 });
+  });
+
   it("distinguishes duplicate names with different pins and rejects a detour through its endpoint", async () => {
     const gate = (lon: number) => ({ name: "Gate", pin: { lon, lat: 41, source: "search" as const } });
     mock.mockResolvedValueOnce(summary(300, 500)).mockResolvedValueOnce(summary(900, 1200));

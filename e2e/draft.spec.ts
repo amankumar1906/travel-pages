@@ -213,7 +213,7 @@ test("verified drafts keep commitments and measured routes through a restart and
     brief,
     beforeBuild: async dialog => {
       await dialog.getByText("Plans to keep (1)").click();
-      await expect(dialog.getByText("11:30 · Fado Museum (60 min)")).toBeVisible();
+      await expect(dialog.getByText("11:30 · Fado Museum (60 min)")).toBeInViewport({ ratio: 0.95 });
       // Playwright fulfills all lines together. Hold each progress line until
       // its label has rendered, then let the regular draft reader continue.
       await page.evaluate(() => {

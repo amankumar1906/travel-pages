@@ -29,7 +29,9 @@ function Summary({ plan }: { plan: Plan }) {
       </div>
       <p>{plan.preferences}</p>
       {!!plan.commitments?.length && (
-        <details className={styles.commitments}>
+        <details className={styles.commitments} onToggle={event => {
+          if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+        }}>
           <summary>Plans to keep ({plan.commitments.length})</summary>
           {plan.commitments.map((item, i) => (
             <p key={i}>{formatDay(item.date)}{item.time && " · " + item.time} · {item.name}

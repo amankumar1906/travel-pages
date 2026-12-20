@@ -128,7 +128,7 @@
 .details h3 { color: var(--ink); font-size: 1.12rem; line-height: 1.15; letter-spacing: -.03em; font-weight: 620; }
 .details p { font-size: .86rem; margin-top: .35rem; color: #86442c; font-weight: 530; }
 .summary > p { font-size: .91rem; margin-top: .85rem; }
-.commitments { margin-top: .7rem; font-size: .86rem; line-height: 1.5; }
+.commitments { margin-top: .7rem; font-size: .86rem; line-height: 1.5; scroll-margin-bottom: .9rem; }
 .commitments summary { cursor: pointer; font-weight: 590; }
 .commitments p { margin: .32rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
 .controls { padding: .95rem var(--pad) 1.15rem; display: grid; gap: .75rem; }

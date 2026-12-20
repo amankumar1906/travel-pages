@@ -1,6 +1,7 @@
 import { env } from "node:process";
 import { z } from "zod";
 import type { Pin, Travel } from "@itinerary/schema";
+import { kyotoWalk } from "./kyoto-routes";
 import { km, pinPoint, type Point } from "./play-trip";
 
 type Place = { name: string; address?: string; pin?: Pin };
@@ -235,6 +236,25 @@ const routes = z.object({
 type Summary = { minutes: number; km: number };
 const samePoint = (a: Point, b: Point) => a[0] === b[0] && a[1] === b[1];
 
+function pathMeters(points: Point[]) {
+  let meters = 0;
+  for (let i = 1; i < points.length; i++) meters += 1000 * km(points[i - 1], points[i]);
+  return meters;
+}
+
+// A river or a railway can make a perfectly valid walk much longer than the
+// straight line. Reject a long detour only if Play Trip has a substantially
+// shorter pedestrian path through every requested pin.
+async function conflictsWithFootpaths(points: RoutePoints, meters: number) {
+  let local = 0;
+  for (let i = 1; i < points.length; i++) {
+    const path = await kyotoWalk(points[i - 1], points[i]);
+    if (!path) return false;
+    local += pathMeters([points[i - 1], ...path, points[i]]);
+  }
+  return meters > 2 * local + 500;
+}
+
 async function routeSummary(points: RoutePoints, mode: "walk" | "drive", signal: AbortSignal): Promise<Summary | null> {
   const data = await directions(points, mode, "routeSummary", signal);
   const parsed = routes.safeParse(data);
@@ -243,9 +263,11 @@ async function routeSummary(points: RoutePoints, mode: "walk" | "drive", signal:
   if (!path?.distanceInMeters || !path.durationInSeconds) return null;
   // Limited road coverage can snap both endpoints onto the same small road.
   // Allow for entrance offsets, but reject a route that misses most of a leg.
-  let minimum = 0;
-  for (let i = 1; i < points.length; i++) minimum += 1000 * km(points[i - 1], points[i]);
+  const minimum = pathMeters(points);
   if (path.distanceInMeters + 100 < 0.9 * minimum) return null;
+  if (mode === "walk" && path.distanceInMeters > 2 * minimum + 500 &&
+    await conflictsWithFootpaths(points, path.distanceInMeters)) return null;
+  if (signal.aborted) return null;
   return {
     minutes: Math.ceil(path.durationInSeconds / 60),
     km: Math.round(path.distanceInMeters) / 1000,
