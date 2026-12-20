@@ -3,6 +3,7 @@ import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 import { changeSchema, type Change, type ChatEvent, type ChatInput } from "./chat";
 import { createLookups, detourText, distance, lookups } from "./chat-lookups";
 import { modelContext, plannerBusy, PlanningError, requestAzure } from "./plan-service";
+import { countLookup, finishModel, traceCancellation, traceOutput, traceStep } from "./ops-trace";
 
 const index = z.int().nonnegative();
 const target = { day: index, stop: index };
@@ -160,6 +161,7 @@ async function handleCall(call: unknown, input: ChatInput, send: Send, signal: A
     const from = days[fromDay]?.stops[fromStop];
     const to = days[toDay]?.stops[toStop];
     if (!from || !to || from === to) throw new PlanningError(mismatch);
+    countLookup();
     const label = mode === "walk" ? "Walking" : "Driving";
     if (details.comparison) {
       const via = days[details.viaDay]?.stops[details.viaStop];
@@ -185,6 +187,7 @@ async function handleCall(call: unknown, input: ChatInput, send: Send, signal: A
   if (name === "check_weather") {
     const { day } = tools[name].schema.parse(args);
     if (day !== null && !days[day]) throw new PlanningError(mismatch);
+    countLookup();
     send({ type: "progress", stage: "weather" });
     const forecasts = await tripWeather(day === null ? days : [days[day]], signal);
     signal.throwIfAborted();
@@ -215,11 +218,19 @@ export async function* events(body: ReadableStream<Uint8Array>, remaining = Infi
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
-        if (data && data !== "[DONE]") yield JSON.parse(data);
+        if (!data || data === "[DONE]") continue;
+        const event = JSON.parse(data);
+        if (event.type === "response.completed") finishModel(body, event.response?.status === "completed");
+        else if (["error", "response.failed", "response.incomplete"].includes(event.type)) {
+          const code = event.code ?? event.error?.code ?? event.response?.error?.code;
+          finishModel(body, false, code === "rate_limit_exceeded" ? 429 : undefined);
+        }
+        yield event;
       }
       if (done) break;
     }
   } finally {
+    finishModel(body, false); // Truncated stream without a terminal event.
     await reader.cancel().catch(() => {});
   }
 }
@@ -325,7 +336,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
       if (Object.hasOwn(edits, name)) {
         const fields = edits[name as keyof typeof edits].schema.parse(args);
         const change = proposal(name.split("_")[0], fields, input);
-        const rationale = await checks.checkProposal(change);
+        const rationale = await traceStep("proposal", () => checks.checkProposal(change));
         active.throwIfAborted();
         send({ type: "progress", stage: "proposal" });
         send({ type: "done", change, rationale });
@@ -335,6 +346,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
       const result = await checks.lookup(name as keyof typeof lookups, args);
       active.throwIfAborted();
       if (!result) break;
+      countLookup();
       completed++;
       evidence ||= result.status === "measured" || result.status === "available" || result.status === "located";
       // Azure store:false requires replaying the original output items, including
@@ -370,11 +382,12 @@ export async function streamChat(input: ChatInput, signal: AbortSignal, progress
     instructions: prompt, input: messages,
   }, active, "medium");
   const encoder = new TextEncoder();
+  traceCancellation(cancel.signal);
   return new Response(new ReadableStream<Uint8Array>({
     async start(controller) {
       const send: Send = event => {
         if (event.type === "progress" && !progress) return;
-        if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(traceOutput(event)) + "\n"));
       };
       try {
         if (checked) await checkedReply(input, messages, prompt, send, active, journeys);

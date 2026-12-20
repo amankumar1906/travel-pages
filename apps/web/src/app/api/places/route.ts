@@ -1,3 +1,4 @@
+import { traceOutput, traceRequest } from "@/lib/ops-trace";
 import { LIMITS } from "@itinerary/schema";
 import { z } from "zod";
 import { searchPlaces } from "@/lib/place-search";
@@ -74,14 +75,16 @@ export async function POST(request: Request) {
   if (!("places" in data.data) && payload && payload.used > 4096) return fail("Enter a place or address.", 400);
   // An exact match can make up to three calls. Charge the batch per item.
   const cost = "places" in data.data ? data.data.places.length * 2 : 1;
-  if (!admit(request, cost)) return fail("Too many searches. Try again in a minute.", 429);
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4_000)]);
-  if ("places" in data.data) {
-    const verifier = createVerifier(signal);
-    const pins = await Promise.all(data.data.places.map(place => verifier.locate(place))).catch(() => null);
-    return pins && !signal.aborted ? Response.json({ pins }, { headers }) :
-      fail("Place search is unavailable. You can still drop a pin.", 503);
-  }
-  const result = await searchPlaces(data.data, signal);
-  return result ? Response.json(result, { headers }) : fail("Place search is unavailable. You can still drop a pin.", 503);
+  return traceRequest(request, "places", data.data, async () => {
+    if (!admit(request, cost)) return fail("Too many searches. Try again in a minute.", 429);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4_000)]);
+    if ("places" in data.data) {
+      const verifier = createVerifier(signal);
+      const pins = await Promise.all(data.data.places.map(place => verifier.locate(place))).catch(() => null);
+      return pins && !signal.aborted ? Response.json(traceOutput({ pins }), { headers }) :
+        fail("Place search is unavailable. You can still drop a pin.", 503);
+    }
+    const result = await searchPlaces(data.data, signal);
+    return result ? Response.json(traceOutput(result), { headers }) : fail("Place search is unavailable. You can still drop a pin.", 503);
+  });
 }

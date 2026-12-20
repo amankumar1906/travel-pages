@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Pin, Travel } from "@itinerary/schema";
 import { kyotoWalk } from "./kyoto-routes";
 import { km, pinPoint, type Point } from "./play-trip";
+import { startMapCall } from "./ops-trace";
 
 type Place = { name: string; address?: string; pin?: Pin };
 type Forecast = { day: number; location: string; forecast: string };
@@ -14,6 +15,7 @@ async function request(
 ): Promise<unknown> {
   const key = env.AZURE_MAPS_KEY;
   if (!key || signal.aborted) return null;
+  const end = startMapCall(path, signal);
   try {
     const response = await fetch("https://atlas.microsoft.com/" + path + "?" + new URLSearchParams(params), {
       method: body ? "POST" : "GET",
@@ -23,9 +25,15 @@ async function request(
       headers: { "subscription-key": key, "Accept-Language": "en-US", "Content-Type": "application/json" },
       body: body && JSON.stringify(body),
     });
-    if (!response.ok || signal.aborted) return null;
-    return await response.json();
+    if (!response.ok || signal.aborted) {
+      end(false, response.status);
+      return null;
+    }
+    const data = await response.json();
+    end(true);
+    return data;
   } catch {
+    end(false);
     // Missing coverage, connection failures and cancellation all mean no result.
     return null;
   }

@@ -4,6 +4,7 @@ import { routeTravel, tripWeather } from "./azure-maps";
 import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
 import { countStops, TOOL_LIMITS } from "./trip-tool-limits";
+import { modelJson, traceModel } from "./ops-trace";
 
 const location = z.strictObject({
   name: z.string().trim().min(1).max(LIMITS.name),
@@ -79,12 +80,12 @@ export const plannerBusy = "The planner is busy. Try again in a minute.";
 export async function requestAzure(payload: object, signal: AbortSignal, effort: "low" | "medium" = "low") {
   const { AZURE_OPENAI_ENDPOINT: endpoint, AZURE_OPENAI_API_KEY: key, AZURE_OPENAI_DEPLOYMENT: model } = process.env;
   if (!endpoint || !key || !model) throw new PlanningError("AI planning is unavailable right now. You can still edit your trip.");
-  const response = await fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
+  const response = await traceModel(signal, () => fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
     method: "POST", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "api-key": key },
     redirect: "error",
     body: JSON.stringify({ ...payload, model, store: false, reasoning: { effort } }),
-  });
+  }));
   if (response.status === 429) throw new PlanningError(plannerBusy);
   if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");
   return response;
@@ -100,7 +101,7 @@ async function generate<T extends z.ZodType>(input: object, instructions: string
     instructions: safety + "\n" + instructions, input: modelContext(input), max_output_tokens: tokens,
     text: { format: { type: "json_schema", name: "itinerary", strict: true, schema: z.toJSONSchema(output) } },
   }, signal);
-  const result = await response.json();
+  const result = await modelJson(response);
   const message = result.output?.find((part: { type: string }) => part.type === "message");
   const text = message?.content?.find((part: { type: string }) => part.type === "output_text")?.text;
   if (!text || result.status !== "completed") throw new PlanningError("Try a shorter plan or add more precise locations.");

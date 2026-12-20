@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+// Both sides of the private telemetry boundary enforce a closed vocabulary.
+// No URLs, payloads, exception messages, user IDs or itinerary IDs.
+const count = z.int().nonnegative();
+const evaluation = z.strictObject({
+  check: z.enum(["dates", "outline", "coverage", "order", "connections", "grounding", "target", "booking", "budget", "completion"]),
+  pass: z.boolean(),
+});
+const span = z.strictObject({
+  kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal"]),
+  startMs: count,
+  durationMs: count,
+  ok: z.boolean(),
+});
+
+export const opsEventSchema = z.strictObject({
+  id: z.uuid(),
+  task: z.enum(["brief", "draft", "chat", "booking", "review", "estimate", "play", "places"]),
+  outcome: z.enum(["ok", "failed", "cancelled", "limited", "invalid"]),
+  status: count.max(599),
+  durationMs: count,
+  modelCalls: count,
+  mapsCalls: count,
+  tools: count,
+  days: count,
+  stops: count,
+  pins: count,
+  legs: count,
+  routed: count,
+  repairs: count,
+  adjusted: count,
+  conflicts: count,
+  savedMinutes: count,
+  proposal: z.boolean(),
+  issue: z.enum(["none", "validation", "quota", "upstream", "incomplete", "timeout", "cancelled", "internal"]),
+  evaluations: z.array(evaluation).max(64),
+  spans: z.array(span).max(64),
+});
+
+const scenarioResult = z.strictObject({
+  scenario: z.enum(["la_dates", "clarification", "la_draft", "park_swap", "flight", "detour"]),
+  pass: z.boolean(),
+  durationMs: count,
+  result: z.enum(["passed", "mismatch", "unavailable"]),
+}).refine(item => item.pass === (item.result === "passed"));
+
+export const opsRunSchema = z.strictObject({
+  id: z.uuid(),
+  version: z.string().regex(/^[a-f0-9]{7,12}$/),
+  cases: z.array(scenarioResult).min(1).max(6)
+    .refine(items => new Set(items.map(item => item.scenario)).size === items.length),
+});
+
+export const opsSnapshotSchema = z.strictObject({
+  asOf: z.iso.datetime(),
+  hours: z.literal([1, 24, 168]),
+  events: z.array(opsEventSchema.extend({ at: z.iso.datetime() })).max(500),
+  runs: z.array(opsRunSchema.extend({ at: z.iso.datetime() })).max(12),
+  truncated: z.boolean(),
+});
+
+export type OpsEvent = z.infer<typeof opsEventSchema>;
+export type OpsRun = z.infer<typeof opsRunSchema>;
+export type OpsSnapshot = z.infer<typeof opsSnapshotSchema>;

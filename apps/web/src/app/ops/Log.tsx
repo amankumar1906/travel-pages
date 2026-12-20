@@ -1,0 +1,81 @@
+import { useState } from "react";
+import type { OpsEvent } from "@itinerary/schema";
+import { ChevronDown, X } from "lucide-react";
+import { checks, elapsed, labels, needsAttention, outcomes, time, type Row, type Check } from "./metrics";
+import s from "./ops.module.css";
+
+const issue = { none: "", validation: "Invalid request", quota: "Rate limit", upstream: "Provider error",
+  incomplete: "Interrupted response", timeout: "Timeout", cancelled: "Request cancelled", internal: "Internal error" };
+const spans = { model: "Azure AI", maps: "Azure Maps", weather: "Weather", route: "Routing",
+  place: "Location", repair: "Repair", verify: "Verification", proposal: "Proposal" };
+
+function Trace({ row }: { row: Row }) {
+  const stages = [...row.spans].sort((a,b) => a.startMs - b.startMs);
+  const scale = Math.max(row.durationMs, 1, ...stages.map(span => span.startMs + span.durationMs));
+  return <div className={s.trace}>
+    <p className={s.note}>HTTP {row.status} · {row.modelCalls} model calls · {row.mapsCalls} Maps calls · {row.tools} chat lookups
+      {row.proposal && " · Edit proposed"}{row.issue !== "none" && " · " + issue[row.issue]}</p>
+    {row.days > 0 && <p className={s.note}>{row.days} days
+      {!!row.stops && " · " + row.pins + " of " + row.stops + " stops pinned"}
+      {!!row.legs && " · " + row.routed + " of " + row.legs + " journeys measured"}
+      {row.task === "draft" && " · " + row.repairs + " repair attempts · " + row.adjusted + " days adjusted · " +
+        row.conflicts + " conflicts · " + row.savedMinutes + " minutes saved"}</p>}
+    {row.evaluations.map(g => <div key={g.check} className={s.grade}>
+      <span className={g.pass ? s.good : s.bad}>{g.pass ? "Pass" : "Fail"}</span> {checks[g.check]}</div>)}
+    {!!stages.length && <div className={s.timeline}>
+      <h3>Request timeline</h3>
+      <p className={s.note}>Overlapping bars ran at the same time. Model timing includes reading the response.</p>
+      {stages.map(({ kind, startMs, durationMs, ok }, i) => <div key={i} className={s.stage}>
+        <span>{spans[kind]}{!ok && " · Failed"}</span>
+        <div title={"Started at " + elapsed(startMs)}>
+          <i data-ok={ok} style={{ left: 100 * startMs / scale + "%", width: 100 * durationMs / scale + "%" }} />
+        </div>
+        <span>{elapsed(durationMs)}</span>
+      </div>)}
+      {stages.length === 64 && <p className={s.note}>Showing up to 64 steps.</p>}
+    </div>}
+    <code>{row.id}</code>
+  </div>;
+}
+
+type Props = { events: Row[]; preview?: boolean; check?: Check; clear?: () => void };
+export function Log({ events, preview, check, clear }: Props) {
+  const [task, setTask] = useState("");
+  const [attention, setAttention] = useState(false);
+  const [limit, setLimit] = useState(20);
+  const matching = events.filter(row =>
+    (!task || row.task === task) && (!attention || needsAttention(row)) &&
+    (!check || row.evaluations.some(result => result.check === check && !result.pass)));
+  const rows = matching.slice(0, preview ? 5 : limit);
+  return <section className={s.log} aria-label="Request list">
+    {!preview && <div className={s.filters}>
+      <select aria-label="Request type" value={task} onChange={e => setTask(e.target.value)}>
+        <option value="">All requests</option>
+        {Object.entries(labels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+      </select>
+      <label><input type="checkbox" checked={attention} onChange={e => setAttention(e.target.checked)} /> Needs attention</label>
+      {check && <button onClick={clear}>{checks[check]} <X size={14} /></button>}
+      <small>{matching.length} requests</small>
+    </div>}
+    {!rows.length ? <p className={s.empty}>No matching requests in this window.</p> : <>
+      <div className={s.columns}>
+        <span>Recorded</span><span>Request</span><span>Result</span><span>Model calls</span><span>Maps calls</span><span>Duration</span>
+      </div>
+      {rows.map(row => <Entry key={row.id} row={row} />)}
+      {!preview && matching.length > limit && <button className="btn btn-quiet" onClick={() => setLimit(x => x + 20)}>Show more</button>}
+    </>}
+  </section>;
+}
+function Entry({ row }: { row: Row }) {
+  const [open, setOpen] = useState(false);
+  const result: OpsEvent["outcome"] = row.outcome;
+  return <div className={s.entry}>
+    <button className={s.columns} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <time title={time(row.at, true)} dateTime={row.at}>{time(row.at)}</time><strong>{labels[row.task]}</strong>
+      <span className={needsAttention(row) ? s.bad : s.good}>{result === "ok" && needsAttention(row) ? "Check failed" : outcomes[result]}</span>
+      <span>{row.modelCalls}</span><span>{row.mapsCalls}</span><span>{elapsed(row.durationMs)}</span>
+      <ChevronDown size={16} />
+    </button>
+    {open && <Trace row={row} />}
+  </div>;
+}

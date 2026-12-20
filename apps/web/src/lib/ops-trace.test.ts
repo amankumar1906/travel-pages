@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { opsEventSchema, type OpsEvent } from "@itinerary/schema";
+import { POST } from "../app/api/plan/route";
+import { startMapCall, traceOutput, traceRequest, traceStep } from "./ops-trace";
+
+const pending: Array<() => Promise<void>> = [];
+const records: OpsEvent[] = [];
+vi.mock("next/server", () => ({ after: (fn: () => Promise<void>) => pending.push(fn) }));
+vi.mock("./ops-sink", () => ({ recordOps(event: OpsEvent) { records.push(opsEventSchema.parse(event)); } }));
+
+const azure = vi.fn<typeof fetch>();
+const token = "secret-ops-key-never-include";
+let client = 1;
+const brief = { task: "brief", today: "2026-12-20", turns: [], message: "Private trip to LA" };
+const plan = {
+  title: "Private weekend", start: "2026-12-25", end: "2026-12-26", cover: "coast",
+  preferences: "Private plans", headings: ["Private A", "Private B"],
+};
+const chat = {
+  task: "chat", message: "Private question", history: [],
+  days: [{ date: "2026-12-25", stops: [
+    { name: "Private starting point", pin: { lat: 34.036, lon: -118.54, source: "auto" } },
+    { name: "Private ending point", pin: { lat: 34.01, lon: -118.497, source: "auto" } },
+  ] }],
+};
+const sse = (...events: object[]) => new Response(events.map(e => "data: " + JSON.stringify(e) + "\n\n").join(""));
+const completed = (...output: object[]) => ({ type: "response.completed", response: { status: "completed", output } });
+const delta = (delta: string) => ({ type: "response.output_text.delta", delta });
+const post = (body: object, extra: Record<string, string> = {}) => POST(new Request("https://test.invalid/api/plan", {
+  method: "POST", body: JSON.stringify(body),
+  headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113." + client++,
+    accept: "application/x-ndjson", "x-travelbot-agent": "1", ...extra },
+}));
+
+beforeEach(() => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("OPS_TOKEN", token);
+  vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://private.invalid");
+  vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "test");
+  vi.stubEnv("AZURE_OPENAI_API_KEY", "secret-model-key");
+  vi.stubEnv("AZURE_MAPS_KEY", "secret-map-key");
+  vi.stubGlobal("fetch", azure.mockReset());
+});
+
+afterEach(() => {
+  pending.length = records.length = 0;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it("grades streamed and JSON outlines once, after delivery, with no payload in the trace", async () => {
+  const outline = JSON.stringify({ plan, answer: "Private response" });
+  azure.mockResolvedValueOnce(sse(delta(outline), completed())).mockResolvedValueOnce(Response.json({
+    status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: outline }] }],
+  }));
+  const stream = await post(brief);
+  const json = await post(brief, { accept: "application/json" });
+  expect(await json.json()).toEqual({ answer: "Private response", plan });
+  expect(await stream.text()).toContain("Private response");
+  expect(records).toHaveLength(0);
+  await Promise.all(pending.map(cb => cb()));
+  expect(records).toHaveLength(2);
+  expect(records[0].id).toBe(stream.headers.get("x-trace-id"));
+  expect(records[1].id).toBe(json.headers.get("x-trace-id"));
+  expect(records[0].id).not.toBe(records[1].id);
+  for (const event of records) {
+    expect(event).toMatchObject({ task: "brief", outcome: "ok", issue: "none", modelCalls: 1, days: 2,
+      spans: [{ kind: "model", ok: true }],
+      evaluations: expect.arrayContaining([{ check: "dates", pass: true }, { check: "outline", pass: true }]),
+    });
+  }
+  expect(JSON.stringify(records)).not.toMatch(/Private|secret|203\.0\.113|invalid/i);
+});
+
+it("isolates overlapping requests and accounts for a failed Maps lookup followed by a useful answer", async () => {
+  const route = { type: "function_call", name: "calculate_route", call_id: "private-call", status: "completed",
+    arguments: JSON.stringify({ fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "drive" }) };
+  azure.mockResolvedValueOnce(sse(completed(route))).mockResolvedValueOnce(sse({ type: "response.failed" }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(sse(delta("Private fallback answer"), completed()));
+  const [response, failed] = await Promise.all([post(chat), post(brief)]);
+  expect(await response.text()).toContain("Private fallback");
+  expect(await failed.text()).toContain('"type":"error"');
+  await Promise.all(pending.map(cb => cb()));
+  expect(records.find(e => e.task === "chat")).toMatchObject({
+    status: 200, issue: "none", outcome: "ok", tools: 1, modelCalls: 2, mapsCalls: 1,
+    spans: [{ kind: "model", ok: true }, { kind: "route", ok: false }, { kind: "model", ok: true }],
+  });
+  expect(records.find(e => e.task === "brief")).toMatchObject({
+    status: 200, outcome: "failed", issue: "upstream", tools: 0, modelCalls: 1, mapsCalls: 0,
+    spans: [{ kind: "model", ok: false }],
+  });
+  expect(JSON.stringify(records)).not.toMatch(/private|34\.036|118\.54|secret/i);
+});
+
+it("counts terminal stream errors as failures even when a client cancels after receiving them", async () => {
+  azure.mockResolvedValueOnce(sse(delta("Private malformed outline"), completed()));
+  const stream = await post(brief);
+  const reader = stream.body!.getReader();
+  await reader.read();
+  const terminal = await reader.read();
+  expect(new TextDecoder().decode(terminal.value)).toContain('"type":"error"');
+  await reader.cancel();
+  await pending[0]();
+  expect(records[0]).toMatchObject({ status: 200, outcome: "failed", issue: "incomplete" });
+});
+
+it("preserves cancellation and labels a stopped brief separately from errors", async () => {
+  azure.mockResolvedValueOnce(new Response(new ReadableStream()));
+  const stream = await post(brief);
+  const reader = stream.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  expect(azure.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await pending[0]();
+  expect(records[0]).toMatchObject({ status: 200, outcome: "cancelled", issue: "cancelled" });
+});
+
+it("keeps a client disconnect distinct from an upstream failure caused by the disconnect", async () => {
+  const controller = new AbortController();
+  const request = new Request("https://test.invalid/api/plan", { signal: controller.signal });
+  await traceRequest(request, "brief", brief, async () => {
+    controller.abort();
+    traceOutput({ type: "error", message: "Private detail" });
+    return new Response(null, { headers: { "content-type": "application/x-ndjson" } });
+  });
+  await pending[0]();
+  expect(records[0]).toMatchObject({ outcome: "cancelled", issue: "cancelled" });
+});
+
+it("identifies a throttled booking without retaining ticket text or a provider error", async () => {
+  azure.mockResolvedValueOnce(new Response("Private provider message", { status: 429 }));
+  const response = await post({ ...chat, bookingText: "PNR 123ABC" });
+  await response.text();
+  await pending[0]();
+  expect(records[0]).toMatchObject({ task: "booking", status: 422, outcome: "limited", issue: "quota",
+    modelCalls: 1, tools: 0, spans: [{ kind: "model", ok: false }] });
+  expect(JSON.stringify(records[0])).not.toMatch(/private|secret|123ABC/i);
+});
+
+it("bounds spans but retains exact call counts and allows only authenticated synthetic requests to opt out", async () => {
+  const run = (value: string) => {
+    const request = new Request("https://test.invalid/api/places", { headers: { "X-Ops-Synthetic": value } });
+    return traceRequest(request, "places", {}, async () => {
+      await traceStep("verify", async () => {
+        for (let i = 0; i < 100; i++) startMapCall("geocode", request.signal)(true);
+      });
+      return Response.json({});
+    });
+  };
+  await run(token);
+  await run("wrong-key");
+  expect(pending).toHaveLength(1);
+  await pending[0]();
+  expect(records[0].mapsCalls).toBe(100);
+  expect(records[0].spans).toHaveLength(64);
+  expect(records[0].spans[0]).toMatchObject({ kind: "verify", ok: true });
+});

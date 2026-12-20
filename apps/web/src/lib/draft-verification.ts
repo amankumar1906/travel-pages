@@ -4,6 +4,7 @@ import { draftEvent, type DraftEvent } from "./draft";
 import type { createVerifier, PlannedStop } from "./itinerary-verifier";
 import { modelContext, PlanningError, requestAzure } from "./plan-service";
 import { km, pinPoint } from "./play-trip";
+import { modelJson, traceStep } from "./ops-trace";
 
 // Keep these constraints server-side. The public day contains only validated
 // itinerary fields, and a pin can only come from the place matcher.
@@ -84,7 +85,7 @@ async function targetedRepair(result: Checked, fields: ReturnType<typeof allowed
     text: { format: { name: "repair_day", type: "json_schema", strict: true, schema: z.toJSONSchema(repairOutput) } },
     max_output_tokens: 1100,
   }, signal);
-  const data = await response.json();
+  const data = await modelJson(response);
   const text = data.output?.find((item: { type: string }) => item.type === "message")
     ?.content?.find((part: { type: string }) => part.type === "output_text")?.text;
   if (data.status !== "completed" || typeof text !== "string") return;
@@ -181,7 +182,7 @@ export async function checkedDay(raw: unknown, index: number, plan: Plan, verifi
   const original = plannedStops(day, plan);
   const progress = (stage: "checking" | "repairing" | "rechecking") => send({ type: "progress", index, stage });
   progress("checking");
-  const initial = await verifier.verify(original);
+  const initial = await traceStep("verify", () => verifier.verify(original));
   let result = initial;
   let repair = "none";
   // One bounded attempt, only when a map lookup or the schedule needs help.
@@ -193,11 +194,11 @@ export async function checkedDay(raw: unknown, index: number, plan: Plan, verifi
     repair = "unchanged";
     try {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(available)]);
-      const proposed = await targetedRepair(initial, fields, day.date, plan.preferences, timeout);
+      const proposed = await traceStep("repair", () => targetedRepair(initial, fields, day.date, plan.preferences, timeout));
       if (proposed && !timeout.aborted) {
         progress("rechecking");
         // A second pass must use the same time windows as the first.
-        const checked = await resolveRepairs(proposed, original, verifier);
+        const checked = await traceStep("verify", () => resolveRepairs(proposed, original, verifier));
         if (improves(initial, checked)) {
           result = checked;
           repair = "accepted";

@@ -1,3 +1,4 @@
+import { traceOutput, traceRequest } from "@/lib/ops-trace";
 import { z } from "zod";
 import { MAX_DRAFT_DAYS } from "@itinerary/schema";
 import { briefInput, draftInput } from "@/lib/draft";
@@ -95,21 +96,24 @@ export async function POST(request: Request) {
     const extra = "days" in data.data ? pinBytes(data.data.days) : 0;
     if (payload.bytes > maxTextBytes + extra) return fail(oversized, 400);
   }
-  if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
-  try {
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
-    const verify = request.headers.get("X-Verify-Draft") === "1";
-    if (data.data.task === "brief") return await prepareBrief(data.data, signal, verify,
-      request.headers.get("Accept") === "application/x-ndjson");
-    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify,
-      request.headers.get("X-Draft-Progress") === "parallel");
-    // Older tabs only understand text, references and completed changes.
-    if (data.data.task === "chat") return await streamChat(data.data, signal,
-      request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",
-      request.headers.get("X-Travelbot-Journeys") === "1");
-    return Response.json(await buildPlan(data.data, signal), { headers: noStore });
-  } catch (error) {
-    if (error instanceof PlanningError) return fail(error.message, 422);
-    return fail("The planner couldn’t finish. Your itinerary is unchanged. Please try again.", 502);
-  }
+  const task = data.data.task === "chat" && (data.data.image || data.data.bookingText) ? "booking" : data.data.task;
+  return traceRequest(request, task, data.data, async () => {
+    if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
+    try {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
+      const verify = request.headers.get("X-Verify-Draft") === "1";
+      if (data.data.task === "brief") return await prepareBrief(data.data, signal, verify,
+        request.headers.get("Accept") === "application/x-ndjson");
+      if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify,
+        request.headers.get("X-Draft-Progress") === "parallel");
+      // Older tabs only understand text, references and completed changes.
+      if (data.data.task === "chat") return await streamChat(data.data, signal,
+        request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",
+        request.headers.get("X-Travelbot-Journeys") === "1");
+      return Response.json(traceOutput(await buildPlan(data.data, signal)), { headers: noStore });
+    } catch (error) {
+      if (error instanceof PlanningError) return fail(error.message, 422);
+      return fail("The planner couldn’t finish. Your itinerary is unchanged. Please try again.", 502);
+    }
+  });
 }

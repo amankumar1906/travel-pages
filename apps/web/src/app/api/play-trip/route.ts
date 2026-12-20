@@ -1,3 +1,4 @@
+import { traceOutput, traceRequest } from "@/lib/ops-trace";
 import { LIMITS, overnightSchema, pinSchema, TRAVEL_MODES } from "@itinerary/schema";
 import { z } from "zod";
 import { playTrip } from "@/lib/play-trip-service";
@@ -83,11 +84,13 @@ export async function POST(request: Request) {
   if (count > TOOL_LIMITS.stops) return fail(limits, 400);
   if (body && body.bytes > TOOL_LIMITS.mapBytes + pinBytes(data.data.days)) return fail(oversized, 400);
   const nights = data.data.days.filter(day => day.overnight).length;
-  if (!admit(request, count + nights)) return fail("Playback limit reached. Please try again later.", 429);
-  try {
-    const result = await playTrip(data.data, request.signal);
-    return Response.json(result, { headers });
-  } catch {
-    return fail("Couldn’t map this trip. Please try again.", 502);
-  }
+  return traceRequest(request, "play", data.data, async () => {
+    if (!admit(request, count + nights)) return fail("Playback limit reached. Please try again later.", 429);
+    try {
+      const result = await playTrip(data.data, request.signal);
+      return Response.json(traceOutput(result), { headers });
+    } catch {
+      return fail("Couldn’t map this trip. Please try again.", 502);
+    }
+  });
 }

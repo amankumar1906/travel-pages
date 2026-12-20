@@ -4,6 +4,7 @@ import { loadConfig } from "./config.ts";
 import { createPool } from "./db.ts";
 import { attachLive } from "./live.ts";
 import { migrate } from "./migrate.ts";
+import { attachOps } from "./ops.ts";
 import { PostgresTripStore } from "./store.ts";
 
 const config = loadConfig();
@@ -14,6 +15,7 @@ const app = buildApp({
 });
 
 attachLive(app, pool);
+attachOps(app, pool, process.env.OPS_TOKEN);
 
 async function shutdown(signal: string): Promise<void> {
   app.log.info({ signal }, "shutting down");

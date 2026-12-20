@@ -73,6 +73,27 @@ Open a saved link in two browser windows. Click the green online count beside **
 
 The current design targets small groups. Each API instance caps sockets at 256 overall and 32 per itinerary. At larger scale, measure database notification traffic from pointers and move transient presence to a separate broker if it starts competing with saves. Keep version checking in PostgreSQL.
 
+## Private operations dashboard
+
+Open `/ops` directly and sign in with the viewer key. The trip and landing page have no link to it. The dashboard takes a snapshot on open, on a time-window change and when you press **Refresh**. The access cookie lasts eight hours and only applies to the operations API. Sign out after screen sharing.
+
+Set `OPS_TOKEN` to the same random service secret on the API and web containers, and set a **different** `OPS_VIEW_KEY` only on the web container. Use secrets of at least 24 characters, for example the output of `openssl rand -hex 24`. Keep both outside the repo and the keys out of URLs. Azure Container Apps can supply both through secret references. Without a service token the planner skips tracing. Without a viewer key the dashboard stays locked.
+
+- **Overview** counts validated planner, playback and search requests, including unsuccessful responses. The 95th percentile uses the nearest rank among completed requests. Pin coverage and measured routes use returned draft days. A draft request can produce one to three days.
+- **Request log** expands a trace by its random ID, also returned in `x-trace-id`. Times include reading the provider response. Overlapping steps share elapsed time. Each trace includes at most 64 steps, plus totals. A stream ending with an error still counts as a failure if HTTP returned 200. Rejected requests above the local rate limit are sampled up to 12 per web replica per minute. Invalid input rejected before tracking and traffic outside these endpoints are excluded.
+- **Evaluations** shows checks on actual responses separately from six operator-run scenarios. A malformed or missing journey can fail a check on a completed request. The checks cover specific properties and cannot tell whether a traveler enjoyed the plan.
+
+To evaluate a release, run the following from the matching checkout with the service token supplied through the environment. Use only the trusted Travel Pages deployment as the target. This makes six billable planner requests using fictional data. Each request can call both Azure OpenAI and Maps. The synthetic requests use the normal rate limits, bypass customer telemetry and never create or edit a trip.
+
+```sh
+node --test tools/eval-travelbot.test.mjs
+node tools/eval-travelbot.mjs https://YOUR-TRAVEL-PAGES-HOST
+```
+
+The runner records the commit, case names, verdicts and elapsed times. A mismatch or unavailable result exits nonzero after the summary uploads. Inspect failures before retrying. **Evaluations** compares the selected run to the previous run. You can pass an explicit deployed Git short SHA after the host if your checkout differs.
+
+The web server sends a strictly validated event to the private API after each response finishes. Losing a telemetry write leaves the trip usable. The operations table excludes prompts, answers, filenames, attachments, place names, pins, user IDs and trip IDs. PostgreSQL returns the latest 500 events within the selected window and up to 12 evaluation runs. Records age out after 14 days and are deleted on the next write.
+
 ## Architecture
 
 ```

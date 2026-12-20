@@ -1,7 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { API_PORT, API_URL, E2E_DATABASE_URL, WEB_PORT, WEB_URL } from "./e2e/env";
 
 const reuseExistingServer = !process.env.CI;
+// Short-lived test credentials shared by the two local processes and workers.
+const opsToken = process.env.E2E_OPS_TOKEN ??= randomUUID();
+const opsKey = process.env.E2E_OPS_KEY ??= randomUUID();
 
 export default defineConfig({
   testDir: "./e2e",
@@ -28,6 +32,7 @@ export default defineConfig({
       url: `${API_URL}/readyz`,
       env: {
         DATABASE_URL: E2E_DATABASE_URL,
+        OPS_TOKEN: opsToken,
         HOST: "127.0.0.1",
         PORT: String(API_PORT),
         LOG_LEVEL: "warn",
@@ -40,7 +45,7 @@ export default defineConfig({
     {
       command: `npm run build --workspace @itinerary/web && npm run start --workspace @itinerary/web -- --port ${WEB_PORT}`,
       url: WEB_URL,
-      env: { API_URL },
+      env: { API_URL, OPS_TOKEN: opsToken, OPS_VIEW_KEY: opsKey, AZURE_OPENAI_API_KEY: "", AZURE_MAPS_KEY: "" },
       reuseExistingServer,
       timeout: 240_000,
       stdout: "ignore",

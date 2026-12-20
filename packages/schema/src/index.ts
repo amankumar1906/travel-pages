@@ -10,3 +10,4 @@ export * from "./trip.ts";
 export * from "./thread.ts";
 export * from "./planning.ts";
 export * from "./live.ts";
+export * from "./ops.ts";
