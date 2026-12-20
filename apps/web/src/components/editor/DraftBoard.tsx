@@ -22,6 +22,7 @@ export function DraftBoard({ stored, finish }: Props) {
   const [snapshot, setSnapshot] = useState(stored);
   const [status, setStatus] = useState<"starting" | "running" | "paused" | "saving">("starting");
   const [error, setError] = useState("");
+  const [step, setStep] = useState("");
   const active = useRef<AbortController | null>(null);
   const room = useLiveRoom(stored.id, status === "running");
   const [refresh, setRefresh] = useState(0);
@@ -49,6 +50,7 @@ export function DraftBoard({ stored, finish }: Props) {
     const signal = request.signal;
     setStatus(keep ? "saving" : "running");
     setError("");
+    setStep("");
     let current = initial;
     try {
       if (keep) {
@@ -60,8 +62,12 @@ export function DraftBoard({ stored, finish }: Props) {
       // Each request produces at most three days. Writes are serialized, so
       // the next batch always uses the saved days and the latest revision.
       while (current.thread?.planning) {
-        for await (const event of draftBatch(batchInput(current), signal)) {
+        for await (const event of draftBatch(batchInput(current), signal, ({ stage, index }) => {
+          const label = { checking: "Checking places and routes", repairing: "Adjusting stops", rechecking: "Checking changes" };
+          setStep(label[stage] + " · Day " + (index + 1));
+        })) {
           signal.throwIfAborted();
+          setStep("");
           const { thread, trip } = checkpoint(current, event);
           current = await saveReview(current.id, current.updatedAt, thread, trip);
           if (active.current !== request) return;
@@ -122,7 +128,7 @@ export function DraftBoard({ stored, finish }: Props) {
     </header>
     <div className={progress.progress}>
       <div role="status" className={progress.status}>
-        <strong>{watching ? "Travelbot is planning" : running ? "Planning day " + (nextDay + 1) + " of " + days.length : paused ? "Continue your itinerary" : "Saving itinerary…"}</strong>
+        <strong>{watching ? "Travelbot is planning" : running ? step || "Planning day " + (nextDay + 1) + " of " + days.length : paused ? "Continue your itinerary" : "Saving itinerary…"}</strong>
         <span>{nextDay ? nextDay + " of " + days.length + " days saved" : "Your trip link is ready"}</span>
       </div>
       <div className={progress.buttons}>

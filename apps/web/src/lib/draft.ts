@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  briefTurn, isIsoDate, pinSchema, planSchema, startDraftSchema, travelSchema, MAX_DRAFT_DAYS,
+  briefTurn, checkTotals, isIsoDate, pinSchema, planSchema, startDraftSchema, travelSchema, MAX_DRAFT_DAYS,
   type Plan, type StoredTrip,
 } from "@itinerary/schema";
 import { createDraft } from "./api";
@@ -30,15 +30,20 @@ const activity = z.strictObject({
   pin: pinSchema.extend({ source: z.literal("auto") }).optional(),
   notes: z.string().trim().max(300).optional(),
   travel: travelSchema.extend({
-    source: z.literal("estimate"), minutes: z.int().positive().max(1440),
-  }).optional(),
+    source: z.enum(["estimate", "route"]), minutes: z.int().positive(),
+  }).refine(t => t.source === "route" ? t.mode === "walk" || t.mode === "drive" : t.minutes <= 1440).optional(),
 });
 export const draftEvent = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("progress"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
+    stage: z.enum(["checking", "repairing", "rechecking"]),
+  }),
   z.strictObject({
     type: z.literal("day"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
     activities: z.array(activity).min(1).max(4).refine(stops =>
       stops.every((s, i) => i ? !!s.travel && s.time > stops[i - 1].time : !s.travel)),
     reason: z.string().trim().min(1).max(300),
+    checks: checkTotals.extend({ adjusted: z.int().min(0).max(1), conflicts: z.int().min(0).max(4) }).optional(),
   }),
   z.strictObject({ type: z.literal("done") }),
   z.strictObject({ type: z.literal("error"), message: z.string().min(1).max(500) }),
@@ -49,12 +54,13 @@ export type BriefResult = z.infer<typeof briefResult>;
 export type DraftInput = z.infer<typeof draftInput>;
 export type DraftEvent = z.infer<typeof draftEvent>;
 export type DraftDay = Extract<DraftEvent, { type: "day" }>;
+export type DraftProgress = Extract<DraftEvent, { type: "progress" }>;
 
 async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
   const body = JSON.stringify(input);
   if (new Blob([body]).size > 28_000) throw new Error("Please shorten the trip description and try again.");
   const response = await fetch("/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Trip-Pins": "1" }, body, signal,
+    method: "POST", headers: { "Content-Type": "application/json", "X-Trip-Pins": "1", "X-Verify-Draft": "1" }, body, signal,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -89,17 +95,19 @@ export function takeStart(id: string) {
 const incomplete = "Planning stopped before the next day was ready. Resume to try again.";
 export function batchInput({ thread, trip }: StoredTrip): DraftInput {
   if (!thread?.planning) throw new Error("This plan is already complete.");
-  const { nextDay: from, headings } = thread.planning;
+  const { nextDay: from, headings, commitments } = thread.planning;
   const { days, title, cover } = trip;
   const result = draftInput.safeParse({
     task: "draft", from, previous: days.slice(0, from).map(day => day.activities.map(stop => stop.name)),
-    plan: { title, cover, headings, start: days[0].date, end: days.at(-1)?.date, preferences: thread.preferences },
+    plan: { title, cover, headings, start: days[0].date, end: days.at(-1)?.date, preferences: thread.preferences,
+      ...(commitments && { commitments }) },
   });
   if (!result.success) throw new Error("This plan changed. You can keep the saved days and edit them directly.");
   return result.data;
 }
 
-export async function* draftBatch(input: DraftInput, signal: AbortSignal): AsyncGenerator<DraftDay> {
+export async function* draftBatch(input: DraftInput, signal: AbortSignal,
+  onProgress?: (event: DraftProgress) => void): AsyncGenerator<DraftDay> {
   const response = await postPlan(input, signal);
   if (!response.body) throw new Error(incomplete);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -127,6 +135,10 @@ export async function* draftBatch(input: DraftInput, signal: AbortSignal): Async
           return;
         }
         if (event.index !== next || next >= end) throw new Error(incomplete);
+        if (event.type === "progress") {
+          onProgress?.(event);
+          continue;
+        }
         next++;
         yield event;
       }
@@ -149,13 +161,30 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
     reasons.push(day.reason);
   }
   const updated = { ...thread };
+  const checks = day?.checks && {
+    adjusted: (progress.checks?.adjusted ?? 0) + day.checks.adjusted,
+    conflicts: (progress.checks?.conflicts ?? 0) + day.checks.conflicts,
+    savedMinutes: (progress.checks?.savedMinutes ?? 0) + day.checks.savedMinutes,
+  };
   if (day && reasons.length < days.length) {
-    updated.planning = { headings: progress.headings, nextDay: reasons.length, reasons };
+    updated.planning = { ...progress, nextDay: reasons.length, reasons, ...(checks && { checks }) };
   } else {
     delete updated.planning;
     const explanation = reasons.map((reason, i) => "Day " + (i + 1) + " · " + reason).join("\n\n");
-    const summary = day ? "Your itinerary is ready. Travel times are estimates." :
+    let summary = day ? "Your itinerary is ready. Travel times are estimates." :
       "I kept the saved stops and left the remaining days open.";
+    if (checks) {
+      const stops = days.flatMap(d => d.activities);
+      const legs = stops.filter(s => s.travel);
+      const routes = legs.filter(s => s.travel?.source === "route").length;
+      summary = [
+        "Trip checked · " + stops.filter(s => s.pin).length + " of " + stops.length + " places mapped",
+        legs.length && routes + " of " + legs.length + " routes measured",
+        checks.adjusted && checks.adjusted + (checks.adjusted === 1 ? " day adjusted" : " days adjusted"),
+        checks.savedMinutes && checks.savedMinutes + " min saved",
+        checks.conflicts && checks.conflicts + (checks.conflicts === 1 ? " timing conflict" : " timing conflicts"),
+      ].filter(Boolean).join(" · ") + "." + (routes < legs.length ? " Other travel times are estimates." : "");
+    }
     const gaps = days.reduce((n, item) => n + item.activities.filter(stop => !stop.pin).length, 0);
     const locations = gaps ? gaps + (gaps === 1 ? " stop needs" : " stops need") +
       " a map pin. You can check locations in Review trip." : "";

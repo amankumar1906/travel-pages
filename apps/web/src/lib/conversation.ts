@@ -80,10 +80,13 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
 }
 
 export type Reference = Extract<ChatEvent, { type: "reference" }>;
+export const PROPOSAL_FALLBACK = "Here’s the proposed change.";
 
 export async function chatReply(input: ChatInput, signal: AbortSignal, progress: (text: string, stage?: ChatStage) => void) {
   const response = await fetch("/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Travelbot-Progress": "1" },
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1",
+    },
     body: JSON.stringify(input), signal,
   });
   if (!response.ok || !response.body) {
@@ -94,7 +97,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   const incomplete = "The reply was interrupted. Please try again.";
   let buffer = "", answer = "";
-  let reference: Reference | undefined;
+  const references: Reference[] = [];
   let change: Change | null | undefined;
   try {
     for (;;) {
@@ -104,7 +107,10 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
       buffer = done ? "" : lines.pop()!;
       for (const line of lines) {
         if (!line.trim()) continue;
-        const result = chatEventSchema.safeParse(JSON.parse(line));
+        signal.throwIfAborted();
+        let raw: unknown;
+        try { raw = JSON.parse(line); } catch { throw new Error(incomplete); }
+        const result = chatEventSchema.safeParse(raw);
         if (!result.success || change !== undefined) throw new Error(incomplete);
         const event = result.data;
         if (event.type === "error") throw new Error(event.message);
@@ -113,14 +119,22 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
           answer += event.text;
           progress(answer);
         }
-        if (event.type === "reference") reference = event;
-        if (event.type === "done") change = event.change;
+        if (event.type === "reference") {
+          if (references.length >= 4) throw new Error(incomplete);
+          references.push(event);
+        }
+        if (event.type === "done") {
+          change = event.change;
+          // Only an explicit reason may accompany a validated proposal. Deltas
+          // can describe an earlier option, and bookings can contain private codes.
+          if (change) answer = (!input.image && !input.bookingText && event.rationale) || PROPOSAL_FALLBACK;
+        }
       }
       if (done) break;
     }
   } finally {
     await reader.cancel().catch(() => {});
   }
-  if (change === undefined || (!answer.trim() && !reference && !change)) throw new Error(incomplete);
-  return { change, reference, answer: answer.trim().slice(0, 6000) };
+  if (change === undefined || (!answer.trim() && !references.length && !change)) throw new Error(incomplete);
+  return { change, references, answer: answer.trim().slice(0, 6000) };
 }

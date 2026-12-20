@@ -3,8 +3,10 @@ import { POST } from "../app/api/plan/route";
 import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 import { chatEventSchema, MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS, type ChatInput } from "./chat";
 import { streamChat } from "./chat-service";
+import { resolvePlace } from "./place-search";
 import { planRequest } from "./plan-service";
 
+vi.mock("./place-search", () => ({ resolvePlace: vi.fn() }));
 vi.mock("./azure-maps", () => ({ compareDetour: vi.fn(), routeTravel: vi.fn(), tripWeather: vi.fn() }));
 const input: ChatInput = {
   task: "chat",
@@ -429,4 +431,299 @@ it("cancels the upstream request when the browser closes the stream", async () =
   const response = await streamChat(input, signal);
   await response.body!.cancel();
   expect(mock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+});
+
+// A stateless Responses conversation. Each synthetic step can inspect the
+// last result, so returning canned advice before the lookup fails these tests.
+const checkedTrip = {
+  ...detour,
+  days: detour.days.map((d, day) => ({
+    ...d, stops: d.stops.map((stop, i) => ({
+      ...stop, pin: { lat: 35.62123 + day / 100, lon: 139.77123 + i / 100, source: "manual" as const },
+    })),
+  })),
+  message: "If it rains, find an indoor replacement for the terraces that takes less walking. Otherwise leave the day alone.",
+};
+const endpoints = { fromDay: 1, fromStop: 0, toDay: 1, toStop: 2, mode: "walk" };
+const candidate = { name: "Station Gallery", address: "Marunouchi, Tokyo" };
+const swap = { day: 1, stop: 1, ...fields, ...candidate };
+const proposedPoint = { lat: 35.68111, lon: 139.76699 };
+const action = (id: string, name: string, args: unknown) => ({ ...call(name, args), call_id: id });
+const step = (...events: object[]) => new Response(new Blob(events.map(encode)));
+const ask = (id: string, name: string, args: unknown) => step(complete(action(id, name, args)));
+const requestAt = (i: number) => JSON.parse(String(mock.mock.calls[i][1]?.body));
+async function checked(input: ChatInput = checkedTrip) {
+  const response = await streamChat(input, signal, true, true);
+  return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+}
+
+it.each([14, 52])("uses weather and both measured detours to decide whether to replace a stop (%i min)", async viaMinutes => {
+  const reasoning = { type: "reasoning", id: "r1", summary: [], encrypted_content: "opaque-context" };
+  const weather = action("forecast", "check_weather", { day: 1 });
+  vi.mocked(tripWeather).mockResolvedValueOnce([{ day: 0, location: "Tokyo", forecast: "Heavy rain" }]);
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  const direct = { minutes: 10, km: 0.8 };
+  vi.mocked(compareDetour)
+    .mockResolvedValueOnce({ direct, via: { minutes: 37, km: 3.1 } })
+    .mockResolvedValueOnce({ direct, via: { minutes: viaMinutes, km: 1.2 } });
+  mock.mockResolvedValueOnce(step(delta("Discard this preamble"), complete(reasoning, weather)))
+    .mockResolvedValueOnce(ask("current", "compare_detour", { ...endpoints, viaDay: 1, viaStop: 1 }))
+    .mockResolvedValueOnce(ask("new", "compare_candidate", { ...endpoints, ...candidate }))
+    .mockImplementationOnce(async (_, init) => {
+      const outputs = JSON.parse(String(init?.body)).input
+        .filter((item: { type: string }) => item.type === "function_call_output")
+        .map((item: { output: string }) => JSON.parse(item.output));
+      return outputs[0].forecasts[0].forecast.includes("rain") && outputs[2].viaMinutes < outputs[1].viaMinutes
+        ? ask("replace", "replace_stop", swap)
+        : step(delta("Keep the terraces. The gallery adds walking."), complete());
+    });
+  const result = await checked();
+  expect(mock).toHaveBeenCalledTimes(4);
+  expect(requestAt(1).input.slice(-3)).toEqual([reasoning, weather, {
+    type: "function_call_output", call_id: "forecast", output: JSON.stringify({
+      status: "available", forecasts: [{ day: 1, location: "Tokyo", forecast: "Heavy rain" }],
+    }),
+  }]);
+  expect(JSON.parse(requestAt(2).input.at(-1).output)).toMatchObject({
+    viaMinutes: 37, extraMinutes: 27, excludesVisit: true, mode: "walk",
+  });
+  expect(requestAt(3).tools.map((t: { name: string }) => t.name)).toEqual([
+    "update_stop", "replace_stop", "add_stop", "move_stop", "remove_stop",
+  ]);
+  for (const [, init] of mock.mock.calls) {
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      store: false, max_output_tokens: 2048, parallel_tool_calls: false, include: ["reasoning.encrypted_content"],
+    });
+    expect(String(init?.body)).not.toMatch(/35\.62|139\.77|35\.68111|139\.76699|previous_response_id/);
+  }
+  expect(resolvePlace).toHaveBeenCalledOnce();
+  expect(resolvePlace).toHaveBeenCalledWith(candidate, expect.any(AbortSignal));
+  expect(compareDetour).toHaveBeenLastCalledWith(checkedTrip.days[1].stops[0],
+    { ...candidate, pin: { ...proposedPoint, source: "auto" } }, checkedTrip.days[1].stops[2], "walk", expect.any(AbortSignal));
+  expect(result.filter(e => e.type === "reference").map(e => e.source)).toEqual(["weather", "route", "route"]);
+  expect(result.filter(e => e.type === "progress").map(e => e.stage)).toEqual([
+    "weather", "detour", "place", "detour", ...(viaMinutes === 14 ? ["proposal"] : []),
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(/Discard this|opaque-context|function_call/);
+  expect(JSON.stringify(result.slice(0, -1))).not.toContain("35.68111");
+  if (viaMinutes === 14) {
+    expect(result.at(-1)).toMatchObject({
+      type: "done", change: { kind: "replace", ...swap, pin: { ...proposedPoint, source: "auto" } },
+      rationale: expect.stringContaining("less time"),
+    });
+  } else expect(result.slice(-2)).toEqual([
+    { type: "delta", text: "Keep the terraces. The gallery adds walking." }, { type: "done", change: null },
+  ]);
+});
+
+it("never runs a fourth lookup even if the model ignores the final tools list", async () => {
+  vi.mocked(resolvePlace).mockResolvedValue(null);
+  for (let i = 1; i <= 4; i++) {
+    mock.mockResolvedValueOnce(ask("call_" + i, "locate_place", { ...candidate, name: "Gallery " + i }));
+  }
+  const result = await checked();
+  expect(mock).toHaveBeenCalledTimes(4);
+  expect(resolvePlace).toHaveBeenCalledTimes(3);
+  expect(result.filter(e => e.type === "reference")).toHaveLength(0);
+  expect(result.at(-1)).toEqual({ type: "done", change: null });
+});
+
+it("stops repeated lookups under new IDs and keeps confirmed evidence", async () => {
+  vi.mocked(routeTravel).mockResolvedValueOnce({ minutes: 14, km: 1.2, mode: "walk", source: "route" });
+  mock.mockResolvedValueOnce(ask("route1", "calculate_route", endpoints))
+    .mockResolvedValueOnce(ask("route2", "calculate_route", { mode: endpoints.mode, fromStop: 0, toStop: 2, fromDay: 1, toDay: 1 }));
+  const result = await checked();
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(routeTravel).toHaveBeenCalledOnce();
+  expect(result.filter(e => e.type === "reference")).toEqual([
+    { type: "reference", source: "route", text: expect.stringContaining("14 min") },
+  ]);
+  expect(result.at(-1)).toEqual({ type: "done", change: null });
+});
+
+it("asks for a clearer location on a miss without citing Maps or repeating the query for approval", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(ask("detour", "compare_candidate", { ...candidate, ...endpoints }))
+    .mockResolvedValueOnce(ask("swap", "replace_stop", swap));
+  const result = await checked();
+  expect(JSON.parse(requestAt(1).input.at(-1).output).status).toBe("unresolved");
+  expect(compareDetour).not.toHaveBeenCalled();
+  expect(resolvePlace).toHaveBeenCalledOnce();
+  expect(result.some(e => e.type === "reference")).toBe(false);
+  expect(JSON.stringify(result)).not.toContain('"pin"');
+  expect(result.at(-1)).toMatchObject({
+    type: "done", change: { kind: "replace", ...swap }, rationale: expect.stringContaining("couldn’t verify"),
+  });
+});
+
+it.each(["route", "endpoint"])("shows an unverified journey on a pinned proposal after a missing %s", async missing => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint).mockResolvedValueOnce(null);
+  vi.mocked(compareDetour).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(ask("detour", "compare_candidate", { ...candidate, ...endpoints }))
+    .mockResolvedValueOnce(ask("swap", "replace_stop", swap));
+  const trip: ChatInput = structuredClone(checkedTrip);
+  if (missing === "endpoint") delete trip.days[1].stops[0].pin;
+  const result = await checked(trip);
+  expect(compareDetour).toHaveBeenCalledTimes(missing === "endpoint" ? 0 : 1);
+  expect(result.some(e => e.type === "reference" && e.source === "route")).toBe(false);
+  expect(result.at(-1)).toMatchObject({
+    type: "done", change: { kind: "replace", pin: { ...proposedPoint, source: "auto" } },
+    rationale: expect.stringContaining("couldn’t verify all travel times"),
+  });
+});
+
+it("warns about a missing forecast even if the next lookup measured the route", async () => {
+  vi.mocked(tripWeather).mockResolvedValueOnce([]);
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  vi.mocked(compareDetour).mockResolvedValueOnce({ direct: { minutes: 10, km: 0.8 }, via: { minutes: 14, km: 1.2 } });
+  mock.mockResolvedValueOnce(ask("rain", "check_weather", { day: 1 }))
+    .mockResolvedValueOnce(ask("detour", "compare_candidate", { ...candidate, ...endpoints }))
+    .mockResolvedValueOnce(ask("swap", "replace_stop", swap));
+  const result = await checked();
+  expect(result.filter(e => e.type === "reference").map(e => e.source)).toEqual(["route"]);
+  expect(result.at(-1)).toMatchObject({
+    type: "done", change: { kind: "replace" }, rationale: expect.stringMatching(/forecast.*checked the route/),
+  });
+});
+
+it("checks the exact replacement even after locating a different candidate", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(ask("place", "locate_place", candidate))
+    .mockResolvedValueOnce(ask("swap", "replace_stop", { ...swap, name: "Another gallery" }));
+  const result = await checked();
+  expect(resolvePlace).toHaveBeenCalledTimes(2);
+  expect(result.at(-1)).toMatchObject({ type: "done", rationale: expect.stringContaining("couldn’t verify") });
+});
+
+it("retains only the verified evidence when a later model request fails", async () => {
+  vi.mocked(tripWeather).mockResolvedValueOnce([{ day: 0, location: "Tokyo", forecast: "Rain" }]);
+  mock.mockResolvedValueOnce(ask("rain", "check_weather", { day: 0 }))
+    .mockResolvedValueOnce(new Response("Internal provider details", { status: 429 }));
+  const result = await checked();
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject([
+    { type: "progress", stage: "weather" }, { type: "reference", source: "weather" },
+    { type: "delta", text: expect.stringContaining("couldn’t finish") }, { type: "done", change: null },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("provider details");
+});
+
+it.each([
+  ["missing call ID", complete(call("remove_stop", target))],
+  ["multiple edits", complete(action("one", "remove_stop", target), action("two", "remove_stop", target))],
+  ["unknown tool", complete(action("one", "book_ticket", target))],
+  ["invalid destination", complete(action("one", "move_stop", { ...target, toDay: 2, to: 1 }))],
+  ["private extra field", complete(action("one", "remove_stop", { ...target, tripId: "secret" }))],
+  ["incomplete", { type: "response.output_item.done", item: action("one", "remove_stop", target) }],
+  ["oversized reply", delta("x".repeat(6001))],
+  ["invalid bounds", complete(action("one", "compare_candidate", { ...candidate, ...endpoints, fromStop: 99 }))],
+] as const)("rejects %s before doing an agent lookup or offering approval", async (_, event) => {
+  mock.mockResolvedValueOnce(step(event));
+  const result = await checked();
+  expect(result.map(e => e.type)).toEqual(["error"]);
+  expect(resolvePlace).not.toHaveBeenCalled();
+  expect(compareDetour).not.toHaveBeenCalled();
+});
+
+it("retains the restricted single pass for attachments even with the new client header", async () => {
+  mock.mockResolvedValueOnce(ask("forbidden", "check_weather", { day: 0 }));
+  const result = await checked({ ...booking, bookingText: "Booking 7219" });
+  expect(mock).toHaveBeenCalledOnce();
+  expect(requestAt(0).tools.map((t: { name: string }) => t.name)).toEqual(["update_stop", "add_stop"]);
+  expect(result.map(e => e.type)).toEqual(["error"]);
+  expect(JSON.stringify(result)).not.toContain("7219");
+  expect(tripWeather).not.toHaveBeenCalled();
+});
+
+it("cancels only the interrupted request when two checks overlap", async () => {
+  let ready!: () => void;
+  const started = new Promise<void>(resolve => { ready = resolve; });
+  mock.mockResolvedValueOnce(ask("rain", "check_weather", { day: 1 }))
+    .mockImplementationOnce(async (_, init) => new Response(new ReadableStream({
+      start(controller) {
+        init!.signal!.addEventListener("abort", () => controller.error(new Error("Closed")));
+        ready();
+      },
+    })))
+    .mockResolvedValueOnce(step(delta("The other trip is unaffected."), complete()));
+  vi.mocked(tripWeather).mockResolvedValueOnce([]);
+  const first = await streamChat(checkedTrip, signal, true, true);
+  await started;
+  const second = await streamChat(input, signal, true, true);
+  await first.body!.cancel();
+  expect(mock.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(mock.mock.calls[2][1]?.signal?.aborted).toBe(false);
+  expect(await second.text()).toContain("other trip is unaffected");
+  expect(mock).toHaveBeenCalledTimes(3);
+});
+
+it("adds the server match solely to an opt-in terminal addition", async () => {
+  const details = { day: 1, ...fields, ...candidate };
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  mock.mockResolvedValueOnce(ask("new", "add_stop", details));
+  const result = await checked();
+  expect(result.at(-1)).toMatchObject({
+    type: "done", change: { kind: "add", ...details, pin: { ...proposedPoint, source: "auto" } },
+  });
+  expect(JSON.stringify(result.slice(0, -1))).not.toMatch(/35\.68111|139\.76699|"pin"/);
+  expect(JSON.stringify(requestAt(0).tools)).not.toMatch(/"pin"|"lat"|"lon"/);
+  mock.mockResolvedValueOnce(ask("add", "add_stop", details));
+  const attachment = await checked({ ...booking, bookingText: "Visit the gallery" });
+  const legacy = await receive(complete(call("add_stop", details)));
+  for (const events of [legacy, attachment]) {
+    expect(events.at(-1)).toMatchObject({ type: "done", change: { kind: "add" } });
+    expect(JSON.stringify(events)).not.toContain('"pin"');
+  }
+  expect(resolvePlace).toHaveBeenCalledOnce();
+});
+
+it("rejects model-supplied pins even when marked auto and never resolves the injected proposal", async () => {
+  const pin = { ...proposedPoint, source: "auto" };
+  const details = { day: 1, ...fields, ...candidate, pin };
+  for (const [tool, args] of [
+    ["replace_stop", { ...swap, pin }], ["add_stop", details], ["locate_place", { ...candidate, pin }],
+    ["compare_candidate", { ...endpoints, ...candidate, pin }],
+  ] as const) {
+    mock.mockResolvedValueOnce(ask("bad", tool, args));
+    expect((await checked()).map(e => e.type)).toEqual(["error"]);
+  }
+  mock.mockResolvedValueOnce(ask("bad", "add_stop", details));
+  const attachment = await checked({ ...booking, bookingText: "Visit the gallery" });
+  const legacy = await receive(complete(call("add_stop", details)));
+  for (const events of [legacy, attachment]) expect(events.map(e => e.type)).toEqual(["error"]);
+  expect(resolvePlace).not.toHaveBeenCalled();
+  expect(compareDetour).not.toHaveBeenCalled();
+});
+
+it("stops before replaying oversized reasoning and preserves the lookup without exposing the payload", async () => {
+  vi.mocked(tripWeather).mockResolvedValueOnce([{ day: 0, location: "Tokyo", forecast: "Rain" }]);
+  mock.mockResolvedValueOnce(step(complete(
+    { type: "reasoning", encrypted_content: "x".repeat(96_000) },
+    action("check", "check_weather", { day: 1 }),
+  )));
+  const result = await checked();
+  expect(mock).toHaveBeenCalledOnce();
+  expect(result.filter(e => e.type === "reference")).toHaveLength(1);
+  expect(result.at(-1)).toEqual({ type: "done", change: null });
+  expect(JSON.stringify(result)).not.toContain("encrypted_content");
+});
+
+it("streams a marked final answer through the opt-in route but never turns interrupted text into an action", async () => {
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  mock.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } })));
+  const reply = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Travelbot-Agent": "1", "x-forwarded-for": "203.0.113." + client,
+    },
+    body: JSON.stringify(input),
+  }));
+  const reader = reply.body!.getReader();
+  const next = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value));
+  source.enqueue(encode({ type: "response.output_item.added", item: { type: "message", phase: "final_answer" } }));
+  source.enqueue(encode(delta("京都")));
+  expect(await next()).toEqual({ type: "delta", text: "京都" });
+  source.enqueue(encode({ type: "response.output_item.done", item: action("bad", "remove_stop", target) }));
+  source.close();
+  expect(await next()).toMatchObject({ type: "error" });
+  expect((await reader.read()).done).toBe(true);
 });

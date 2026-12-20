@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe("Azure Maps travel", () => {
   it("looks up only the unpinned stop and uses the other stop’s saved coordinates", async () => {
-    mock.mockResolvedValueOnce(geocode(-8.65)).mockResolvedValueOnce(Response.json({ features: [
+    mock.mockResolvedValueOnce(geocode(-8.615)).mockResolvedValueOnce(Response.json({ features: [
       { properties: { type: "RoutePath", durationInSeconds: 300, distanceInMeters: 500 } },
     ] }));
     const bench = { name: "Bench", pin: { lat: 41, lon: -8.61, source: "manual" as const } };
@@ -47,7 +47,7 @@ describe("Azure Maps travel", () => {
     expect(mock).toHaveBeenCalledTimes(2);
     expect(new URL(String(mock.mock.calls[0][0])).searchParams.get("query")).toBe(to.address);
     expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).features).toMatchObject([
-      { geometry: { coordinates: [-8.61, 41] } }, { geometry: { coordinates: [-8.65, 41] } },
+      { geometry: { coordinates: [-8.61, 41] } }, { geometry: { coordinates: [-8.615, 41] } },
     ]);
   });
 
@@ -88,7 +88,7 @@ describe("Azure Maps travel", () => {
       .mockResolvedValueOnce(geocode(-8.65))
       .mockResolvedValueOnce(Response.json({ features: [point(-8.61, { address }), point(-8.611, { address })] }))
       .mockResolvedValueOnce(Response.json({ features: [
-        { properties: { type: "RoutePath", durationInSeconds: 600, distanceInMeters: 1000 } },
+        { properties: { type: "RoutePath", durationInSeconds: 600, distanceInMeters: 3600 } },
       ] }));
     expect(await routeTravel({ ...from, address: "Porto, Portugal" }, to, "walk", signal))
       .toMatchObject({ source: "route", mode: "walk", minutes: 10 });
@@ -142,24 +142,37 @@ describe("Azure Maps detours", () => {
     { properties: { type: "RoutePath", durationInSeconds: seconds, distanceInMeters: meters } },
   ] });
 
+  it("rejects an implausibly short route even with good Kyoto pins", async () => {
+    const shrine = { name: "Yasaka", pin: { lon: 135.778387, lat: 35.003485, source: "auto" as const } };
+    const temple = { name: "Kodai-ji", pin: { lon: 135.781354, lat: 35.000323, source: "auto" as const } };
+    mock.mockResolvedValueOnce(summary(60, 46));
+    expect(await routeTravel(shrine, temple, "walk", signal)).toBeNull();
+  });
+
+  it("rejects a detour summary too short to reach its intermediate pin", async () => {
+    const gate = (lon: number) => ({ name: "Gate", pin: { lon, lat: 41, source: "search" as const } });
+    mock.mockResolvedValueOnce(summary(300, 500)).mockResolvedValueOnce(summary(600, 950));
+    expect(await compareDetour(gate(-8), gate(-8.05), gate(-8.005), "walk", signal)).toBeNull();
+  });
+
   it("distinguishes duplicate names with different pins and rejects a detour through its endpoint", async () => {
     const gate = (lon: number) => ({ name: "Gate", pin: { lon, lat: 41, source: "search" as const } });
     mock.mockResolvedValueOnce(summary(300, 500)).mockResolvedValueOnce(summary(900, 1200));
-    expect(await compareDetour(gate(-8), gate(-8.1), gate(-8), "walk", signal)).toBeNull();
+    expect(await compareDetour(gate(-8), gate(-8.009), gate(-8), "walk", signal)).toBeNull();
     expect(mock).not.toHaveBeenCalled();
-    expect(await compareDetour(gate(-8), gate(-8.1), gate(-8.2), "walk", signal))
+    expect(await compareDetour(gate(-8), gate(-8.009), gate(-8.005), "walk", signal))
       .toMatchObject({ via: { minutes: 15, km: 1.2 } });
     expect(mock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(mock.mock.calls[1][1]?.body)).features).toMatchObject([
-      { geometry: { coordinates: [-8, 41] } }, { geometry: { coordinates: [-8.1, 41] } },
-      { geometry: { coordinates: [-8.2, 41] } },
+      { geometry: { coordinates: [-8, 41] } }, { geometry: { coordinates: [-8.009, 41] } },
+      { geometry: { coordinates: [-8.005, 41] } },
     ]);
   });
 
   it.each([["walk", "walking"], ["drive", "driving"]] as const)(
     "compares direct and via routes by %s under one deadline", async (mode, travelMode) => {
-      mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.67))
-        .mockResolvedValueOnce(geocode(-8.65)).mockResolvedValueOnce(summary(600, 950))
+      mock.mockResolvedValueOnce(geocode(-8.61)).mockResolvedValueOnce(geocode(-8.625))
+        .mockResolvedValueOnce(geocode(-8.62)).mockResolvedValueOnce(summary(600, 950))
         .mockResolvedValueOnce(summary(1081, 1820));
       expect(await compareDetour(from, via, to, mode, signal)).toEqual({
         direct: { minutes: 10, km: 0.95 }, via: { minutes: 19, km: 1.82 },
@@ -173,10 +186,10 @@ describe("Azure Maps detours", () => {
       });
       const options = { travelMode, routeOutputOptions: ["routeSummary"] };
       expect(JSON.parse(String(calls[3][1]?.body))).toMatchObject({
-        ...options, features: [feature(-8.61, 0), feature(-8.65, 1)],
+        ...options, features: [feature(-8.61, 0), feature(-8.62, 1)],
       });
       expect(JSON.parse(String(calls[4][1]?.body))).toMatchObject({
-        ...options, features: [feature(-8.61, 0), feature(-8.67, 1, "viaWaypoint"), feature(-8.65, 2)],
+        ...options, features: [feature(-8.61, 0), feature(-8.625, 1, "viaWaypoint"), feature(-8.62, 2)],
       });
     },
   );

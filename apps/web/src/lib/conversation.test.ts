@@ -9,6 +9,15 @@ const doc = fromTrip({ title: "private title", cover: "plain", days: [
   ] },
 ] });
 const input = chatInput(doc, emptyThread(), "Change the time");
+const change = {
+  kind: "update", day: 0, stop: 0, toDay: null, to: null, time: "10:30",
+  name: null, address: null, notes: null,
+};
+function respond(...events: object[]) {
+  const request = vi.fn(async () => new Response(events.map(event => JSON.stringify(event)).join("\n")));
+  vi.stubGlobal("fetch", request);
+  return request;
+}
 afterEach(() => vi.unstubAllGlobals());
 
 describe("per-trip review", () => {
@@ -70,7 +79,55 @@ describe("per-trip review", () => {
     ].join("\n"))));
     const reply = await chatReply(input, new AbortController().signal, progress);
     expect(progress.mock.calls).toEqual([["", "detour"], ["That means doubling back."]]);
-    expect(reply).toEqual({ answer: "That means doubling back.", reference: undefined, change: null });
+    expect(reply).toEqual({ answer: "That means doubling back.", references: [], change: null });
+  });
+
+  it("requests the agent and progress, keeping four ordered checks out of the saved proposal", async () => {
+    const references = ["place", "route", "weather", "route"].map((source, i) =>
+      ({ type: "reference", source, text: "Map detail " + i }));
+    const rationale = "A later visit leaves room for the walk from the market.";
+    const request = respond(
+      { type: "progress", stage: "place" }, ...references,
+      { type: "progress", stage: "proposal" },
+      { type: "delta", text: "An earlier idea that was discarded" },
+      { type: "done", change, rationale },
+    );
+    const progress = vi.fn();
+    const result = await chatReply(input, new AbortController().signal, progress);
+    expect(request).toHaveBeenCalledWith("/api/plan", expect.objectContaining({
+      headers: expect.objectContaining({ "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1" }),
+    }));
+    expect(progress.mock.calls.slice(0, 2)).toEqual([["", "place"], ["", "proposal"]]);
+    expect(result).toEqual({ answer: rationale, change, references });
+    const pending = { question: input.message, answer: result.answer, change: result.change! };
+    const thread = boundedThread({ ...emptyThread(), pending });
+    const followUp = chatInput(doc, thread, "Why?");
+    expect(JSON.stringify([thread, followUp])).not.toMatch(/Map detail|discarded/);
+    expect(followUp.history.at(-1)?.text).toContain(rationale);
+  });
+
+  it("still accepts a single reference and older proposals without an explicit rationale", async () => {
+    const route = { type: "reference", source: "route", text: "Gallery → Market · 12 min" };
+    respond(route, { type: "done", change: null });
+    expect((await chatReply(input, new AbortController().signal, vi.fn())).references).toEqual([route]);
+    respond({ type: "delta", text: "An unverified proposal" }, { type: "done", change });
+    expect((await chatReply(input, new AbortController().signal, vi.fn())).answer).toBe("Here’s the proposed change.");
+  });
+
+  it("drops booking rationale and proposal text for either attachment type", async () => {
+    for (const attachment of [{ image: "data:image/jpeg;base64,XXXX" }, { bookingText: "Code ABC" }]) {
+      respond({ type: "delta", text: "Booking ABC" }, { type: "done", change, rationale: "Code ABC" });
+      const result = await chatReply({ ...input, ...attachment }, new AbortController().signal, vi.fn());
+      expect(result).toEqual({ answer: "Here’s the proposed change.", change, references: [] });
+    }
+  });
+
+  it("rejects excess evidence and oversized rationale before offering a change", async () => {
+    const route = { type: "reference", source: "route", text: "10 min" };
+    respond(...Array(5).fill(route), { type: "done", change });
+    await expect(chatReply(input, new AbortController().signal, vi.fn())).rejects.toThrow("interrupted");
+    respond({ type: "done", change, rationale: "x".repeat(501) });
+    await expect(chatReply(input, new AbortController().signal, vi.fn())).rejects.toThrow("interrupted");
   });
 
   it("does not offer an action on an interrupted, malformed or ambiguous stream", async () => {

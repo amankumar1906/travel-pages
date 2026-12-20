@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, type Activity } from "@itinerary/schema";
-import type { Change } from "./chat";
+import { LIMITS, threadSchema, type Activity } from "@itinerary/schema";
+import { chatEventSchema, type Change } from "./chat";
 import { previewChange } from "./change-preview";
 import { fromTrip, toTrip } from "./editor";
 
@@ -22,6 +22,55 @@ const base: Change = {
 };
 
 describe("previewChange", () => {
+  const pin = { lat: 35.012, lon: 135.77, source: "auto" } as const;
+
+  it.each(["add", "replace"] as const)("keeps a resolved %s pin pending until its preview is applied", kind => {
+    const doc = trip();
+    const old = { ...pin, source: "manual" as const, lat: 35.03 };
+    doc.days[0].stops[1].pin = old;
+    const change = { ...base, kind, name: "Tearoom", address: "Market", time: "13:00", pin };
+    const event = chatEventSchema.parse({ type: "done", change });
+    if (event.type !== "done") throw new Error("Missing proposal");
+    const saved = JSON.stringify({
+      reviewed: false, suggestions: [], dismissed: [], turns: [],
+      pending: { question: "Tea?", answer: "Try here.", change: event.change },
+    });
+    const { pending } = threadSchema.parse(JSON.parse(saved));
+    const result = previewChange(doc, pending!.change)!;
+    expect(doc.days[0].stops[1].pin).toEqual(old);
+    expect(result.rows).toContainEqual(kind === "add"
+      ? { label: "Location", before: "", after: "Pinned" }
+      : { label: "Location", before: "Pinned", after: "New pin" });
+    expect(result.clearedLegs).toBe(kind === "add" ? 1 : 2);
+    const approved = toTrip(result.next).days[0].activities;
+    expect(approved[kind === "add" ? 2 : 1]).toMatchObject({ name: "Tearoom", address: "Market", pin });
+    if (kind === "add") expect(approved[1].pin).toEqual(old);
+  });
+
+  it("does not claim a location moved when the replacement resolves to the same coordinates", () => {
+    const doc = trip();
+    doc.days[0].stops[1].pin = { ...pin, source: "search" };
+    const preview = previewChange(doc, { ...base, kind: "replace", name: "Tearoom", address: "Market", pin })!;
+    expect(preview.rows).toContainEqual({ label: "Location", before: "Pinned", after: "Same location" });
+    expect(preview.next.days[0].stops[1].pin).toEqual(pin);
+  });
+
+  it("rejects invalid pins, non-automatic sources and pins bundled with unrelated edits", () => {
+    for (const invalid of [
+      { ...pin, lat: 91 }, { ...pin, lon: -181 }, { ...pin, source: "manual" }, { ...pin, source: "search" },
+      { ...pin, extra: "untrusted" }, null,
+    ]) {
+      expect(previewChange(trip(), { ...base, kind: "add", name: "Tea", pin: invalid } as Change)).toBeNull();
+    }
+    for (const patch of [
+      { kind: "move", toDay: 1, to: 0 }, { kind: "remove" }, { kind: "update", time: "12:15" },
+    ] as const) {
+      const change = { ...base, ...patch, pin };
+      expect(chatEventSchema.safeParse({ type: "done", change }).success).toBe(false);
+      expect(previewChange(trip(), change)).toBeNull();
+    }
+  });
+
   it("shows pin removal for a replacement at the same address, and preserves the pin for a time edit", () => {
     const doc = trip();
     const pin = { lat: 35.123, lon: 135.83, source: "manual" } as const;

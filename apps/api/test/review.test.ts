@@ -65,6 +65,26 @@ function edit(id: string, trip: Trip, expected?: string) {
 }
 
 describe("itinerary conversations", () => {
+  it("saves a matched place in a proposal, then stores its pin on the approved card", async () => {
+    const { id, updatedAt } = await create();
+    const place = { name: "Lisbon Cathedral", address: "Alfama, Lisbon", time: "15:00",
+      pin: { lat: 38.7098, lon: -9.1335, source: "auto" as const } };
+    const thread: Thread = { ...conversation, pending: {
+      question: "Visit the cathedral?", answer: "After lunch.",
+      change: { ...pending.pending!.change, ...place, kind: "add" },
+    } };
+    const proposed = await save(id, "POST", { expected: updatedAt, thread });
+    expect(proposed.statusCode).toBe(200);
+    const stored = await load(id);
+    expect(stored.thread).toEqual(thread);
+    expect(stored.trip).toEqual(plan);
+    const day = plan.days[0];
+    const trip = { ...plan, days: [{ ...day, activities: [...day.activities, place] }] };
+    const approved = await save(id, "PUT", { expected: stored.updatedAt, thread: conversation, trip });
+    expect(approved.statusCode).toBe(200);
+    expect(await load(id)).toMatchObject({ trip, thread: conversation });
+  });
+
   it("allows a thread-only update but never commits a review that silently drops a pin", async () => {
     const pinned = structuredClone(plan);
     pinned.days[0].activities[0].pin = { lat: 38.71, lon: -9.14, source: "search" };

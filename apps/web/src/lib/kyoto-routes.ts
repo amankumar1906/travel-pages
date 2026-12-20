@@ -21,6 +21,13 @@ export function kyotoPoint(name: string, address = ""): Point | null {
   if (!city && !japan && (context || !/\bkyoto\b/.test(clean(name)))) return null;
 
   const location = name.split(/\b(?:at|near|in)\s+/i).pop()!;
+  // The planner sometimes gives both names, e.g. Yasaka Pagoda (Hōkan-ji).
+  // Only join exact local aliases that point to the same site.
+  const pair = location.match(/^(.+?)\s*\(([^()]+)\)$/u);
+  if (pair && city) {
+    const [a, b] = pair.slice(1).map(part => names[key(part)]);
+    if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < .00025) return [a[0], a[1]];
+  }
   for (const candidate of [name, location, address.split(",")[0]]) {
     const token = key(candidate);
     if (japan && !city && !database.landmarks.includes(token)) continue;

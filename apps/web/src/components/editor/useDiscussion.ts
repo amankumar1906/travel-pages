@@ -19,7 +19,12 @@ type Undo = { before: Doc; thread: Thread; key?: string; review?: string };
 type Mode = "review" | "chat";
 export type Attachment = { image: string } | { bookingText: string };
 type Session = { mode: Mode; key?: string };
-type Extras = { weather?: Forecast[]; reference?: Reference; at?: number };
+type Extras = {
+  weather?: Forecast[];
+  // Newest first so trimming the oldest saved turns cannot shift their checks.
+  recentChecks?: Reference[][];
+  proposalChecks?: Reference[];
+};
 type Apply = (next: Doc, key?: string) => void;
 
 export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: Apply) {
@@ -67,7 +72,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   useEffect(() => subscribe?.(snapshot => receive(snapshot)), [subscribe]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (!extras.reference && !extras.weather) return;
+    if (!extras.recentChecks && !extras.proposalChecks && !extras.weather) return;
     const timer = setTimeout(() => setExtras({}), 10 * 60_000);
     return () => clearTimeout(timer);
   }, [extras]);
@@ -214,9 +219,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       }
       const turn = {
         question,
-        // Free text may disagree with the structured proposal. Only use the
-        // validated fields to describe a pending edit, even after a reload.
-        answer: reply.change ? "Here’s the proposed change." : reply.answer || "I checked this for you.",
+        answer: reply.answer || "I checked this for you.",
         ...(selected && { focus: "Day " + (selected.day + 1) + " · " + selected.stop.name }),
       };
       const next = reply.change ? { ...thread, pending: { ...turn, change: reply.change } }
@@ -225,7 +228,12 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
         setPanel(current => current && { mode: current.mode });
         setDraft("");
         setAttachment(undefined);
-        setExtras(current => ({ ...current, reference: reply.reference, at: next.turns.length - 1 }));
+        setExtras(current => {
+          const checks = reply.references;
+          if (reply.change) return { ...current, proposalChecks: checks.length ? checks : undefined };
+          const recent = [checks, ...(current.recentChecks ?? [])].slice(0, next.turns.length);
+          return { weather: current.weather, recentChecks: recent.some(list => list.length) ? recent : undefined };
+        });
         setUndo(null);
       }
     } catch (cause) {
@@ -244,6 +252,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     if (await save(next)) {
       setUndo(null);
       if (item) setPanel(current => current && { mode: "review" });
+      else setExtras(current => ({ ...current, proposalChecks: undefined }));
     }
   }
 

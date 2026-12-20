@@ -196,7 +196,7 @@
 }
 @keyframes pulse { from { opacity: .2; } }
 .receipt { display: inline-flex; font-size: .87rem; color: #295b40; padding: .5rem .8rem .5rem 0; vertical-align: middle; }
-.proposal, .reference {
+.proposal {
   background: var(--surface);
   border-radius: 15px;
   margin-top: .9rem;
@@ -204,7 +204,28 @@
   border: 1px solid var(--rule);
   box-shadow: 0 1px 6px #3025180a;
 }
-.reference small { display: block; margin-top: .7rem; color: var(--muted); }
+.checks { margin-top: .38rem; }
+.checks summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  cursor: pointer;
+  min-height: 40px;
+  list-style: none;
+  color: var(--ink-soft);
+  font-size: .87rem;
+  font-weight: 570;
+}
+.checks summary::-webkit-details-marker { display: none; }
+.checks summary:hover { color: #98422a; }
+.checks[open] summary svg { transform: rotate(180deg); }
+.checks p, .reference > div { white-space: pre-line; font-size: .9rem; }
+.checks p + p, .reference > div + div { margin-top: .62rem; padding-top: .62rem; border-top: 1px solid var(--rule); }
+.reference { padding: .8rem .9rem; border-radius: 12px; background: #f7f7f4; }
+.reply + .reference { margin-top: .7rem; }
+.reference strong { display: block; font-size: .8rem; font-weight: 600; margin-bottom: .16rem; }
+.reference small { display: block; margin-top: .55rem; color: var(--muted); font-size: .78rem; }
 .proposal h3 { margin-top: .45rem; }
 .proposal dl { margin: .6rem 0; }
 .proposal dl > div {
@@ -227,7 +248,6 @@
 @media(max-width:420px) {
   .decisions button { font-size: .82rem; padding-inline: .68rem; }
 }
-.reference { white-space: pre-line; }
 .panel .verify { color: #804326; font-size: .86rem; display: inline-flex; gap: .3rem; align-items: center; margin-block: .25rem; text-underline-offset: 3px; }
 
 .mark { color: #b84c28; width: 34px; height: 34px; }

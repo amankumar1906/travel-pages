@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { andSaved, day, editStop, openLanding, stop, titleField, toggle, tripId } from "./helpers";
 
 const request = "Plan four relaxed days in Lisbon for two vegetarian travellers.";
@@ -58,7 +58,9 @@ type ChatRequest = { message: string; history: { role: string; text: string }[] 
 
 // Only the model endpoint is intercepted. Creation, each checkpoint, reload and
 // the follow-up conversation all use the real web proxy, API and database.
-async function start(page: Page, respond: (route: Route, from: number) => Promise<void>, clarify = false) {
+async function start(page: Page, respond: (route: Route, from: number) => Promise<void>, {
+  clarify = false, brief = plan, beforeBuild,
+}: { clarify?: boolean; brief?: typeof plan; beforeBuild?: (dialog: Locator) => Promise<void> } = {}) {
   const briefs: BriefRequest[] = [];
   const drafts: DraftRequest[] = [];
   const chats: ChatRequest[] = [];
@@ -72,7 +74,7 @@ async function start(page: Page, respond: (route: Route, from: number) => Promis
       briefs.push(body);
       return route.fulfill({ json: clarify && briefs.length === 1
         ? { answer: followUp, plan: null }
-        : { answer: ready, plan } });
+        : { answer: ready, plan: brief } });
     }
     if (body.task === "draft") {
       drafts.push(body);
@@ -105,7 +107,8 @@ async function start(page: Page, respond: (route: Route, from: number) => Promis
     await send(request + " " + dates);
   }
   await expect(build).toBeEnabled();
-  await expect(dialog).toContainText(plan.title);
+  await expect(dialog).toContainText(brief.title);
+  await beforeBuild?.(dialog);
   expect(creates).toHaveLength(0);
   expect(drafts).toHaveLength(0);
   await build.click();
@@ -134,7 +137,7 @@ function staged() {
 
 test("confirms a multi-turn brief, saves days in order and continues in Travelbot", async ({ page }) => {
   const { respond, lastRequested, release } = staged();
-  const { briefs, drafts, chats, creates } = await start(page, respond, true);
+  const { briefs, drafts, chats, creates } = await start(page, respond, { clarify: true });
   try {
     expect(briefs).toHaveLength(2);
     expect(briefs[1]).toMatchObject({ message: dates, turns: [{ question: request, answer: followUp }] });
@@ -174,6 +177,7 @@ test("confirms a multi-turn brief, saves days in order and continues in Travelbo
   await open.click();
   const bot = page.getByRole("dialog", { name: "Travelbot" });
   await expect(bot).toContainText(request);
+  await expect(bot.getByText("Day-by-day checks")).toHaveCount(0);
   await bot.getByRole("textbox", { name: "Ask about your trip" }).fill("Start the first morning at 10:30 instead.");
   await bot.getByRole("button", { name: "Send message" }).click();
   const approve = bot.getByRole("button", { name: "Approve", exact: true });
@@ -185,6 +189,86 @@ test("confirms a multi-turn brief, saves days in order and continues in Travelbo
   await expect(bot.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
   await bot.getByRole("button", { name: "Close Travelbot" }).click();
   await expect(toggle(stop(day(page, 1), "Portas do Sol"))).toContainText("10:30");
+  expect(drafts).toHaveLength(2);
+});
+
+test("verified drafts keep commitments and measured routes through a restart and reveal day checks on demand", async ({ page }) => {
+  const commitments = [{ date: plan.start, name: "Fado Museum", time: "11:30", visitMinutes: 60 }];
+  const brief = { ...plan, commitments };
+  const checks = { adjusted: 1, conflicts: 0, savedMinutes: 25 };
+  const museum = {
+    ...days[0].activities[1], pin: { lat: 38.711, lon: -9.127, source: "auto" },
+    travel: { mode: "walk", minutes: 9, km: 0.6, source: "route" },
+  };
+  const first = { ...days[0], checks, activities: [days[0].activities[0], museum] };
+  const rest = days.slice(1).map(day => ({ ...day, checks: { adjusted: 0, conflicts: 0, savedMinutes: 0 } }));
+  const stages = [
+    ["checking", "Checking places and routes"], ["repairing", "Adjusting stops"], ["rechecking", "Checking changes"],
+  ];
+  const progress = stages.map(([stage]) => ({ type: "progress", index: 0, stage }));
+  const { drafts, creates } = await start(page, (route, from) => {
+    expect(route.request().headers()["x-verify-draft"]).toBe("1");
+    return from === 0 ? stream(route, ...progress, first, interrupted) : stream(route, ...rest, done);
+  }, {
+    brief,
+    beforeBuild: async dialog => {
+      await dialog.getByText("Plans to keep (1)").click();
+      await expect(dialog.getByText("11:30 · Fado Museum (60 min)")).toBeVisible();
+      // Playwright fulfills all lines together. Hold each progress line until
+      // its label has rendered, then let the regular draft reader continue.
+      await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async (input, options) => {
+          const response = await original(input, options);
+          if (input !== "/api/plan") return response;
+          const lines = (await response.text()).trim().split("\n");
+          return new Response(new ReadableStream({
+            async start(controller) {
+              for (const line of lines) {
+                controller.enqueue(new TextEncoder().encode(line + "\n"));
+                if (JSON.parse(line).type === "progress") {
+                  await new Promise<void>(resolve => window.addEventListener("continue-check", () => resolve(), { once: true }));
+                }
+              }
+              controller.close();
+            },
+          }));
+        };
+      });
+    },
+  });
+  for (const [, label] of stages) {
+    await expect(page.getByText(label + " · Day 1", { exact: true })).toBeVisible();
+    await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
+  }
+  const resume = page.getByRole("button", { name: "Resume planning" });
+  await expect(resume).toBeEnabled();
+  const paused = await stored(page);
+  expect(paused.thread.planning).toMatchObject({ nextDay: 1, commitments, checks });
+  expect(paused.trip.days[0].activities[1]).toEqual(museum);
+  await page.reload();
+  await resume.click();
+  const open = page.getByRole("button", { name: "Travelbot", exact: true });
+  await expect(open).toBeEnabled();
+  expect(drafts).toMatchObject([{ from: 0, plan: brief }, { from: 1, plan: brief, previous: [names[0]] }]);
+  expect(creates).toHaveLength(1);
+  const saved = await stored(page);
+  expect(saved.thread.planning).toBeUndefined();
+  expect(saved.trip.days[0]).toEqual(paused.trip.days[0]);
+  expect(saved.thread.turns.at(-1)).toMatchObject({ question: "Build this itinerary.", answer: expect.stringContaining("25 min saved") });
+
+  await page.reload();
+  await expect(toggle(stop(day(page, 1), "Fado Museum"))).toContainText("11:30");
+  await open.click();
+  const bot = page.getByRole("dialog", { name: "Travelbot" });
+  const summary = bot.locator("p").filter({ hasText: /^Trip checked/ });
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText("2 of 5 places mapped · 1 of 1 routes measured · 1 day adjusted · 25 min saved");
+  const details = bot.locator("details").filter({ hasText: "Day-by-day checks" });
+  await expect(details.getByText(days[0].reason)).toBeHidden();
+  await details.locator("summary").click();
+  await expect(details.getByText(days[0].reason)).toBeVisible();
+  await expect(details.getByText(days[3].reason)).toBeVisible();
   expect(drafts).toHaveLength(2);
 });
 

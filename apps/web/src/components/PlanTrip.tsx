@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { formatRange, pluralDays } from "@itinerary/schema";
+import { formatDay, formatRange, pluralDays } from "@itinerary/schema";
 import { getBrief, startDraft, type BriefInput, type Plan } from "@/lib/draft";
 import { CoverPhoto } from "./editor/CoverPhoto";
 import { BotMark } from "./TravelbotArt";
@@ -28,6 +28,15 @@ function Summary({ plan }: { plan: Plan }) {
         </div>
       </div>
       <p>{plan.preferences}</p>
+      {!!plan.commitments?.length && (
+        <details className={styles.commitments}>
+          <summary>Plans to keep ({plan.commitments.length})</summary>
+          {plan.commitments.map((item, i) => (
+            <p key={i}>{formatDay(item.date)}{item.time && " · " + item.time} · {item.name}
+              {item.visitMinutes && " (" + item.visitMinutes + " min)"}</p>
+          ))}
+        </details>
+      )}
     </div>
   );
 }

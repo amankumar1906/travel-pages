@@ -27,7 +27,12 @@ const tip = {
   reason: "The garden has two entrances.", name: "", address: "",
 };
 
-type Reply = { answer: string; change: Record<string, unknown> | null };
+type Reply = {
+  answer: string;
+  change: Record<string, unknown> | null;
+  rationale?: string;
+  references?: { source: "route" | "weather" | "place"; text: string }[];
+};
 type ChatRequest = {
   days: { stops: { time?: string }[] }[];
   message: string;
@@ -91,9 +96,10 @@ async function prepareTrip(page: Page, replies: Reply[], suggestions: typeof tip
       const reply = replies[chats.length];
       chats.push(body);
       const events = [
+        ...(reply.references ?? []).map(reference => ({ type: "reference", ...reference })),
         { type: "delta", text: reply.answer.slice(0, 4) },
         { type: "delta", text: reply.answer.slice(4) },
-        { type: "done", change: reply.change },
+        { type: "done", change: reply.change, rationale: reply.rationale },
       ];
       await route.fulfill({
         contentType: "application/x-ndjson",
@@ -169,6 +175,8 @@ test("Travelbot shows progress until the next answer chunk and Stop restores the
   const status = chat.dialog.getByRole("status");
   await expect(status).toHaveText("Thinking through your trip…");
   await expect(status).toBeInViewport();
+  await emit.evaluate(send => send({ type: "progress", stage: "place" }));
+  await expect(status).toHaveText("Finding the place on Azure Maps…");
   await emit.evaluate(send => send({ type: "delta", text: "Let me check. " }));
   await emit.evaluate(send => send({ type: "progress", stage: "detour" }));
   await expect(status).toHaveText("Comparing routes with Azure Maps…");
@@ -176,10 +184,64 @@ test("Travelbot shows progress until the next answer chunk and Stop restores the
   await emit.evaluate(send => send({ type: "delta", text: "It’s a detour." }));
   await expect(chat.dialog).toContainText("It’s a detour.");
   await expect(chat.dialog).not.toContainText("Comparing routes");
+  await emit.evaluate(send => send({ type: "progress", stage: "proposal" }));
+  await expect(status).toHaveText("Preparing a change for approval…");
   await chat.dialog.getByRole("button", { name: "Stop reply" }).click();
   await expect(chat.composer).toHaveValue(question);
   await expect(chat.dialog).not.toContainText(/Thinking through|It’s a detour/);
   expect((await storedRecord(page)).thread?.turns ?? []).toEqual([]);
+});
+
+test("first-turn proposal keeps map evidence local while the reason survives reload", async ({ page }) => {
+  const rationale = "A later lunch gives you time to walk from the garden.";
+  const chat = await startChat(page, [{
+    answer: "Unconfirmed option", rationale, change: { ...base, time: "12:30" },
+    references: [
+      { source: "place", text: "Market Hall on North Street" },
+      { source: "route", text: "Garden → Market Hall · 17 min" },
+      { source: "weather", text: "Light rain at noon" },
+      { source: "route", text: "Market Hall → Gallery · 14 min" },
+    ],
+  }]);
+  await chat.send("Can you check the walk and adjust lunch?");
+  await expect(chat.approve).toBeVisible();
+  await expect(chat.dialog).toContainText(rationale);
+  await expect(chat.dialog).not.toContainText(/Unconfirmed option|Here’s the proposed change/);
+  const details = chat.dialog.locator("details").filter({ hasText: "What Travelbot checked (4)" });
+  await expect(details.getByText(/North Street/)).toBeHidden();
+  await details.locator("summary").click();
+  for (const detail of [/North Street/, /17 min/, /Light rain/, /14 min/, /AccuWeather/]) {
+    await expect(details.getByText(detail)).toBeVisible();
+  }
+  const savedTrip = await storedRecord(page);
+  expect(savedTrip.trip).toEqual(trip);
+  expect(savedTrip.thread.pending.answer).toBe(rationale);
+  expect(savedTrip.thread.turns).toHaveLength(0);
+  expect(JSON.stringify(savedTrip.thread)).not.toMatch(/North Street|17 min|Light rain|14 min|Unconfirmed option/);
+  await page.reload();
+  await chat.open.click();
+  await expect(chat.dialog).toContainText(rationale);
+  await expect(chat.dialog).not.toContainText(/What Travelbot checked|North Street/);
+  await saved(page, "PUT", () => chat.approve.click());
+  expect((await storedTrip(page)).days[0].activities[1].time).toBe("12:30");
+});
+
+test("a new proposal cannot put its evidence under an earlier answer", async ({ page }) => {
+  const chat = await startChat(page, [
+    { answer: "This walk fits.", change: null, references: [{ source: "route", text: "Walk · 8 min" }] },
+    { answer: "", change: { ...base, time: "12:30" }, references: [{ source: "weather", text: "Rain at noon" }] },
+  ]);
+  await chat.send("Can we walk to lunch?");
+  const previous = chat.dialog.getByText("Can we walk to lunch?").locator("..");
+  await expect(previous).toContainText("Walk · 8 min");
+  await chat.send("Check the weather and move lunch.");
+  await expect(chat.approve).toBeVisible();
+  await expect(previous).toContainText("Walk · 8 min");
+  await expect(previous).not.toContainText("Rain at noon");
+  await expect(chat.dialog.getByText("Rain at noon")).toBeVisible();
+  expect(JSON.stringify(chat.chats[1])).not.toContain("Walk · 8 min");
+  await saved(page, "POST", () => chat.discard.click());
+  await expect(chat.dialog).not.toContainText("Rain at noon");
 });
 
 test("a busy Travelbot keeps the question local until the traveller retries", async ({ page }) => {
@@ -485,7 +547,7 @@ test("card actions target the selected stop even when another day has the same n
 for (const kind of ["screenshot", "booking text"] as const) {
   test(`pasting ${kind} proposes a slot and keeps the attachment out of the shared record`, async ({ page }) => {
     const chat = await startChat(page, [
-      { answer: "After lunch.", change: { ...base, kind: "add", name: "Boat tour", time: "13:00" } },
+      { answer: "After lunch.", rationale: "Booking ABC-4455", change: { ...base, kind: "add", name: "Boat tour", time: "13:00" } },
       { answer: "The tour starts at one.", change: null },
     ]);
     const booking = "Your booking is confirmed\nBoat tour, 2 April 2027 at 13:00\nConfirmation code: ABC-4455";

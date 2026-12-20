@@ -1,17 +1,10 @@
 import type { TravelMode } from "@itinerary/schema";
 import { mapPath, mapWaypoint } from "./azure-maps";
 import { kyotoPoint, kyotoWalk } from "./kyoto-routes";
-import { pinPoint, type PlayRequest, type PlayStop, type PlayTrip, type Point } from "./play-trip";
+import { km, pinPoint, type PlayRequest, type PlayStop, type PlayTrip, type Point } from "./play-trip";
 
 type Waypoint = { point: Point; city?: string; cityOnly?: boolean } | null;
 type RoadMode = "walk" | "drive";
-
-function km(a: Point, b: Point) {
-  const rad = Math.PI / 180;
-  const h = Math.sin((a[1] - b[1]) * rad / 2) ** 2 +
-    Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin((a[0] - b[0]) * rad / 2) ** 2;
-  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
-}
 
 function roadMode(distance: number, mode?: TravelMode): RoadMode | null {
   if (distance < .005) return null;

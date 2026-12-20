@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { POST } from "../app/api/plan/route";
+import { draftEvent, type DraftEvent } from "./draft";
+import { checkedDay } from "./draft-verification";
+import { createVerifier } from "./itinerary-verifier";
+import { resolvePlace } from "./place-search";
+import { routeTravel } from "./azure-maps";
+
+vi.mock("./place-search", () => ({ resolvePlace: vi.fn() }));
+vi.mock("./azure-maps", () => ({ routeTravel: vi.fn() }));
+
+const date = "2027-04-09";
+const plan = {
+  title: "London", cover: "coast" as const, start: date, end: date, headings: ["Soho"],
+  preferences: "Private note", commitments: [{ name: "Lunch", time: "12:30", date, visitMinutes: 60 }],
+};
+const activity = { name: "Lunch", time: "12:15", visitMinutes: 30, address: "Soho, London", notes: "Private note",
+  required: false, fixed: false, travel: null };
+const museum = { ...activity, name: "Museum", time: "13:15", travel: { mode: "walk", minutes: 10, km: null } };
+const raw = { date, reason: "Explore the area.", activities: [activity, museum] };
+const maps = vi.mocked(resolvePlace);
+const route = vi.mocked(routeTravel);
+const fetchMock = vi.fn<typeof fetch>();
+const reply = (data: object) => Response.json({ status: "completed",
+  output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(data) }] }] });
+const events: DraftEvent[] = [];
+const signal = new AbortController().signal;
+async function check(day = raw, active = signal, remaining = 30000) {
+  const data = await checkedDay(day, 0, plan, createVerifier(active), active, Date.now() + remaining, e => events.push(e));
+  if (data.type !== "day") throw new Error("Missing checked day");
+  return data;
+}
+
+beforeEach(() => {
+  events.length = 0;
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://test.invalid/");
+  vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "test");
+  vi.stubEnv("AZURE_OPENAI_API_KEY", "test-key");
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  maps.mockImplementation(async p => ({ lon: p.name === "Lunch" ? 1.2 : 1.4, lat: 51.56 }));
+  route.mockResolvedValue({ source: "route", mode: "walk", minutes: 40, km: 3.2 });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+it("streams real progress before one corrected day, preserving the confirmed time and visit duration", async () => {
+  const sse = (event: object) => "data: " + JSON.stringify(event) + "\n\n";
+  fetchMock.mockResolvedValueOnce(new Response(
+    sse({ type: "response.output_text.delta", delta: JSON.stringify({ days: [raw] }) }) +
+    sse({ type: "response.completed", response: { status: "completed" } })));
+  const response = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Verify-Draft": "1", "X-Trip-Pins": "1" },
+    body: JSON.stringify({ task: "draft", plan, previous: [], from: 0 }),
+  }));
+  const output = (await response.text()).trim().split("\n").map(line => draftEvent.parse(JSON.parse(line)));
+  expect(output).toMatchObject([
+    { type: "progress", index: 0, stage: "checking" },
+    { type: "day", checks: { adjusted: 1, conflicts: 0 }, activities: [
+      { name: "Lunch", time: "12:30" },
+      { time: "14:10", travel: { minutes: 40, source: "route" } },
+    ] },
+    { type: "done" },
+  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(console.info).toHaveBeenCalledWith("draft.verify", expect.objectContaining({
+    before: expect.objectContaining({ travelMinutes: 10 }), after: expect.objectContaining({ travelMinutes: 40 }),
+  }));
+  expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toMatch(/Private|Lunch|Museum|51\.56|London/);
+});
+
+it("only edits an unresolved address after a second precise match, then measures the connected journey", async () => {
+  maps.mockResolvedValueOnce({ lon: 1, lat: 51.56 }).mockResolvedValueOnce(null);
+  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null }] }));
+  const result = await check();
+  expect(result.activities[1]).toMatchObject({ name: "Museum", pin: { source: "auto" },
+    address: "Greek Street, London", time: "14:10", travel: { source: "route" } });
+  expect(events.map(e => e.type === "progress" && e.stage)).toEqual(["checking", "repairing", "rechecking"]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0][1]?.body).not.toContain("51.56");
+});
+
+it("checks repairs against the original time window and keeps the route when a conflict surfaces", async () => {
+  maps.mockResolvedValueOnce({ lon: 1, lat: 51.56 }).mockResolvedValueOnce(null);
+  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null }] }));
+  route.mockResolvedValueOnce({ source: "route", mode: "walk", minutes: 95 });
+  const result = await check();
+  // 13:15 would first shift to 13:40. A second 90-minute allowance would
+  // incorrectly accept 15:05, which is 110 minutes after the original slot.
+  expect(result.activities[1]).toMatchObject({ time: "13:15", travel: { source: "route", minutes: 95 } });
+  expect(result.checks?.conflicts).toBe(1);
+  expect(result.reason).toContain("13:15");
+});
+
+it.each([
+  { index: 0, replacement: "Fake", address: "Bad" },
+  { index: 1, replacement: "Other", address: "Other address" },
+  { index: 1, replacement: null, address: "Also unknown" },
+  { index: 1, replacement: null, address: "Invented", pin: { lat: 12, lon: 20 } },
+])("discards a failed or out-of-scope repair without a retry loop (%#)", async patch => {
+  maps.mockResolvedValue(null);
+  fetchMock.mockResolvedValueOnce(reply({ changes: [patch] }));
+  const result = await check();
+  expect(result.activities.map(s => s.name)).toEqual(["Lunch", "Museum"]);
+  expect(result.activities[1].address).toBe(museum.address);
+  expect(result.activities[1].travel?.source).toBe("estimate");
+  expect(result.reason).toContain("map pins");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("only replaces an optional visit if its new route is measured and resolves the conflict", async () => {
+  route.mockResolvedValueOnce({ source: "route", mode: "walk", minutes: 250 });
+  const changes = [{ index: 1, replacement: "Near gallery", address: "Soho Square, London" }];
+  maps.mockResolvedValueOnce({ lon: 1, lat: 51 }).mockResolvedValueOnce({ lon: 4, lat: 51 });
+  fetchMock.mockResolvedValueOnce(reply({ changes }));
+  const result = await check();
+  expect(result.activities[1]).toMatchObject({ name: "Near gallery", time: "14:10", travel: { minutes: 40 } });
+  expect(result.activities[1].notes).toBeUndefined();
+  expect(result.checks).toMatchObject({ adjusted: 1, conflicts: 0 });
+  expect(route).toHaveBeenCalledTimes(2);
+});
+
+it("surfaces an impossible booking without moving it, and refuses to drop a commitment", async () => {
+  const result = await check({ ...raw, activities: [activity, { ...museum, fixed: true }] });
+  expect(result.activities.map(s => s.time)).toEqual(["12:30", "13:15"]);
+  expect(result.checks?.conflicts).toBe(1);
+  expect(result.reason).toContain("13:15");
+  await expect(check({ ...raw, activities: [museum] })).rejects.toThrow(/confirmed plan/);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("retains a usable day if Azure is down or there is no repair time left", async () => {
+  maps.mockResolvedValue(null);
+  fetchMock.mockRejectedValueOnce(new Error("service down"));
+  for (const remaining of [30000, 500]) {
+    const result = await check(raw, signal, remaining);
+    expect(result.activities).toHaveLength(2);
+    expect(result.activities[1].travel?.source).toBe("estimate");
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("never finishes a day cancelled inside a repair", async () => {
+  const active = new AbortController();
+  maps.mockResolvedValue(null);
+  fetchMock.mockImplementationOnce(async () => { active.abort(); throw new Error("cancelled"); });
+  await expect(check(raw, active.signal)).rejects.toMatchObject({ name: "AbortError" });
+});

@@ -139,7 +139,8 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
     const trip = { ...buildTrip(plan.title, plan.start, plan.end), cover: plan.cover };
     const stored = await store.create(trip, {
       preferences: plan.preferences,
-      planning: { nextDay: 0, headings: plan.headings, reasons: [] },
+      planning: { nextDay: 0, headings: plan.headings, reasons: [],
+        ...(plan.commitments?.length && { commitments: plan.commitments }) },
       turns, reviewed: false, pending: null, dismissed: [], suggestions: [],
     });
     return reply.code(201).header("location", `/api/trips/${stored.id}`).send(stored);

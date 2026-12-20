@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { preferenceText, progressSchema } from "./planning.ts";
-import { LIMITS } from "./trip.ts";
+import { LIMITS, pinSchema } from "./trip.ts";
 
 // Null leaves an existing field alone. An empty string explicitly clears it.
-// Every turn can propose at most one mutation. Coordinates are zero-based.
+// Every turn can propose at most one mutation. Day and stop indices are zero-based.
 export const changeSchema = z.strictObject({
   kind: z.enum(["update", "replace", "add", "move", "remove"]),
   day: z.int().nonnegative(),
@@ -12,8 +12,12 @@ export const changeSchema = z.strictObject({
   to: z.int().nonnegative().nullable(),
   name: z.string().max(LIMITS.name).nullable(),
   address: z.string().max(LIMITS.address).nullable(),
+  // Only the server's place matcher attaches a pin to a proposed venue.
+  pin: pinSchema.extend({ source: z.literal("auto") }).optional(),
   time: z.string().regex(/^(?:([01]\d|2[0-3]):[0-5]\d)?$/).nullable(),
   notes: z.string().max(LIMITS.notes).nullable(),
+}).refine(change => !change.pin || change.kind === "add" || change.kind === "replace", {
+  path: ["pin"], message: "A pin can only accompany a new or replacement stop.",
 });
 export type Change = z.infer<typeof changeSchema>;
 
@@ -30,7 +34,7 @@ const exchange = z.strictObject({
   focus: z.string().max(240).optional(),
 });
 
-// The trip link identifies the entire thread. No local keys, map results,
+// The trip link identifies the entire thread. No local keys, raw map results,
 // streaming fragments or unsubmitted drafts belong in the saved record.
 export const threadSchema = z.strictObject({
   preferences: preferenceText.optional(),

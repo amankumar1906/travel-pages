@@ -1,4 +1,4 @@
-import { LIMITS, MAX_BODY_BYTES, tripSchema } from "@itinerary/schema";
+import { LIMITS, MAX_BODY_BYTES, samePin, tripSchema } from "@itinerary/schema";
 import { changeSchema, type Change } from "./chat";
 import { findStop, newKey, reduce, toTrip, type Action, type Doc, type Stop, type StopFields } from "./editor";
 
@@ -34,7 +34,7 @@ function actionFor(doc: Doc, change: Change): CardAction | null {
     if (!patch.name || stops.length >= LIMITS.activitiesPerDay) return null;
     return {
       type: "add", day, key: newKey(),
-      fields: { name: patch.name, time: patch.time ?? "", address: patch.address ?? "", notes: patch.notes ?? "" },
+      fields: { name: patch.name, time: patch.time ?? "", address: patch.address ?? "", notes: patch.notes ?? "", pin: change.pin },
     };
   }
 
@@ -44,7 +44,7 @@ function actionFor(doc: Doc, change: Change): CardAction | null {
   if (kind === "update" || kind === "replace") {
     if (kind === "replace" && (!patch.name || patch.name === target.name.trim() || patch.address === undefined)) return null;
     // Different places can have the same address, e.g. two shops in a market.
-    if (kind === "replace") patch.pin = null;
+    if (kind === "replace") patch.pin = change.pin ?? null;
     return { type: "update", key, patch };
   }
   // Moving or removing a stop cannot also rewrite its fields.
@@ -69,8 +69,14 @@ function fieldChanges(before?: Stop, after?: Stop): ChangePreview["rows"] {
       rows.push({ label: field[0].toUpperCase() + field.slice(1), before: oldValue, after: newValue });
     }
   }
-  if (before?.pin && after && !after.pin) {
-    rows.push({ label: "Location", before: "Pinned", after: "Unpinned" });
+  if (after && !samePin(before?.pin, after.pin)) {
+    const old = before?.pin;
+    const pin = after.pin;
+    const samePlace = old && pin && old.lat === pin.lat && old.lon === pin.lon;
+    rows.push({
+      label: "Location", before: old ? "Pinned" : before ? "Unpinned" : "",
+      after: !pin ? "Unpinned" : !old ? "Pinned" : samePlace ? "Same location" : "New pin",
+    });
   }
   return rows;
 }

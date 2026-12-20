@@ -21,6 +21,9 @@ describe("Kyoto place matching", () => {
     expect(kyotoPoint("Park")).toBeNull();
     expect(kyotoPoint("Nishiki Market")).toBeNull();
     expect(kyotoPoint("Some random street", "Kyoto")).toBeNull();
+    expect(kyotoPoint("Yasaka Pagoda (Hōkan-ji)", "Kyoto")).toEqual(kyotoPoint("Yasaka Pagoda", "Kyoto"));
+    expect(kyotoPoint("Yasaka Pagoda (Yasaka Shrine)", "Kyoto")).toBeNull();
+    expect(kyotoPoint("Yasaka Pagoda (Hōkan-ji)", "Tokyo")).toBeNull();
     expect(kyotoPoint("Tōfukuji Nomotoya", "Honmachi, Higashiyama-ku, Kyoto")).toBeNull();
   });
 });

@@ -5,6 +5,20 @@ import { COVER_IDS, type Trip } from "./trip.ts";
 export const MAX_DRAFT_DAYS = 14;
 export const headingList = z.array(z.string().trim().min(1).max(120)).min(1).max(MAX_DRAFT_DAYS);
 export const preferenceText = z.string().trim().min(1).max(1000);
+// A named must-see can be flexible. A specified booking time is a hard constraint.
+const commitments = z.array(z.strictObject({
+  date: z.string().refine(isIsoDate),
+  name: z.string().trim().min(1).max(120),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  visitMinutes: z.int().min(1).max(1440).nullable(),
+})).max(24).refine(list => list.every(item =>
+  list.filter(c => c.date === item.date).length <= 4 &&
+  list.filter(c => c.date === item.date && c.name === item.name && c.time === item.time).length === 1));
+export const checkTotals = z.strictObject({
+  adjusted: z.int().min(0).max(MAX_DRAFT_DAYS),
+  conflicts: z.int().min(0).max(MAX_DRAFT_DAYS * 4),
+  savedMinutes: z.int().min(0).max(MAX_DRAFT_DAYS * 4 * 1440),
+});
 export const briefTurn = z.strictObject({
   question: z.string().trim().min(1).max(1600),
   answer: z.string().trim().min(1).max(1600),
@@ -15,8 +29,11 @@ export const planSchema = z.strictObject({
   end: z.string().refine(isIsoDate),
   cover: z.enum(COVER_IDS),
   preferences: preferenceText,
+  commitments: commitments.optional(),
   headings: headingList,
-}).refine(p => countDays(p.start, p.end) === p.headings.length, "The daily plan must match the dates.");
+}).refine(p => countDays(p.start, p.end) === p.headings.length &&
+  p.commitments?.every(c => c.date >= p.start && c.date <= p.end) !== false,
+  "The daily plan and commitments must match the dates.");
 export type Plan = z.infer<typeof planSchema>;
 
 export const startDraftSchema = z.strictObject({
@@ -25,6 +42,8 @@ export const startDraftSchema = z.strictObject({
 });
 export const progressSchema = z.strictObject({
   headings: headingList,
+  commitments: commitments.optional(),
+  checks: checkTotals.optional(),
   nextDay: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
   reasons: z.array(z.string().trim().min(1).max(300)).max(MAX_DRAFT_DAYS - 1),
 }).refine(p => p.nextDay === p.reasons.length && p.nextDay < p.headings.length);

@@ -98,10 +98,12 @@ export async function POST(request: Request) {
   if (!admit(request)) return fail("Planning limit reached. Please try again later.", 429);
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
-    if (data.data.task === "brief") return Response.json(await prepareBrief(data.data, signal), { headers: noStore });
-    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1");
+    const verify = request.headers.get("X-Verify-Draft") === "1";
+    if (data.data.task === "brief") return Response.json(await prepareBrief(data.data, signal, verify), { headers: noStore });
+    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify);
     // Older tabs only understand text, references and completed changes.
-    if (data.data.task === "chat") return await streamChat(data.data, signal, request.headers.get("X-Travelbot-Progress") === "1");
+    if (data.data.task === "chat") return await streamChat(data.data, signal,
+      request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1");
     return Response.json(await buildPlan(data.data, signal), { headers: noStore });
   } catch (error) {
     if (error instanceof PlanningError) return fail(error.message, 422);

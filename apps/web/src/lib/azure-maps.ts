@@ -1,7 +1,7 @@
 import { env } from "node:process";
 import { z } from "zod";
 import type { Pin, Travel } from "@itinerary/schema";
-import { pinPoint, type Point } from "./play-trip";
+import { km, pinPoint, type Point } from "./play-trip";
 
 type Place = { name: string; address?: string; pin?: Pin };
 type Forecast = { day: number; location: string; forecast: string };
@@ -241,6 +241,11 @@ async function routeSummary(points: RoutePoints, mode: "walk" | "drive", signal:
   if (!parsed.success || signal.aborted) return null;
   const path = parsed.data.features.find(f => f.properties.type === "RoutePath")?.properties;
   if (!path?.distanceInMeters || !path.durationInSeconds) return null;
+  // Limited road coverage can snap both endpoints onto the same small road.
+  // Allow for entrance offsets, but reject a route that misses most of a leg.
+  let minimum = 0;
+  for (let i = 1; i < points.length; i++) minimum += 1000 * km(points[i - 1], points[i]);
+  if (path.distanceInMeters + 100 < 0.9 * minimum) return null;
   return {
     minutes: Math.ceil(path.durationInSeconds / 60),
     km: Math.round(path.distanceInMeters) / 1000,

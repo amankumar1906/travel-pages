@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, ArrowUpRight, CalendarClock, Check, FileText, ImagePlus, LoaderCircle,
+import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, ImagePlus, LoaderCircle,
   MapPin, Route, Send, Square, Utensils, X } from "lucide-react";
 import { formatDay, type Thread, type Turn } from "@itinerary/schema";
 import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@/lib/chat";
 import { looksLikeBooking, screenshot } from "@/lib/booking";
 import { previewChange } from "@/lib/change-preview";
+import { PROPOSAL_FALLBACK, type Reference } from "@/lib/conversation";
 import { type Doc } from "@/lib/editor";
 import type { Discussion } from "./useDiscussion";
 import { directions } from "./TravelLeg";
@@ -19,7 +20,34 @@ const activities: Record<ChatStage, string> = {
   route: "Checking the route with Azure Maps…",
   detour: "Comparing routes with Azure Maps…",
   weather: "Checking the forecast…",
+  place: "Finding the place on Azure Maps…",
+  proposal: "Preparing a change for approval…",
 };
+
+function tripChecks(turn?: Turn) {
+  if (turn?.question !== "Build this itinerary." || !turn.answer.startsWith("Trip checked")) return;
+  const [summary, ...days] = turn.answer.trim().split(/\n{2,}/);
+  if (days.length) return { summary, days };
+}
+
+const labels = { route: "Route", weather: "Forecast", place: "Place" };
+
+function Evidence({ checks }: { checks?: Reference[] }) {
+  if (!checks?.length) return null;
+  const results = <div className={styles.reference}>
+    {checks.map(({ source, text }, index) => <div key={index}>
+      {checks.length > 1 && <strong>{labels[source]}</strong>}
+      {text}
+    </div>)}
+    <small>Microsoft Azure Maps{checks.some(item => item.source === "weather") && " · AccuWeather"}</small>
+  </div>;
+  // Older replies put the actual answer (e.g. a walking time) in one result.
+  if (checks.length === 1) return results;
+  return <details className={styles.checks}>
+    <summary>What Travelbot checked ({checks.length}) <ChevronDown size={16} aria-hidden="true" /></summary>
+    {results}
+  </details>;
+}
 
 export function BotMark() {
   return <PaperPlane className={styles.mark} />;
@@ -116,20 +144,20 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
       {messages.length > 8 && !showAll && <button className={styles.link} onClick={() => setShowAll(true)}>Show earlier messages</button>}
       {(showAll ? messages : messages.slice(-8)).map(({ turn, index }) => (
         <Exchange key={index} turn={turn}>
-          {extras.reference && extras.at === index && <div className={styles.reference}>
-            {extras.reference.text}<small>Microsoft Azure Maps{extras.reference.source === "weather" ? " · AccuWeather" : ""}</small>
-          </div>}
+          <Evidence checks={extras.recentChecks?.[turns.length - 1 - index]} />
           {chat.canUndo && index === turns.length - 1 && (
             <button className={styles.link} disabled={locked} onClick={() => void chat.revert()}>Undo</button>
           )}
         </Exchange>
       ))}
-      {pending && !stream && <Exchange turn={{ ...pending, answer: "" }}>
+      {pending && !stream && <Exchange turn={{ ...pending, answer: pending.answer === PROPOSAL_FALLBACK ? "" : pending.answer }}>
+        <Evidence checks={extras.proposalChecks} />
         <Proposal doc={doc} chat={chat} pending={pending} follow={follow} />
       </Exchange>}
       {stream && <Exchange turn={stream} streaming={!activity && chat.task === "chat"} />}
       <span className={activity ? styles.progress : "visually-hidden"} role="status">
-        {chat.task === "chat" ? activity || "Writing a reply" : chat.task === "save" ? "Saving" : pending ? "Proposed change ready" : turns.at(-1)?.answer}
+        {chat.task === "chat" ? activity || "Writing a reply" : chat.task === "save" ? "Saving" : pending ? "Proposed change ready"
+          : tripChecks(turns.at(-1))?.summary ?? turns.at(-1)?.answer}
       </span>
     </div>
 
@@ -196,11 +224,16 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
 }
 
 function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.ReactNode; streaming?: boolean }) {
+  const verification = tripChecks(turn);
   return <div className={styles.exchange}>
     {turn.focus && <small>{turn.focus}</small>}
     {turn.question && <p className={styles.question}>{turn.question}</p>}
     <div className={styles.byline}><Send size={14} />Travelbot</div>
-    {turn.answer && <p className={styles.reply}>{turn.answer}{streaming && <i aria-hidden="true" />}</p>}
+    {turn.answer && <p className={styles.reply}>{verification?.summary ?? turn.answer}{streaming && <i aria-hidden="true" />}</p>}
+    {verification && <details className={styles.checks}>
+      <summary>Day-by-day checks <ChevronDown size={16} aria-hidden="true" /></summary>
+      {verification.days.map((text, i) => <p key={i}>{text}</p>)}
+    </details>}
     {turn.outcome && <span className={styles.receipt}><Check size={15} /> {turn.outcome === "applied" ? "Change applied" : "Change undone"}</span>}
     {children}
   </div>;
