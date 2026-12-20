@@ -210,6 +210,7 @@ test("first-turn proposal keeps map evidence local while the reason survives rel
   const details = chat.dialog.locator("details").filter({ hasText: "What Travelbot checked (4)" });
   await expect(details.getByText(/North Street/)).toBeHidden();
   await details.locator("summary").click();
+  await expect(details.getByText(/North Street/)).toBeInViewport();
   for (const detail of [/North Street/, /17 min/, /Light rain/, /14 min/, /AccuWeather/]) {
     await expect(details.getByText(detail)).toBeVisible();
   }

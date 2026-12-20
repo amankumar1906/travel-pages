@@ -267,7 +267,7 @@ test("verified drafts keep commitments and measured routes through a restart and
   const details = bot.locator("details").filter({ hasText: "Day-by-day checks" });
   await expect(details.getByText(days[0].reason)).toBeHidden();
   await details.locator("summary").click();
-  await expect(details.getByText(days[0].reason)).toBeVisible();
+  await expect(details.getByText(days[0].reason)).toBeInViewport();
   await expect(details.getByText(days[3].reason)).toBeVisible();
   expect(drafts).toHaveLength(2);
 });

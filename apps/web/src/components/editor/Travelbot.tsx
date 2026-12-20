@@ -32,6 +32,12 @@ function tripChecks(turn?: Turn) {
 
 const labels = { route: "Route", weather: "Forecast", place: "Place" };
 
+// The latest reply sits just above the composer. Bring newly opened details
+// into the chat viewport, keeping the summary reachable for longer lists.
+function revealChecks({ currentTarget }: React.SyntheticEvent<HTMLDetailsElement>) {
+  if (currentTarget.open) currentTarget.scrollIntoView({ block: "nearest" });
+}
+
 function Evidence({ checks }: { checks?: Reference[] }) {
   if (!checks?.length) return null;
   const results = <div className={styles.reference}>
@@ -43,7 +49,7 @@ function Evidence({ checks }: { checks?: Reference[] }) {
   </div>;
   // Older replies put the actual answer (e.g. a walking time) in one result.
   if (checks.length === 1) return results;
-  return <details className={styles.checks}>
+  return <details className={styles.checks} onToggle={revealChecks}>
     <summary>What Travelbot checked ({checks.length}) <ChevronDown size={16} aria-hidden="true" /></summary>
     {results}
   </details>;
@@ -230,7 +236,7 @@ function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.
     {turn.question && <p className={styles.question}>{turn.question}</p>}
     <div className={styles.byline}><Send size={14} />Travelbot</div>
     {turn.answer && <p className={styles.reply}>{verification?.summary ?? turn.answer}{streaming && <i aria-hidden="true" />}</p>}
-    {verification && <details className={styles.checks}>
+    {verification && <details className={styles.checks} onToggle={revealChecks}>
       <summary>Day-by-day checks <ChevronDown size={16} aria-hidden="true" /></summary>
       {verification.days.map((text, i) => <p key={i}>{text}</p>)}
     </details>}
