@@ -1,13 +1,16 @@
 "use client";
 
 import {
-  createContext, useEffect, useRef, useState,
+  createContext, useCallback, useEffect, useRef, useState,
   type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 import { LIMITS } from "@itinerary/schema";
+import { Minus, Plus, Scan } from "lucide-react";
 import type { DayDoc, Stop } from "@/lib/editor";
 import { DayNav } from "./DayNav";
 import { StopSummary } from "./StopSummary";
+import { useBoardZoom } from "./useBoardZoom";
+import { useBoardGestures } from "./useBoardGestures";
 import styles from "./editor.module.css";
 
 type Slot = { day: number; index: number };
@@ -63,6 +66,27 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
   const suppressClick = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [floating, setFloating] = useState<Stop | null>(null);
+  const [active, setActive] = useState(0);
+  const count = days.reduce((total, day) => total + day.stops.length, 0);
+  const view = useBoardZoom(list, days);
+  function selectDay(index: number) {
+    setActive(index);
+    view.focusDay(index);
+  }
+  function resetView() {
+    if (view.fit) selectDay(Math.min(active, days.length - 1));
+    else view.reset();
+  }
+  const cancel = useCallback(() => {
+    if (!session.current) return;
+    session.current = null;
+    cancelAnimationFrame(frame.current);
+    setFloating(null);
+    setPreview(null);
+  }, []);
+  useBoardGestures(list, (factor, x, y) => {
+    if (!session.current) view.zoomBy(factor, x, y);
+  }, cancel);
 
   function length(move: Move, day: number) {
     return days[day].stops.length - Number(move.source.day === day);
@@ -99,13 +123,6 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
   }
 
   useEffect(() => {
-    const cancel = () => {
-      if (!session.current) return;
-      session.current = null;
-      cancelAnimationFrame(frame.current);
-      setFloating(null);
-      setPreview(null);
-    };
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape" && session.current?.pointer) cancel();
     }
@@ -116,7 +133,7 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, []);
+  }, [cancel]);
 
   function destination(move: Move, x: number, y: number): Slot | null {
     const board = list.current!;
@@ -131,9 +148,10 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
     const area = board.getBoundingClientRect();
     if (x < area.left || x > area.right || y < area.top || y > area.bottom) return null;
     const columns = Array.from(board.children);
-    const gap = parseFloat(getComputedStyle(board).columnGap) || 0;
-    const day = columns.findIndex(column => column.getBoundingClientRect().right + gap / 2 > x);
-    if (day === -1) return null;
+    const first = columns[0].getBoundingClientRect();
+    const pitch = columns[1] ? columns[1].getBoundingClientRect().left - first.left : first.width;
+    const day = Math.round((x - first.left - first.width / 2) / pitch);
+    if (!columns[day]) return null;
     const rows = columns[day].querySelectorAll<HTMLElement>("[data-row]");
     let index = 0;
     for (const row of rows) {
@@ -147,9 +165,9 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
 
   function position(move: Move, pointer: Pointer) {
     const el = ghost.current!;
-    el.style.width = pointer.width + "px";
+    el.style.width = pointer.width / view.scale + "px";
     el.style.transform = "translate3d(" + (pointer.x - pointer.dx) + "px," +
-      (pointer.y - pointer.dy) + "px,0) rotate(-2deg)";
+      (pointer.y - pointer.dy) + "px,0) scale(" + view.scale + ") rotate(-2deg)";
     aim(move, destination(move, pointer.x, pointer.y));
   }
 
@@ -171,7 +189,7 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
 
   function pointerDown(event: PointerEvent<HTMLOListElement>) {
     suppressClick.current = false;
-    if (!event.isPrimary || event.button !== 0 || session.current) return;
+    if (!event.isPrimary || event.button !== 0 || session.current || list.current?.hasAttribute("data-panning")) return;
     const grip = (event.target as Element).closest<HTMLElement>(
       event.pointerType === "mouse" ? "[data-handle], [data-summary]" : "[data-handle]",
     );
@@ -246,7 +264,12 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
     <div data-live="board" className={styles.board} data-count={Math.min(days.length, 5)}
       data-export={exportAction ? "" : undefined} data-dragging={preview ? "" : undefined}>
       <div className={styles.boardTools}>
-        <DayNav days={days} board={list} target={preview?.target?.day} />
+        <DayNav days={days} board={list} target={preview?.target?.day} onSelect={selectDay}
+          active={active} setActive={setActive} />
+        <div className={styles.overviewHint}>
+          <strong>{count} {count === 1 ? "stop" : "stops"}</strong>
+          <span>Select a day to zoom in</span>
+        </div>
         {exportAction}
       </div>
       <DragContext.Provider value={preview}>
@@ -266,6 +289,9 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
               event.preventDefault();
               event.stopPropagation();
               suppressClick.current = false;
+            } else if (view.scale < 1) {
+              const focus = (event.target as Element).closest<HTMLElement>("[data-focus-day]");
+              if (focus) selectDay(Number(focus.dataset.focusDay));
             }
           }}
           onKeyDown={keyDown}
@@ -274,6 +300,20 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
           {children}
         </ol>
       </DragContext.Provider>
+      <div role="group" aria-label="Board zoom" className={styles.zoomTools}>
+        <button type="button" aria-label="Zoom out" title="Zoom out" disabled={!view.canShrink || !!preview}
+          onClick={() => view.step(-1)}><Minus size={17} /></button>
+        <button type="button" aria-label="Reset zoom" title="Reset to 100%" className={styles.percent}
+          disabled={!!preview} onClick={resetView}>
+          <span aria-live="polite">{Math.max(1, Math.round(view.scale * 100))}%</span>
+        </button>
+        <button type="button" aria-label="Zoom in" title="Zoom in" disabled={!view.canGrow || !!preview}
+          onClick={() => view.step(1)}><Plus size={17} /></button>
+        <button type="button" aria-label="Fit all days" title={view.fit ? "Return to 100%" : "Fit all days"}
+          aria-pressed={view.fit} disabled={!!preview} onClick={view.fit ? resetView : view.fitAll}>
+          <Scan size={18} /><span>Fit all</span>
+        </button>
+      </div>
       <div aria-hidden="true" ref={ghost} className={styles.ghost} hidden={!floating}>
         {floating && <div className={styles.summary}><StopSummary stop={floating} /></div>}
       </div>

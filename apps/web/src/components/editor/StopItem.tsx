@@ -68,6 +68,7 @@ export function StopItem({
         type="button"
         className={styles.summary}
         data-summary=""
+        title={stop.name}
         aria-haspopup="dialog"
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });

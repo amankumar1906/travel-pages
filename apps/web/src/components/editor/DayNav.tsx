@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { DayDoc } from "@/lib/editor";
 import { formatDay } from "@itinerary/schema";
 import styles from "./editor.module.css";
@@ -9,10 +9,12 @@ type Props = {
   days: DayDoc[];
   board: RefObject<HTMLOListElement | null>;
   target?: number;
+  active: number;
+  setActive: Dispatch<SetStateAction<number>>;
+  onSelect: (index: number) => void;
 };
 
-export function DayNav({ days, board, target }: Props) {
-  const [active, setActive] = useState(0);
+export function DayNav({ days, board, target, onSelect, active, setActive }: Props) {
   const nav = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export function DayNav({ days, board, target }: Props) {
       const count = list.children.length;
       if (count < 2) return setActive(0);
       const step = list.children[1].getBoundingClientRect().left - list.children[0].getBoundingClientRect().left;
-      if (step <= 0) return;
+      if (step <= 0 || list.scrollWidth <= list.clientWidth + 1) return;
       const left = Math.max(0, Math.min(list.scrollLeft, list.scrollWidth - list.clientWidth));
       const leading = Math.min(count - 1, Math.round(left / step));
       // The last visible columns share a scroll position. Keep the chosen
@@ -31,12 +33,13 @@ export function DayNav({ days, board, target }: Props) {
     }
     const observer = new ResizeObserver(track);
     observer.observe(list);
+    if (list.firstElementChild) observer.observe(list.firstElementChild);
     list.addEventListener("scroll", track, { passive: true });
     return () => {
       observer.disconnect();
       list.removeEventListener("scroll", track);
     };
-  }, [board, days.length]);
+  }, [board, days.length, setActive]);
 
   useEffect(() => {
     const list = nav.current!;
@@ -57,9 +60,7 @@ export function DayNav({ days, board, target }: Props) {
           onClick={event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey) return;
             event.preventDefault();
-            setActive(i);
-            const el = board.current!.children[i].querySelector("header");
-            el?.scrollIntoView({ block: "nearest", inline: "start" });
+            onSelect(i);
           }}
         >
           Day {i + 1}

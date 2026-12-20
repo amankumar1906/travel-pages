@@ -141,8 +141,10 @@ export function DraftBoard({ stored, finish }: Props) {
         <li className={styles.day} key={date} data-column={index} id={"day-" + (index + 1)}>
           <section aria-labelledby={"date-" + index}>
             <header className={styles.dayHeader}>
+              <button type="button" data-focus-day={index} aria-label={"Zoom to Day " + (index + 1)}
+                className={styles.focusDay} title={"Zoom to Day " + (index + 1)} />
               <h2 id={"date-" + index} className={styles.dayHeading}>
-                <span className={styles.dayNumber}>Day {index + 1}</span>
+                <span className={styles.dayNumber}><span>Day </span>{index + 1}</span>
                 <time className={styles.dayTitle} dateTime={date}>{formatDay(date)}</time>
               </h2>
               {!!stops.length && <Check color="#487356" size={17} />}

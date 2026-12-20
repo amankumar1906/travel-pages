@@ -22,7 +22,7 @@ function TimeIcon({ time }: { time?: string }) {
 export function StopSummary({ stop }: { stop: Stop }) {
   return (
     <>
-      <span className={styles.time}>
+      <span className={styles.time} data-unscheduled={!stop.time ? "" : undefined}>
         <TimeIcon time={stop.time} />
         {stop.time ?? "Anytime"}
       </span>

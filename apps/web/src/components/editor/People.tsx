@@ -55,7 +55,7 @@ function PeerLayer({ peers }: { peers: Peer[] }) {
     const edits = new MutationObserver(place);
     if (root) {
       resize.observe(root);
-      edits.observe(root, { childList: true, subtree: true });
+      edits.observe(root, { childList: true, subtree: true, attributeFilter: ["data-zoom"] });
     }
     window.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);

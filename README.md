@@ -4,7 +4,9 @@ Plan a trip with Travelbot, start with blank days or import JSON. Send the trip 
 
 Try the four-day Kyoto itinerary at `/example`. Edits to the example stay in the browser until **Save a copy** creates a new trip. Saved trips autosave. Anyone with the link can read the conversation, edit the trip and approve or discard suggestions. Share the link only with your group.
 
-The workspace shows up to four days side by side. Drag a stop to reorder it or move it to another day. On a phone, swipe between days or drag a handle onto a day tab. With the keyboard, focus the handle, press Space, move with the arrow keys and press Enter. Escape cancels. The app saves the final position and keeps the stop’s time and notes.
+The board opens with up to four days side by side. Choose **Fit all** to see the whole trip. Select a day heading to zoom in on it, or click the percentage to reset to 100%. Pinch, use the + and − controls or scroll with Ctrl or ⌘ held down to zoom. Drag the background or hold Space and drag to pan. Your view stays local to the tab.
+
+Drag a stop to reorder it or move it to another day. On a phone, swipe between days or drag a handle onto a day tab. With the keyboard, focus the handle, press Space, move with the arrow keys and press Enter. Escape cancels. The app saves the final position and keeps the stop’s time and notes.
 
 The trip has one panoramic cover. Older documents use their first saved day photo until a trip cover is chosen. Their original day photos stay in the document for compatibility. **Change cover** offers a [gallery](apps/web/PHOTOS.md), an upload, a reset and a way to remove the photo. The browser crops and compresses each upload before saving a small JPEG or WebP in the trip document. Each cover is limited to 95,000 characters and the whole request to 1,000,000 bytes. Gallery choices use a short ID.
 

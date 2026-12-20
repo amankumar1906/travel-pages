@@ -53,8 +53,10 @@ export function DaySection({
       <DayStops value={day.stops}>
         <section aria-labelledby={headingId}>
           <header className={styles.dayHeader}>
+            <button type="button" data-focus-day={index} aria-label={"Zoom to Day " + (index + 1)}
+              className={styles.focusDay} title={"Zoom to Day " + (index + 1)} />
             <h2 id={headingId} className={styles.dayHeading}>
-              <span className={styles.dayNumber}>Day {index + 1}</span>
+              <span className={styles.dayNumber}><span>Day </span>{index + 1}</span>
               <time className={styles.dayTitle} dateTime={day.date}>
                 {dayLabel}
               </time>
