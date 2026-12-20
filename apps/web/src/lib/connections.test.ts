@@ -18,7 +18,7 @@ describe("optional connections in review", () => {
     const before = toTrip(doc);
     const result = connections(doc, emptyThread());
     expect(result).toMatchObject([
-      { day: 0, kind: "overnight", transfer: true, text: "How will you get from Paris to Rome?" },
+      { day: 0, kind: "overnight", text: "How will you get from Paris to Rome?" },
       { day: 0, kind: "travel", stop: 1 },
     ]);
     expect(toTrip(doc)).toEqual(before);
@@ -40,7 +40,7 @@ describe("overnight context", () => {
     ["Via Veneto, Rome, Italy", "Santa Lucia, Venice, Italy", "Rome", "Venice"],
   ])("retains a city change when %s and %s share a country", (a, b, from, to) => {
     expect(connections(trip(a, b), emptyThread())[0]).toMatchObject({
-      kind: "overnight", transfer: true, text: `How will you get from ${from} to ${to}?`,
+      kind: "overnight", text: `How will you get from ${from} to ${to}?`,
     });
   });
 
@@ -50,12 +50,29 @@ describe("overnight context", () => {
     ["Pontocho, Kyoto, Japan", "Gion, Kyoto, Japan"],
     ["Taito Ward, Japan", "Minato Ward, Japan"],
     ["Tokyo, Japan", "Tokyo, JAPAN"],
+    ["317 S Broadway, Downtown Los Angeles", "Japanese Village Plaza, Los Angeles"],
     ["12 Rue de Rivoli", "8 Rue des Rosiers"],
     ["Paris", "Paris, France"],
     ["Gion, Kyoto", "Kyoto, Japan"],
     ["Kyōto", "Kyoto"],
   ])("does not infer a city transfer from %s and %s", (a, b) => {
-    expect(connections(trip(a, b), emptyThread())[0]).toMatchObject({ kind: "overnight", transfer: false });
+    expect(connections(trip(a, b), emptyThread())).toMatchObject([{ kind: "travel" }]);
+  });
+
+  it("keeps a local stay optional when adjacent pins have different city labels", () => {
+    const doc = trip("Santa Monica, USA", "Los Angeles, USA");
+    doc.days[0].stops[1].pin = { lon: -118.495, lat: 34.01, source: "auto" };
+    doc.days[1].stops[0].pin = { lon: -118.247, lat: 34.05, source: "auto" };
+    expect(connections(doc, emptyThread())).toMatchObject([{ kind: "travel" }]);
+  });
+
+  it("surfaces a long transfer even when state abbreviations obscure city names", () => {
+    const doc = trip("100 Main St, Los Angeles, CA 90012, USA", "San Diego, CA");
+    doc.days[0].stops[1].pin = { lon: -118.247, lat: 34.05, source: "auto" };
+    doc.days[1].stops[0].pin = { lon: -117.161, lat: 32.716, source: "auto" };
+    expect(connections(doc, emptyThread())[0]).toMatchObject({
+      kind: "overnight", text: "How will you get from Los Angeles to San Diego?",
+    });
   });
 
   it.each(["Overnight train", "Sleeper bus to Rome", "Red-eye flight", "Check in at the hotel"])(

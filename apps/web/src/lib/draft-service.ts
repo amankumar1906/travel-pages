@@ -62,8 +62,10 @@ const activity = z.strictObject({
 });
 const dayOutput = z.strictObject({ date: z.string(), reason: z.string(), activities: z.array(activity) });
 const plannedDay = dayOutput.extend({ activities: z.array(activity.extend(planningFields)) });
-const checks = `Estimate a positive visitMinutes for each stop excluding travel. Mark fixed=true for time-specific commitments and required=true for explicit must-sees. Other sights have both false.
-Copy each commitment for the requested date exactly once using the exact name, time when specified and duration when specified. Keep booked travel and meals. Use specific venue names and addresses with city for map matching. Prefer a landmark over vague walks or unnamed cafes. Do not claim to have verified routes.`;
+const checks = `Estimate a positive visitMinutes for each stop excluding travel. Mark fixed=true for time-specific commitments and required=true for explicit traveler must-sees. Other sights have both false. A suggestion in a day heading is not a commitment.
+Copy each commitment for the requested date exactly once using the exact name, time when specified and duration when specified. Keep booked travel and meals. Do not add an unconfirmed hotel, generic meal, arrival or check-in as a stop.
+Every stop must be a real, individually mappable venue. Use its official public name, without an activity prefix. Put what to do in notes. For streets, beaches, walks or districts, choose a specific named starting point or entrance. Use the actual postal city, including the state for US addresses. Omit neighborhood text from street addresses. Include a building number only if known. Prefer a well-known nearby venue if uncertain. Do not claim to have verified routes.
+For a full sightseeing day aim for four varied stops in one area, paced from morning into late afternoon or evening. Leave time for meals, prefer a specific local food stop, and vary days. Respect requests for fewer stops, long visits and partial days. Avoid revisiting the same place under another name. Keep notes self-contained for that stop in case the order changes.`;
 
 const scheduling = `Create exactly one day object for each requested date IN ORDER. Copy each date exactly. Only generate the requested dates.
 The complete outline and previous days' stops are context. Respect fixed commitments, exclusions, arrival and departure times, accessibility, budget and pace. Stay in the right city, avoid repeating sights, group nearby places, and leave realistic travel and rest time.
@@ -178,12 +180,12 @@ export async function streamDraft({ plan, from, previous }: DraftInput, signal: 
         if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
       };
       try {
-        const verifier = verify ? createVerifier(active) : null;
         await readBatch(body, requested, from, send, active, async (raw, date, index) => {
-          if (verifier) {
+          if (verify) {
             const day = plannedDay.parse(raw);
             if (day.date !== date) throw new PlanningError(interrupted);
-            return checkedDay(day, index, plan, verifier, active, deadline, send);
+            // A difficult day must not consume the next day's map budget.
+            return checkedDay(day, index, plan, createVerifier(active), active, deadline, send);
           }
           const day = normalize(raw, date, index);
           if (withPins) await locateDay(day, active);

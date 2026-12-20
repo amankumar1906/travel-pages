@@ -139,6 +139,11 @@ export async function* draftBatch(input: DraftInput, signal: AbortSignal,
           onProgress?.(event);
           continue;
         }
+        // Never checkpoint a partial verified day, even across a rolling
+        // server upgrade. Pre-verification drafts have no checks field.
+        if (event.checks && event.activities.some(stop => !stop.pin)) {
+          throw new Error("Day " + (next + 1) + " is missing a map pin. Resume to retry this day.");
+        }
         next++;
         yield event;
       }

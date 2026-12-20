@@ -75,18 +75,20 @@ it("streams real progress before one corrected day, preserving the confirmed tim
 
 it("only edits an unresolved address after a second precise match, then measures the connected journey", async () => {
   maps.mockResolvedValueOnce({ lon: 1, lat: 51.56 }).mockResolvedValueOnce(null);
-  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null }] }));
+  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null,
+    backup: { name: "Other gallery", address: "Soho, London" } }] }));
   const result = await check();
   expect(result.activities[1]).toMatchObject({ name: "Museum", pin: { source: "auto" },
     address: "Greek Street, London", time: "14:10", travel: { source: "route" } });
   expect(events.map(e => e.type === "progress" && e.stage)).toEqual(["checking", "repairing", "rechecking"]);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(maps).toHaveBeenCalledTimes(3);
   expect(fetchMock.mock.calls[0][1]?.body).not.toContain("51.56");
 });
 
 it("checks repairs against the original time window and keeps the route when a conflict surfaces", async () => {
   maps.mockResolvedValueOnce({ lon: 1, lat: 51.56 }).mockResolvedValueOnce(null);
-  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null }] }));
+  fetchMock.mockResolvedValueOnce(reply({ changes: [{ index: 1, address: "Greek Street, London", replacement: null, backup: null }] }));
   route.mockResolvedValueOnce({ source: "route", mode: "walk", minutes: 95 });
   const result = await check();
   // 13:15 would first shift to 13:40. A second 90-minute allowance would
@@ -103,18 +105,15 @@ it.each([
   { index: 1, replacement: null, address: "Invented", pin: { lat: 12, lon: 20 } },
 ])("discards a failed or out-of-scope repair without a retry loop (%#)", async patch => {
   maps.mockResolvedValue(null);
-  fetchMock.mockResolvedValueOnce(reply({ changes: [patch] }));
-  const result = await check();
-  expect(result.activities.map(s => s.name)).toEqual(["Lunch", "Museum"]);
-  expect(result.activities[1].address).toBe(museum.address);
-  expect(result.activities[1].travel?.source).toBe("estimate");
-  expect(result.reason).toContain("map pins");
+  fetchMock.mockResolvedValueOnce(reply({ changes: [{ ...patch, backup: null }] }));
+  await expect(check()).rejects.toThrow(/Day 1 paused.*Lunch/);
+  expect(events.every(e => e.type === "progress")).toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it("only replaces an optional visit if its new route is measured and resolves the conflict", async () => {
   route.mockResolvedValueOnce({ source: "route", mode: "walk", minutes: 250 });
-  const changes = [{ index: 1, replacement: "Near gallery", address: "Soho Square, London" }];
+  const changes = [{ index: 1, replacement: "Near gallery", address: "Soho Square, London", backup: null }];
   maps.mockResolvedValueOnce({ lon: 1, lat: 51 }).mockResolvedValueOnce({ lon: 4, lat: 51 });
   fetchMock.mockResolvedValueOnce(reply({ changes }));
   const result = await check();
@@ -133,15 +132,74 @@ it("surfaces an impossible booking without moving it, and refuses to drop a comm
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("retains a usable day if Azure is down or there is no repair time left", async () => {
+it("pauses before emitting an unpinned day when Azure is down or the repair budget runs out", async () => {
   maps.mockResolvedValue(null);
   fetchMock.mockRejectedValueOnce(new Error("service down"));
   for (const remaining of [30000, 500]) {
-    const result = await check(raw, signal, remaining);
-    expect(result.activities).toHaveLength(2);
-    expect(result.activities[1].travel?.source).toBe("estimate");
+    await expect(check(raw, signal, remaining)).rejects.toThrow(/confirm the map pin/);
+    expect(events.every(event => event.type === "progress")).toBe(true);
   }
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+const backup = { name: "Neighbouring gallery", address: "Greek Street, London" };
+function withMiss(lon: number) {
+  maps.mockImplementation(async ({ name }) => name === "Lunch" ? { lat: 51.55, lon: 1.25 } :
+    name === backup.name ? { lat: 51.55, lon } : null);
+  fetchMock.mockResolvedValueOnce(reply({ changes: [
+    { index: 1, address: "Soho Square, London", replacement: null, backup },
+  ] }));
+}
+
+it("uses a mapped nearby optional visit only after the address still misses and the walk fits", async () => {
+  withMiss(1.26);
+  const result = await check();
+  expect(result.activities[1]).toMatchObject({ ...backup, pin: { source: "auto" }, travel: { source: "route" } });
+  expect(result.activities[1].notes).toBeUndefined();
+  expect(result.reason).toContain("nearby alternative");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { fixed: true, required: false, lon: 1.26 },
+  { fixed: false, required: true, lon: 1.26 },
+  { fixed: false, required: false, lon: 1.25 },
+  { fixed: false, required: false, lon: -118.3 },
+])("rejects a backup for a protected visit or a duplicate or distant pin (%#)", async ({ fixed, required, lon }) => {
+  withMiss(lon);
+  await expect(check({ ...raw, activities: [activity, { ...museum, fixed, required }] })).rejects.toThrow(/Museum/);
+});
+
+it("never uses the old stop’s travel time to approve an unmeasurable replacement", async () => {
+  withMiss(1.26);
+  route.mockResolvedValue(null);
+  await expect(check()).rejects.toThrow(/Museum/);
+});
+
+const walkDay = { ...raw, activities: [activity, museum, { ...museum, name: "Garden", time: "16:00" }] };
+function optionalMiss() {
+  maps.mockImplementation(async ({ name }) => name === "Museum" ? null : { lat: 51.55, lon: name === "Lunch" ? 1 : 1.02 });
+  fetchMock.mockResolvedValueOnce(reply({ changes: [] }));
+}
+
+it("leaves an unresolved optional stop open only after checking the new direct walk", async () => {
+  optionalMiss();
+  const day = await check(walkDay);
+  expect(day.activities.map(s => s.name)).toEqual(["Lunch", "Garden"]);
+  expect(day.activities.every(s => s.pin)).toBe(true);
+  expect(day.activities[1].travel).toMatchObject({ minutes: 40, source: "route" });
+  expect(day.checks?.adjusted).toBe(1);
+  expect(day.reason).toContain("couldn’t locate Museum");
+  expect(route).toHaveBeenCalledTimes(1);
+});
+
+it("keeps confirmed destinations and refuses to create new unmeasured connections", async () => {
+  optionalMiss();
+  await expect(check({ ...raw, activities: [activity, { ...museum, required: true }, walkDay.activities[2]] }))
+    .rejects.toThrow(/Museum/);
+  optionalMiss();
+  route.mockResolvedValue(null);
+  await expect(check(walkDay)).rejects.toThrow(/Museum/);
 });
 
 it("never finishes a day cancelled inside a repair", async () => {

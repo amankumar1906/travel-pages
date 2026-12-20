@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
+import { compareDetour, mapWaypoint, routeTravel, tripWeather, usLocation } from "./azure-maps";
 
 const from = { name: "Station", address: "Porto", notes: "Private booking number" };
 const to = { name: "Museum", address: "12 Main Street, Porto" };
@@ -35,6 +35,46 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   mock.mockReset();
+});
+
+describe("precise US waypoint lookups", () => {
+  const hall = { name: "Walt Disney Concert Hall", address: "111 S Grand Ave, Los Angeles, CA 90012, USA" };
+  const expected = usLocation(hall.address.split(", "));
+  const poi = {
+    poi: { name: hall.name },
+    address: { municipality: "Los Angeles", countrySubdivision: "California", country: "United States",
+      postalCode: "90012-3012", streetNumber: "111", streetName: "South Grand Avenue" },
+    position: { lat: 34.055, lon: -118.25 },
+  };
+  function lookup(results: unknown[]) {
+    mock.mockResolvedValueOnce(Response.json({ features: [] }))
+      .mockResolvedValueOnce(Response.json({ features: [] }))
+      .mockResolvedValueOnce(Response.json({ results }));
+    return mapWaypoint(hall, false, signal, undefined, expected);
+  }
+
+  it("keeps the city when the state, ZIP and country follow, verifying an exact POI fallback", async () => {
+    expect(await lookup([poi])).toMatchObject({ point: [-118.25, 34.055], cityOnly: false });
+    expect(mock.mock.calls).toHaveLength(3);
+    expect(new URL(String(mock.mock.calls[2][0])).searchParams.get("query"))
+      .toBe("Walt Disney Concert Hall, Los Angeles, CA 90012");
+  });
+
+  it.each([
+    { postalCode: "90731" }, { countrySubdivision: "TX" }, { country: "Mexico" },
+    { streetNumber: "113" }, { streetName: "N Grand Ave" }, { municipality: "Glendale" },
+  ])("never relaxes geographic constraints on a POI retry (%#)", async fields => {
+    expect(await lookup([{ ...poi, address: { ...poi.address, ...fields } }])).toBeNull();
+  });
+
+  it("keeps competing results unresolved even if their listed addresses agree", async () => {
+    expect(await lookup([poi, { ...poi, position: { lat: 34.09, lon: -118.1 } }])).toBeNull();
+  });
+
+  it("does not treat foreign places or a bare city as a US state suffix", () => {
+    expect(usLocation(["Old Tbilisi", "Tbilisi", "Georgia"])).toBeUndefined();
+    expect(usLocation(["Manhattan", "New York"])).toBeUndefined();
+  });
 });
 
 describe("Azure Maps travel", () => {

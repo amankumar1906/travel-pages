@@ -6,6 +6,7 @@ import { km, pinPoint, type Point } from "./play-trip";
 
 type Place = { name: string; address?: string; pin?: Pin };
 type Forecast = { day: number; location: string; forecast: string };
+export type USLocation = { city: string; state?: string; zip?: string; street?: string; district?: string };
 
 // Only the server calls Maps. Keep the key out of URLs, logs and shared caches.
 async function request(
@@ -44,6 +45,8 @@ const geocodes = z.object({
       matchCodes: z.array(z.string()).optional(),
       address: z.object({
         locality: z.string().optional(),
+        addressLine: z.string().optional(),
+        adminDistricts: z.array(z.object({ shortName: z.string().optional() })).optional(),
         postalCode: z.string().optional(),
         formattedAddress: z.string().optional(),
         countryRegion: z.object({ name: z.string().optional() }).optional(),
@@ -63,7 +66,83 @@ function queryFor(place: Place) {
 const area = /^(PopulatedPlace|Municipality|Neighborhood|AdminDivision|Postcode|PostalCode|Road|Street|City|Country|Continent|Region|Ocean|Sea)/i;
 type Lookup = "general" | "landmark" | "intercity";
 
-async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general") {
+const states: Record<string, string> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
+  DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois",
+  IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+  MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana",
+  NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York",
+  NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+  RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+};
+
+function stateCode(value: string) {
+  const key = value.trim().toUpperCase();
+  return Object.keys(states).find(code => code === key || states[code].toUpperCase() === key);
+}
+
+// Generated US addresses often include a neighborhood between street and
+// city. Keep the original display address, but use the city for map queries.
+export function usLocation(parts: string[]): USLocation | undefined {
+  if (parts.length < 2) return;
+  const tail = [...parts];
+  const country = /^(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)$/i.test(tail.at(-1)!);
+  if (country) tail.pop();
+  const region = tail.at(-1)!;
+  const zip = /\s+(\d{5})(?:-\d{4})?$/.exec(region);
+  const key = region.slice(0, zip?.index).toUpperCase();
+  // A bare New York or Washington is also a city. Georgia can be a country.
+  const ambiguous = !country && !zip && ["NEW YORK", "WASHINGTON", "GEORGIA"].includes(key);
+  const state = tail.length > 1 && !ambiguous ? stateCode(key) : undefined;
+  if (state) tail.pop();
+  const district = tail.at(-1)!;
+  const city = district.replace(/^Downtown\s+/i, "");
+  const first = parts[0];
+  const crossing = /\b(?:St(?:reet)?|Ave(?:nue)?|Blvd|Boulevard|Rd|Road|Dr(?:ive)?)\.?\s+(?:&|and)\s+/i.test(first);
+  const numbered = /^\d+[a-z]?\s+/i.test(first);
+  if (!country && !state && !crossing && !(numbered && district !== city)) return;
+  if (!city || /\d/.test(city)) return;
+  return { city, state, zip: zip?.[1], street: numbered || crossing ? first : undefined,
+    district: district !== city ? district : undefined };
+}
+
+// A high confidence US address can refer to the street itself, or to another
+// building. Require the requested number and street, or both crossing roads.
+function streetKey(line: string) {
+  const words: Record<string, string> = {
+    north: "n", south: "s", east: "e", west: "w", boulevard: "blvd", street: "st", avenue: "ave",
+    road: "rd", drive: "dr", lane: "ln", place: "pl", parkway: "pkwy", highway: "hwy",
+  };
+  return line.split(/\s+(?:&|and|at)\s+/i).map(part =>
+    normalized(part).split(" ").map(word => words[word] ?? word).join(" ")).sort().join(" & ");
+}
+
+export function matchesUSLocation(expected: USLocation, address: {
+  locality?: string; postalCode?: string; formattedAddress?: string; addressLine?: string;
+  adminDistricts?: { shortName?: string }[]; countryRegion?: { name?: string };
+}) {
+  const country = address.countryRegion?.name;
+  if (country && !/^(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)$/i.test(country)) return false;
+  const state = address.adminDistricts?.[0]?.shortName;
+  if (expected.state && state && stateCode(state) !== expected.state) return false;
+  if (expected.state && !state && !expected.zip) {
+    const parts = address.formattedAddress?.split(",").slice(1) ?? [];
+    if (!parts.some(part => stateCode(part.replace(/\s+\d{5}(?:-\d{4})?$/, "")) === expected.state)) return false;
+  }
+  if (expected.zip && address.postalCode?.split("-")[0] !== expected.zip) return false;
+  const city = normalized(address.locality ?? "").replace(/^downtown /, "");
+  // A US postal city can differ from the municipality governing it. Only
+  // trust the postal label with an exact street match and state or ZIP.
+  const postal = address.formattedAddress?.split(",")[1];
+  const postalMatch = expected.street && (expected.state || expected.zip) && postal &&
+    normalized(postal) === normalized(expected.city);
+  if (city !== normalized(expected.city) && !postalMatch) return false;
+  const line = address.addressLine || address.formattedAddress?.split(",")[0];
+  return !expected.street || (!!line && streetKey(line) === streetKey(expected.street));
+}
+
+async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general", expected?: USLocation) {
   if (!query) return null;
   // Azure can mark the same street in a different borough as High/Good.
   // Standardize directional numbered streets and verify any explicit US ZIP.
@@ -95,6 +174,7 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
   const { address, type, matchCodes } = best.properties;
   if (matchCodes?.some(code => code !== "Good")) return null;
   if (zip && address?.postalCode?.split("-")[0] !== zip) return null;
+  if (expected && (!address || !matchesUSLocation(expected, address) || (type === "Address" && !expected.street))) return null;
   const [lon, lat] = best.geometry.coordinates;
   // Separate entrances to one landmark can have slightly different coordinates.
   // Reject distinct high-confidence matches, even if a provider picks one first.
@@ -133,7 +213,11 @@ async function waypoint(place: Place, signal: AbortSignal): Promise<Point | null
 const places = z.object({
   results: z.array(z.object({
     poi: z.object({ name: z.string() }),
-    address: z.object({ municipality: z.string().optional(), country: z.string().optional() }),
+    address: z.object({
+      municipality: z.string().optional(), country: z.string().optional(), postalCode: z.string().optional(),
+      freeformAddress: z.string().optional(), countrySubdivision: z.string().optional(),
+      streetNumber: z.string().optional(), streetName: z.string().optional(),
+    }),
     position: z.object({ lat: latitude, lon: longitude }),
   })),
 });
@@ -144,15 +228,22 @@ function normalized(s: string) {
 
 // Search can resolve named businesses that geocoding doesn't know. It also
 // returns fuzzy guesses worldwide, so require a name *and* municipality match.
-async function findPoi(name: string, context: string, signal: AbortSignal) {
+async function findPoi(name: string, context: string, signal: AbortSignal, expected?: USLocation) {
   const result = places.safeParse(await request("search/poi/json", {
     "api-version": "1.0", query: name + ", " + context, limit: "5",
   }, signal));
   if (!result.success || signal.aborted) return null;
   const cities = context.split(",").map(normalized);
   const exact = normalized(name);
-  const [hit, ...other] = result.data.results.filter(r =>
-    r.address.municipality && cities.includes(normalized(r.address.municipality)) && normalized(r.poi.name) === exact);
+  const [hit, ...other] = result.data.results.filter(({ address, poi }) => {
+    if (!address.municipality || normalized(poi.name) !== exact) return false;
+    if (!expected) return cities.includes(normalized(address.municipality));
+    return matchesUSLocation(expected, {
+      locality: address.municipality, postalCode: address.postalCode, formattedAddress: address.freeformAddress,
+      countryRegion: { name: address.country }, adminDistricts: [{ shortName: address.countrySubdivision }],
+      addressLine: address.streetNumber && address.streetName ? address.streetNumber + " " + address.streetName : undefined,
+    });
+  });
   if (!hit) return null;
   const { lon, lat } = hit.position;
   if (other.some(r => Math.hypot(lon - r.position.lon, lat - r.position.lat) > .004)) return null;
@@ -162,21 +253,28 @@ async function findPoi(name: string, context: string, signal: AbortSignal) {
 
 /** Prefer a numbered address, then the landmark with city context. A street
  * without a number can be kilometres long. Never route to a city centre. */
-export async function mapWaypoint(place: Place, allowCity: boolean, signal: AbortSignal, hint?: string) {
+export async function mapWaypoint(place: Place, allowCity: boolean, signal: AbortSignal, hint?: string, expected?: USLocation) {
   if (place.pin) return { point: pinPoint(place.pin), city: undefined, cityOnly: false };
   const { name, address = "" } = place;
   const parts = address.split(",").map(s => s.trim());
-  const context = parts.slice(-2).join(", ") || hint || "";
+  const context = expected
+    ? [expected.city, [expected.state, expected.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
+    : parts.slice(-2).join(", ") || hint || "";
   const named = [name, context].filter(Boolean).join(", ");
   const queries = /\d/.test(parts[0]) ? [address, named] : [named, address];
+  if (expected?.street) {
+    queries[0] = expected.street + ", " + context;
+    queries[1] = expected.district ? expected.street + ", " + expected.district : address;
+    if (queries[0] === queries[1]) queries[1] = named;
+  }
   for (const query of new Set(queries)) {
     if (!query || signal.aborted) continue;
-    const match = await geocode(query, signal, allowCity ? "intercity" : "landmark");
+    const match = await geocode(query, signal, allowCity ? "intercity" : "landmark", expected);
     if (match) return {
       point: [match.lon, match.lat] as Point, city: match.city, cityOnly: match.type === "PopulatedPlace",
     };
   }
-  return context && !signal.aborted ? findPoi(name, context, signal) : null;
+  return context && !signal.aborted ? findPoi(name, context, signal, expected) : null;
 }
 
 type RoutePoints = [Point, Point] | [Point, Point, Point];

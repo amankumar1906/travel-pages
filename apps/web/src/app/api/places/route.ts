@@ -1,11 +1,19 @@
 import { LIMITS } from "@itinerary/schema";
 import { z } from "zod";
 import { searchPlaces } from "@/lib/place-search";
+import { createVerifier } from "@/lib/itinerary-verifier";
+import { MAX_PIN_LOOKUPS } from "@/lib/places";
 
 const input = z.strictObject({
   query: z.string().trim().min(2).max(LIMITS.address).regex(/[\p{L}\p{N}]/u),
   context: z.string().trim().max(LIMITS.address).optional(),
   near: z.strictObject({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(),
+});
+const batch = z.strictObject({
+  places: z.array(z.strictObject({
+    name: z.string().max(LIMITS.name).trim().min(1),
+    address: z.string().max(LIMITS.address).trim().optional(),
+  })).min(1).max(MAX_PIN_LOOKUPS),
 });
 const headers = { "Cache-Control": "no-store" };
 const fail = (error: string, status: number) => Response.json({ error }, { status, headers });
@@ -14,7 +22,7 @@ const fail = (error: string, status: number) => Response.json({ error }, { statu
 // even if a caller varies the IP header, as well as limiting each client.
 const clients = new Map<string, number>();
 let minute = -1, total = 0, hourly = 0;
-function admit(request: Request) {
+function admit(request: Request, cost: number) {
   const now = Math.floor(Date.now() / 60_000);
   if (minute !== now) {
     if (Math.floor(now / 60) !== Math.floor(minute / 60)) hourly = 0;
@@ -24,14 +32,14 @@ function admit(request: Request) {
   }
   const client = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
   const count = clients.get(client) ?? 0;
-  if (count >= 60 || total >= 180 || hourly >= 2_000) return false;
-  clients.set(client, count + 1);
-  total++;
-  hourly++;
+  if (count + cost > 60 || total + cost > 180 || hourly + cost > 2_000) return false;
+  clients.set(client, count + cost);
+  total += cost;
+  hourly += cost;
   return true;
 }
 
-const maxBytes = 4096;
+const maxBytes = 24_576;
 async function readBody(request: Request) {
   if (Number(request.headers.get("content-length")) > maxBytes) return null;
   const reader = request.body?.getReader();
@@ -48,7 +56,7 @@ async function readBody(request: Request) {
     bytes.set(value, used);
     used += value.length;
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used)));
+  return { body: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used))), used };
 }
 
 export async function POST(request: Request) {
@@ -60,10 +68,20 @@ export async function POST(request: Request) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return fail("Send JSON.", 415);
   }
-  const data = input.safeParse(await readBody(request).catch(() => null));
+  const payload = await readBody(request).catch(() => null);
+  const data = z.union([input, batch]).safeParse(payload?.body);
   if (!data.success) return fail("Enter a place or address.", 400);
-  if (!admit(request)) return fail("Too many searches. Try again in a minute.", 429);
+  if (!("places" in data.data) && payload && payload.used > 4096) return fail("Enter a place or address.", 400);
+  // An exact match can make up to three calls. Charge the batch per item.
+  const cost = "places" in data.data ? data.data.places.length * 2 : 1;
+  if (!admit(request, cost)) return fail("Too many searches. Try again in a minute.", 429);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4_000)]);
+  if ("places" in data.data) {
+    const verifier = createVerifier(signal);
+    const pins = await Promise.all(data.data.places.map(place => verifier.locate(place))).catch(() => null);
+    return pins && !signal.aborted ? Response.json({ pins }, { headers }) :
+      fail("Place search is unavailable. You can still drop a pin.", 503);
+  }
   const result = await searchPlaces(data.data, signal);
   return result ? Response.json(result, { headers }) : fail("Place search is unavailable. You can still drop a pin.", 503);
 }

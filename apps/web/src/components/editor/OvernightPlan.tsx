@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BedDouble, ChevronDown, Moon, Pencil, Route, Trash2, X } from "lucide-react";
+import { BedDouble, ChevronDown, Moon, Pencil, Plus, Route, Trash2, X } from "lucide-react";
 import {
   countDays, formatDay, LIMITS, sameOvernight, TRAVEL_MODES, type Overnight, type TravelMode,
 } from "@itinerary/schema";
@@ -28,14 +28,15 @@ export function OvernightPlan({ days, index, highlight, onSave }: Props) {
         id={id} data-overnight="" data-planned={plan?.kind} data-changed={highlight === id || undefined}
         className={styles.row} type="button" aria-haspopup="dialog"
         aria-label={action + " after Day " + (index + 1) + (summary ? ", " + summary : "")}
+        title={plan ? undefined : "Optional · Add a stay or overnight travel"}
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true });
           setOpen(true);
         }}
       >
         <Moon size={16} aria-hidden="true" />
-        <span>{summary || action}</span>
-        {plan && <Pencil size={14} aria-hidden="true" />}
+        <span>{summary || "Add stay"}</span>
+        {plan ? <Pencil size={14} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
       </button>
       {open && <NightDialog days={days} index={index} onSave={onSave} onClose={() => setOpen(false)} />}
     </>
@@ -83,6 +84,9 @@ function NightDialog({ days, index, onSave, onClose }: Props & { onClose: () => 
   const name = useRef<HTMLInputElement>(null);
   const { overnight: plan, date } = days[index];
   const stay = plan?.kind === "stay" ? plan : undefined;
+  const previous = days[index - 1];
+  const lastStay = !plan && previous?.overnight?.kind === "stay" && countDays(previous.date, date) === 2
+    ? previous.overnight : undefined;
   const dates = checkouts(days, index);
   const [address, setAddress] = useState(stay?.address ?? "");
   const [pin, setPin] = useState(stay?.pin);
@@ -153,7 +157,17 @@ function NightDialog({ days, index, onSave, onClose }: Props & { onClose: () => 
 
         <fieldset className={styles.fields} hidden={kind !== "stay"} disabled={kind !== "stay"}>
           <div className="field">
-            <label className="label" htmlFor={uid + "-name"}>Place to stay</label>
+            <div className={styles.place}>
+              <label className="label" htmlFor={uid + "-name"}>Place to stay</label>
+              {lastStay && <button type="button" title={lastStay.name} onClick={() => {
+                // Reuse the place only. The trip there and back may be different.
+                name.current!.value = lastStay.name;
+                setAddress(lastStay.address ?? "");
+                setPin(lastStay.pin);
+                setError(false);
+                name.current!.focus();
+              }}>Same as last night</button>}
+            </div>
             <input ref={name} id={uid + "-name"} name="name" className="input" autoComplete="off"
               maxLength={LIMITS.name} defaultValue={stay?.name} required placeholder="Hotel, rental or host"
               aria-invalid={error || undefined} aria-describedby={error ? uid + "-error" : undefined}

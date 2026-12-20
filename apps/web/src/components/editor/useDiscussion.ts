@@ -6,6 +6,7 @@ import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
+import { findMissingPins, MAX_PIN_LOOKUPS } from "@/lib/places";
 import { connections, dismissConnection, type Connection } from "@/lib/connections";
 import { previewChange } from "@/lib/change-preview";
 import type { ChatStage } from "@/lib/chat";
@@ -33,7 +34,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
   const [attachment, setAttachment] = useState<Attachment>();
   const [draft, setDraft] = useState("");
   const [stream, setStream] = useState<{ question: string; answer: string; stage?: ChatStage } | null>(null);
-  const [task, setTask] = useState<"refresh" | "review" | "chat" | "save" | null>(null);
+  const [task, setTask] = useState<"refresh" | "review" | "chat" | "pins" | "save" | null>(null);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -199,6 +200,56 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     }
   }
 
+  async function addPins(targets: { day: number; index?: number }[]) {
+    if (locked || !targets.length || targets.length > MAX_PIN_LOOKUPS) return;
+    const places = [];
+    for (const { day, index } of targets) {
+      const item = index === undefined ? doc.days[day].overnight : doc.days[day].stops[index];
+      if (!item || !("name" in item) || item.pin) return;
+      places.push({ name: item.name, address: item.address });
+    }
+    const request = new AbortController();
+    controller.current = request;
+    setTask("pins");
+    setError("");
+    try {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
+      const pins = await findMissingPins(places, signal);
+      // A local edit, a new shared version or a closed drawer cancels this
+      // lookup. A concurrent change during save is guarded by the revision.
+      if (signal.aborted) return;
+      const days = doc.days.slice();
+      let added = 0;
+      for (const [i, pin] of pins.entries()) {
+        if (!pin) continue;
+        const { day, index } = targets[i];
+        const current = days[day];
+        if (index === undefined) {
+          if (current.overnight?.kind !== "stay") continue;
+          days[day] = { ...current, overnight: { ...current.overnight, pin } };
+        } else {
+          // Adding precision to the same place preserves its travel details.
+          const stops = current.stops.slice();
+          stops[index] = { ...stops[index], pin };
+          days[day] = { ...current, stops };
+        }
+        added++;
+      }
+      if (added) {
+        if (!await save(thread, { ...doc, days })) return;
+        setUndo({ before: doc, thread, review: added === 1 ? "Added 1 pin" : "Added " + added + " pins" });
+      }
+      return pins;
+    } catch (cause) {
+      if (!request.signal.aborted) {
+        if (cause instanceof DOMException && cause.name === "TimeoutError") setError("Map search timed out. Try fewer places.");
+        else report(cause);
+      }
+    } finally {
+      if (controller.current === request) cancel();
+    }
+  }
+
   async function send() {
     const question = draft.trim() || (attachment ? "Find a slot for this booking and propose adding it." : "");
     if (!question || locked) return;
@@ -287,7 +338,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     thread, panel, draft, stream, task, error, conflict, extras, findings, gaps, selected,
     canUndo: Boolean(undo && !undo.review), reviewUndo: undo?.review, locked, shared: Boolean(shared), ready,
     attachment, setAttachment, ask,
-    open, close, edited, review, send, discard, approve, revert, cancel, setDraft,
+    open, close, edited, review, addPins, send, discard, approve, revert, cancel, setDraft,
     unfocus: () => setPanel(current => current && { mode: current.mode }),
   };
 }

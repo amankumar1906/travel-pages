@@ -139,6 +139,37 @@ test("a named visitor highlights a card, saves a change and moves it to another 
   await expect(toggle(stop(day(peer, 2), "Coffee"))).toContainText("09:30");
 });
 
+test("switching tabs clears the pointer but keeps an open stop marked until the editor closes", async ({ page, peer }) => {
+  const marker = peer.locator('[data-peer-editing="stop-0-0"]');
+  const cursor = peer.locator("[data-peer-cursor]");
+  const edit = await editStop(coffee(page));
+  await edit.getByLabel(/^Time/).fill("09:30");
+  await expect(marker).toBeVisible();
+
+  // Give the viewer a separate pointer. Its removal confirms that the
+  // visibility update reached the viewer before we check the badge.
+  await page.locator('[data-live="stop-0-1"]').dispatchEvent("pointermove", { pointerType: "mouse" });
+  await expect(cursor).toHaveCount(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(cursor).toHaveCount(0);
+  await expect(marker).toBeVisible();
+  await expect(toggle(coffee(peer))).toContainText("09:00");
+
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(edit.getByLabel(/^Time/)).toHaveValue("09:30");
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await expect(marker).toHaveCount(0);
+  await expect(toggle(coffee(peer))).toContainText("09:00");
+});
+
 test("reconnecting fetches the edit missed while the socket was down", async ({ page, peer }) => {
   // Only interrupt the peer's socket. The browser stays online, so any HTTP
   // polling or speculative refetch before reconnection would still be visible.

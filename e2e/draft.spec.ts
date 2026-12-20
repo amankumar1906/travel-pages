@@ -201,14 +201,17 @@ test("verified drafts keep commitments and measured routes through a restart and
     travel: { mode: "walk", minutes: 9, km: 0.6, source: "route" },
   };
   const first = { ...days[0], checks, activities: [days[0].activities[0], museum] };
-  const rest = days.slice(1).map(day => ({ ...day, checks: { adjusted: 0, conflicts: 0, savedMinutes: 0 } }));
+  const rest = days.slice(1).map((day, i) => ({ ...day, checks: { adjusted: 0, conflicts: 0, savedMinutes: 0 },
+    activities: day.activities.map(s => ({ ...s, pin: { lat: 38.71, lon: -9.14 - i / 100, source: "auto" } })),
+  }));
   const stages = [
     ["checking", "Checking places and routes"], ["repairing", "Adjusting stops"], ["rechecking", "Checking changes"],
   ];
   const progress = stages.map(([stage]) => ({ type: "progress", index: 0, stage }));
   const { drafts, creates } = await start(page, (route, from) => {
     expect(route.request().headers()["x-verify-draft"]).toBe("1");
-    return from === 0 ? stream(route, ...progress, first, interrupted) : stream(route, ...rest, done);
+    // The second day claims verification but has no pin. Don't persist it.
+    return from === 0 ? stream(route, ...progress, first, { ...days[1], checks }, done) : stream(route, ...rest, done);
   }, {
     brief,
     beforeBuild: async dialog => {
@@ -243,7 +246,9 @@ test("verified drafts keep commitments and measured routes through a restart and
   }
   const resume = page.getByRole("button", { name: "Resume planning" });
   await expect(resume).toBeEnabled();
+  await expect(page.getByText(/Day 2 is missing a map pin/)).toBeVisible();
   const paused = await stored(page);
+  expect(paused.trip.days[1].activities).toEqual([]);
   expect(paused.thread.planning).toMatchObject({ nextDay: 1, commitments, checks });
   expect(paused.trip.days[0].activities[1]).toEqual(museum);
   await page.reload();
@@ -263,7 +268,7 @@ test("verified drafts keep commitments and measured routes through a restart and
   const bot = page.getByRole("dialog", { name: "Travelbot" });
   const summary = bot.locator("p").filter({ hasText: /^Trip checked/ });
   await expect(summary).toBeVisible();
-  await expect(summary).toContainText("2 of 5 places mapped · 1 of 1 routes measured · 1 day adjusted · 25 min saved");
+  await expect(summary).toContainText("5 of 5 places mapped · 1 of 1 routes measured · 1 day adjusted · 25 min saved");
   const details = bot.locator("details").filter({ hasText: "Day-by-day checks" });
   await expect(details.getByText(days[0].reason)).toBeHidden();
   await details.locator("summary").click();

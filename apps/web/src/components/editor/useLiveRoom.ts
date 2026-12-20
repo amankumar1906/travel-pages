@@ -205,7 +205,7 @@ class Room {
       flush ??= setTimeout(() => { flush = undefined; this.presence(); }, 80);
     };
     const pointer = (event: PointerEvent) => {
-      if (!this.state.peers.length || event.pointerType === "touch") return;
+      if (document.hidden || !this.state.peers.length || event.pointerType === "touch") return;
       const element = event.target instanceof Element && event.target.closest<HTMLElement>("[data-live]");
       if (!element) {
         if (this.cursor) { this.cursor = null; schedule(); }
@@ -226,8 +226,10 @@ class Room {
       const editor = document.querySelector("dialog[open][data-editing]");
       const lifted = document.querySelector("[data-lifted][data-live]");
       const blocked = !!(title || editor || lifted || document.querySelector("dialog[open][data-form]"));
-      const editing = document.hidden ? null : title ? "title" :
-        editor?.getAttribute("data-editing") ?? lifted?.getAttribute("data-live") ?? null;
+      // Switching tabs leaves the dialog and its unsaved draft open. Only
+      // transient interactions such as typing a title or dragging end on hide.
+      const editing = editor?.getAttribute("data-editing") ??
+        (document.hidden ? null : title ? "title" : lifted?.getAttribute("data-live") ?? null);
       if (this.blocked !== blocked) {
         this.blocked = blocked;
         this.listeners.forEach(fn => fn());
@@ -240,7 +242,7 @@ class Room {
     };
     const input = (event: globalThis.Event) => {
       const field = event.target;
-      if (field instanceof HTMLTextAreaElement && field.dataset.live === "title") {
+      if (!document.hidden && field instanceof HTMLTextAreaElement && field.dataset.live === "title") {
         this.editing = "title";
         this.title = field.value.slice(0, 120);
         schedule();

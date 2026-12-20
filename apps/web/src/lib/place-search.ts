@@ -1,6 +1,6 @@
 import { LIMITS } from "@itinerary/schema";
 import { z } from "zod";
-import { mapWaypoint, requestMaps } from "./azure-maps";
+import { mapWaypoint, matchesUSLocation, requestMaps, usLocation, type USLocation } from "./azure-maps";
 import { kyotoPoint } from "./kyoto-routes";
 import type { PlacePoint, PlaceResult, PlaceResults } from "./places";
 
@@ -17,6 +17,7 @@ const geocode = z.object({
     address: z.object({
       formattedAddress: label,
       locality: z.string().optional(),
+      postalCode: z.string().optional(),
       adminDistricts: z.array(z.object({ shortName: z.string().optional() })).optional(),
       countryRegion: z.object({ name: z.string().optional() }).optional(),
     }),
@@ -142,7 +143,7 @@ export async function searchPlaces({ query, near, context }: Search, signal: Abo
 // Some landmark indexes recognize "Ueno Park, Tokyo" but miss the landmark
 // when a district intervenes. Retrying with less context requires both an
 // exact name and independent confirmation of the city in the returned address.
-async function cityLandmark(name: string, city: string, signal: AbortSignal): Promise<PlacePoint | null> {
+async function cityLandmark(name: string, city: string, signal: AbortSignal, expected?: USLocation): Promise<PlacePoint | null> {
   const response = collection.safeParse(await requestMaps("geocode", {
     "api-version": "2026-01-01", query: name + ", " + city, top: "5",
   }, signal));
@@ -155,6 +156,7 @@ async function cityLandmark(name: string, city: string, signal: AbortSignal): Pr
     if (p.confidence !== "High" || area.test(p.type) || p.type === "Address" ||
       p.matchCodes?.some(code => code !== "Good")) continue;
     if (normalize(p.address.formattedAddress.split(",")[0]) !== normalize(name)) continue;
+    if (expected && !matchesUSLocation(expected, p.address)) continue;
     const locality = normalize(p.address.locality ?? "");
     // Tokyo stations may identify the ward as their locality.
     const inWard = locality.endsWith(" ku") &&
@@ -178,13 +180,15 @@ export async function resolvePlace(
   const parts = address?.split(",").map(s => s.trim()).filter(Boolean) ?? [];
   const first = parts[0] ?? "";
   const numbered = /\d/.test(first) && !/\d[ -]?(?:ch[oō]me|丁目)$/i.test(first);
-  const place = numbered ? { name, address } : { name };
-  const match = await mapWaypoint(place, false, signal, numbered ? undefined : address);
+  const expected = usLocation(parts);
+  const street = numbered || !!expected?.street;
+  const place = street ? { name, address } : { name };
+  const match = await mapWaypoint(place, false, signal, street ? undefined : address, expected);
   if (signal.aborted) return null;
   if (match && !match.cityOnly) return { lon: match.point[0], lat: match.point[1] };
   // At most three lookups. Numbered addresses already use all three and
   // must never be relaxed to a city-only query.
-  const city = parts.at(-1);
-  if (numbered || parts.length < 2 || !city || !/^\p{L}[\p{L}\p{M} .'-]+$/u.test(city)) return null;
-  return cityLandmark(name, city, signal);
+  const city = expected?.city ?? parts.at(-1);
+  if (street || parts.length < 2 || !city || !/^\p{L}[\p{L}\p{M} .'-]+$/u.test(city)) return null;
+  return cityLandmark(name, city, signal, expected);
 }

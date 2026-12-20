@@ -139,6 +139,82 @@ describe("editor place search", () => {
 });
 
 describe("draft location matching", () => {
+  const la = (line: string, locality = "Los Angeles", zip = "90012") => ({
+    geometry: { type: "Point", coordinates: [-118.25, 34.05] },
+    properties: { type: "Address", confidence: "High", matchCodes: ["Good"], address: {
+      formattedAddress: line + ", Downtown Los Angeles, CA " + zip,
+      locality, postalCode: zip, adminDistricts: [{ shortName: "CA" }],
+    } },
+  });
+  const market = { name: "Grand Central Market", address: "317 S Broadway, Historic Core, Downtown Los Angeles" };
+  const laPoint = { lon: -118.25, lat: 34.05 };
+  const query = (index: number) => new URL(String(mock.mock.calls[index][0])).searchParams.get("query");
+
+  it("removes district labels from numbered US lookups, keeping the building and city", async () => {
+    mock.mockResolvedValueOnce(Response.json({ features: [la("317 S Broadway")] }));
+    expect(await resolvePlace(market, signal)).toEqual(laPoint);
+    expect(query(0)).toBe("317 S Broadway, Los Angeles");
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it("can disambiguate a downtown address without trusting medium confidence alternatives", async () => {
+    const ambiguous = la("111 S Grand Ave");
+    ambiguous.properties.confidence = "Medium";
+    mock.mockResolvedValueOnce(Response.json({ features: [ambiguous] }))
+      .mockResolvedValueOnce(Response.json({ features: [la("111 South Grand Avenue")] }));
+    expect(await resolvePlace({ name: "Walt Disney Concert Hall",
+      address: "111 S Grand Ave, Bunker Hill, Downtown Los Angeles" }, signal)).toEqual(laPoint);
+    expect(query(1)).toBe("111 S Grand Ave, Downtown Los Angeles");
+  });
+
+  it("confirms both streets and the city for an exact intersection", async () => {
+    mock.mockResolvedValueOnce(Response.json({ features: [la("Vine Street & Hollywood Boulevard")] }));
+    expect(await resolvePlace({ name: "Hollywood Walk of Fame at Hollywood and Vine",
+      address: "Hollywood Blvd & Vine St, Hollywood, Los Angeles" }, signal)).toEqual(laPoint);
+    expect(query(0)).toBe("Hollywood Blvd & Vine St, Los Angeles");
+  });
+
+  it("accepts a matching postal city within a larger municipality for an exact address only", async () => {
+    const address = "Dell Ave & S Venice Blvd, Venice, CA";
+    const result = la("Dell Ave & S Venice Blvd", "Los Angeles", "90291");
+    result.properties.address.formattedAddress = address + " 90291";
+    mock.mockImplementation(async () => Response.json({ features: [result] }));
+    const name = "Canal walk";
+    expect(await resolvePlace({ name, address }, signal)).toEqual(laPoint);
+    expect(await resolvePlace({ name, address: address.replace("S Venice", "N Venice") }, signal)).toBeNull();
+    expect(await resolvePlace({ name, address: address.replace(", CA", ", FL") }, signal)).toBeNull();
+    expect(await resolvePlace({ name, address: "Venice, CA" }, signal)).toBeNull();
+  });
+
+  it.each(["Hollywood Blvd", "Hollywood Blvd & Argyle Ave", "6017 Hollywood Blvd"])(
+    "rejects an unrelated street result for a crossing (%s)", async line => {
+      maps([la(line)]);
+      expect(await resolvePlace({ name: "Hollywood Walk of Fame",
+        address: "Hollywood Blvd & Vine St, Hollywood, Los Angeles" }, signal)).toBeNull();
+    },
+  );
+
+  it.each(["CA", "CA, USA", "California, United States", "CA 90012-1234, U.S.A."])(
+    "preserves a US city on an exact landmark retry with suffix %s", async suffix => {
+      maps([]);
+      const broad = la("The Broad");
+      broad.properties.type = "Museum";
+      mock.mockResolvedValueOnce(Response.json({ features: [broad] }));
+      expect(await resolvePlace({ name: "The Broad", address: "Bunker Hill, Los Angeles, " + suffix }, signal))
+        .toEqual(laPoint);
+      expect(query(2)).toBe("The Broad, Los Angeles");
+      expect(mock).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each(["Broadway", "327 S Broadway", "317 N Broadway"])(
+    "refuses imprecise or different numbered street matches (%s)", async line => {
+      mock.mockImplementation(async () => Response.json({ features: [la(line)] }));
+      expect(await resolvePlace(market, signal)).toBeNull();
+      expect(mock.mock.calls.length).toBeLessThanOrEqual(3);
+    },
+  );
+
   const ueno = { name: "Ueno Park", address: "Uenokoen, Taito, Tokyo" };
   const park = (name = "Ueno Park", locality = "Tokyo", lon = point.lon) => ({
     ...feature(name, "TouristStructure", lon),

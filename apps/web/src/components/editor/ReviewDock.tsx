@@ -6,6 +6,7 @@ import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, 
 import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
 import { previewMove, type Finding } from "@/lib/planner";
+import { MAX_PIN_LOOKUPS } from "@/lib/places";
 import type { Discussion } from "./useDiscussion";
 import { BotMark, Travelbot } from "./Travelbot";
 import { travelDuration, TravelTime } from "./TravelLeg";
@@ -19,7 +20,7 @@ type Props = { doc: Doc; chat: Discussion };
 export function ReviewButton({ chat, busy }: { chat: Discussion; busy?: boolean }) {
   const mode = chat.panel?.mode;
   // Only an apparent transfer merits a badge. Routine details stay in the drawer.
-  const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight" && g.transfer).length;
+  const count = chat.findings.length + chat.gaps.filter(g => g.kind === "overnight").length;
   return <button type="button" className={styles.review} disabled={busy}
     aria-label="Review trip" aria-haspopup="dialog" aria-expanded={mode === "review"}
     title={count ? "Review trip · " + count + " to check" : "Review trip"}
@@ -236,23 +237,64 @@ function openEditor(chat: Discussion, trigger: HTMLElement | null) {
 }
 
 function LocationChecks({ doc, chat }: Props) {
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [misses, setMisses] = useState(() => new Set<string>());
+  const list = useRef<HTMLUListElement>(null);
   const unpinned = doc.days.flatMap((day, i) => {
-    const rows = day.stops.flatMap((stop, j) => stop.pin ? [] : [{
-      day: i + 1, name: stop.name, selector: `[data-live="stop-${i}-${j}"] [data-summary]`,
-    }]);
+    const rows: { day: number; index?: number; name: string; key: string; selector: string }[] =
+      day.stops.flatMap((stop, j) => stop.pin ? [] : [{
+        day: i, index: j, name: stop.name, key: stop.key, selector: `[data-live="stop-${i}-${j}"] [data-summary]`,
+      }]);
     if (day.overnight?.kind === "stay" && !day.overnight.pin) {
-      rows.push({ day: i + 1, name: day.overnight.name, selector: "#overnight-" + i });
+      rows.push({ day: i, name: day.overnight.name, selector: "#overnight-" + i,
+        key: JSON.stringify([day.date, day.overnight.name, day.overnight.address]) });
     }
     return rows;
   });
   if (!unpinned.length) return null;
+  // Put unchecked places ahead of ambiguous matches so the next batch
+  // progresses through the trip even when the first twelve were all misses.
+  const remaining = unpinned.filter(row => !misses.has(row.key));
+  const manual = unpinned.filter(row => misses.has(row.key));
+  const rows = [...remaining, ...manual];
+  const selected = selection ? rows.filter(row => selection.has(row.key)) : remaining.slice(0, MAX_PIN_LOOKUPS);
+  const looking = chat.task === "pins";
+
+  async function find() {
+    const pins = await chat.addPins(selected);
+    if (!pins) return;
+    const unresolved = new Set(misses);
+    selected.forEach(({ key }, i) => pins[i] ? unresolved.delete(key) : unresolved.add(key));
+    setMisses(unresolved);
+    setSelection(null);
+    if (list.current) list.current.scrollTop = 0;
+  }
+
   return <details className={places.checks}>
     <summary><MapPin size={16} /> Check locations <span>{unpinned.length}</span><ChevronRight size={16} /></summary>
-    <p>Play Trip will try to find these places. Add a pin to choose the exact spot.</p>
-    <ul>{unpinned.map(row => <li key={row.selector}>
+    <p role="status">{manual.length > 0
+      ? "No clear match for " + manual.length + (manual.length === 1 ? " place." : " places.")
+      : "Azure Maps checks selected names and addresses."} Choose a place to drop a pin yourself.</p>
+    <button type="button" className={places.match} disabled={chat.locked || !selected.length} onClick={find}>
+      {looking ? <><LoaderCircle size={15} className={styles.spin} /> Finding pins…</>
+        : <>Find and add pins{selected.length > 0 && " (" + selected.length + ")"}</>}
+    </button>
+    {rows.length > MAX_PIN_LOOKUPS && <p>Choose up to {MAX_PIN_LOOKUPS} places at a time.</p>}
+    <ul ref={list}>{rows.map(row => <li key={row.key}>
+      <label>
+        <input type="checkbox" aria-label={"Find pin for Day " + (row.day + 1) + " " + row.name}
+          checked={selected.includes(row)} disabled={chat.locked || (selected.length >= MAX_PIN_LOOKUPS && !selected.includes(row))}
+          onChange={event => {
+            const keys = new Set(selected.map(item => item.key));
+            if (event.target.checked) keys.add(row.key);
+            else keys.delete(row.key);
+            setSelection(keys);
+          }} />
+      </label>
       <button type="button" disabled={chat.locked} aria-haspopup="dialog"
         onClick={() => openEditor(chat, document.querySelector<HTMLElement>(row.selector))}>
-        <span>Day {row.day}</span><strong>{row.name}</strong><ChevronRight size={14} />
+        <span>Day {row.day + 1}</span>
+        <strong>{row.name}{misses.has(row.key) && <small>Choose on map</small>}</strong><ChevronRight size={14} />
       </button>
     </li>)}</ul>
   </details>;

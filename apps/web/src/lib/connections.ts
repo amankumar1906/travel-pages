@@ -1,8 +1,9 @@
 import { countDays, type Thread } from "@itinerary/schema";
 import type { Doc, Stop } from "./editor";
+import { km, pinPoint } from "./play-trip";
 
 export type Connection = { id: string; day: number; text: string } & (
-  | { kind: "overnight"; transfer: boolean }
+  | { kind: "overnight" }
   | { kind: "travel"; stop: number }
 );
 
@@ -28,19 +29,26 @@ function isRegion(label: string) {
   return regions.has(clean(label));
 }
 
-function placeLabel(address?: string) {
+function placeLabel(address: string | undefined, distant: boolean) {
   const parts = address?.split(",").map(s => s.trim()).filter(Boolean);
   if (!parts?.length) return;
-  const last = parts.at(-1)!;
-  const area = parts.length > 1 && isRegion(last) ? parts.at(-2)! : last;
-  const place = area.replace(/^\d{4,6}\s+|\s+\d{4,6}$/g, "");
+  if (parts.length > 1 && isRegion(parts.at(-1)!)) parts.pop();
+  // When the pins confirm an intercity journey, prefer the city over a
+  // trailing state abbreviation (e.g. Los Angeles, CA 90012, USA).
+  if (distant && parts.length > 1 && /^[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?$/.test(parts.at(-1)!)) parts.pop();
+  const area = parts.at(-1)!;
+  const place = area.replace(/^\d{4,6}\s+|\s+\d{4,6}$/g, "").replace(/^Downtown\s+/i, "");
   if (place.length > 2 && place.length <= 36 && !localDetail.test(place)) return place;
 }
 
-function transferQuestion(a?: string, b?: string) {
-  const start = placeLabel(a), end = placeLabel(b);
-  if (!start || !end || clean(start) === clean(end)) return;
-  return `How will you get from ${start} to ${end}?`;
+function transferQuestion(a: Stop, b: Stop) {
+  // Close pins often have different city labels within the same metro area.
+  // This distance is only a hint for review, never a travel estimate.
+  const pinned = !!(a.pin && b.pin);
+  if (a.pin && b.pin && km(pinPoint(a.pin), pinPoint(b.pin)) < 80) return;
+  const start = placeLabel(a.address, pinned), end = placeLabel(b.address, pinned);
+  if (start && end && clean(start) !== clean(end)) return `How will you get from ${start} to ${end}?`;
+  if (pinned) return `How will you get from ${a.name} to ${b.name}?`;
 }
 
 // Imported itineraries may already include an overnight in an activity.
@@ -50,7 +58,7 @@ function coversNight(stop: Stop) {
     || /\b(?:hotel|hostel|ryokan) check[ -]?in\b/i.test(stop.name);
 }
 
-/** Optional details live in review, without placing an alert on each stop. */
+/** The board offers optional stays. Only likely transfers belong in review. */
 export function connections(doc: Doc, thread: Thread): Connection[] {
   const transfers: Connection[] = [], optional: Connection[] = [];
   doc.days.forEach(({ stops, overnight }, day) => {
@@ -58,10 +66,8 @@ export function connections(doc: Doc, thread: Thread): Connection[] {
     const first = doc.days[day + 1]?.stops[0];
     if (last && first && !overnight && !coversNight(last) && !coversNight(first)
       && countDays(doc.days[day].date, doc.days[day + 1].date) === 2) {
-      const question = transferQuestion(last.address, first.address);
-      const group = question ? transfers : optional;
-      group.push({ id: "night." + day, kind: "overnight", day, transfer: !!question,
-        text: question ?? "Where will you spend the night?" });
+      const question = transferQuestion(last, first);
+      if (question) transfers.push({ id: "night." + day, kind: "overnight", day, text: question });
     }
     stops.forEach((to, stop) => {
       if (!stop || to.travel) return;

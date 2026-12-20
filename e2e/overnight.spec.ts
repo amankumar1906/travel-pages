@@ -25,13 +25,14 @@ test("an overnight hint is optional, shared, dismissible and never starts an AI 
     await expect(page.getByText(text)).toBeVisible();
     await button(page, "Dismiss overnight suggestion for Day 1").click();
     await expect(page.getByText(text)).toBeHidden();
-    await expect(page.getByText("Where will you spend the night?")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Connections" })).toHaveCount(0);
     await button(page, "Close review").click();
     await expect(button(page, "Play trip")).toBeEnabled();
     await expect(await read()).toEqual(before);
     await button(peer, "Review trip").click();
-    await expect(peer.getByText("Where will you spend the night?")).toBeVisible();
+    await expect(peer.getByRole("dialog", { name: "Trip review" })).toBeVisible();
     await expect(peer.getByText(text)).toHaveCount(0);
+    await expect(peer.getByRole("region", { name: "Connections" })).toHaveCount(0);
     await button(peer, "Close review").click();
     await page.locator("#overnight-0").click();
     const dialog = page.getByRole("dialog", { name: "Night 1" });
@@ -44,6 +45,53 @@ test("an overnight hint is optional, shared, dismissible and never starts an AI 
   } finally {
     await peer.close();
   }
+});
+
+test("six days in one metro area have five optional stay slots and no overnight review prompts", async ({ page }) => {
+  const places = [
+    ["Griffith Observatory", "Los Angeles", 34.119, -118.3],
+    ["Pier", "Santa Monica", 34.009, -118.497],
+    ["The Broad", "Los Angeles", 34.054, -118.25],
+    ["Huntington Library", "San Marino", 34.128, -118.115],
+    ["Getty Center", "Los Angeles", 34.078, -118.475],
+    ["Grand Central Market", "Los Angeles", 34.051, -118.249],
+  ];
+  const local = {
+    title: "Six days in LA",
+    days: places.map(([name, address, lat, lon], i) => ({
+      date: "2028-05-0" + (i + 1), activities: [{ name, address, pin: { lat, lon, source: "auto" } }],
+    })),
+  };
+  await importTrip(page, JSON.stringify(local));
+  await expect(page.locator("[data-overnight]")).toHaveText(Array(5).fill("Add stay"));
+  const review = button(page, "Review trip");
+  await expect(review).toHaveAttribute("title", "Review trip");
+  await review.click();
+  const drawer = page.getByRole("dialog", { name: "Trip review" });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).not.toContainText(/Connections|Check locations|Where will you spend the night/);
+  await button(page, "Close review").click();
+  await page.locator("#overnight-0").click();
+  const night = page.getByRole("dialog", { name: "Night 1" });
+  await expect(night.getByLabel("Length of stay").locator("option")).toHaveCount(5);
+  await night.getByRole("button", { name: "Cancel" }).click();
+  const saved = await (await page.request.get("/api/trips/" + tripId(page))).json();
+  expect(saved.trip.days).toEqual(local.days);
+});
+
+test("reusing last night's stay copies the pin without guessing new travel modes", async ({ page }) => {
+  const stay = { kind: "stay", name: "Canal House", address: "2 River Lane",
+    pin: { lat: 41.9, lon: 12.49, source: "manual" }, arrival: "drive", departure: "walk" };
+  await importTrip(page, JSON.stringify({ title: "Weekend", days: [{ ...days[0], overnight: stay }, ...days.slice(1)] }));
+  await page.locator("#overnight-1").click();
+  const dialog = page.getByRole("dialog", { name: "Night 2" });
+  await dialog.getByRole("button", { name: "Same as last night" }).click();
+  await expect(dialog.getByLabel("Place to stay")).toHaveValue(stay.name);
+  await expect(dialog.getByLabel("Address (optional)")).toHaveValue(stay.address);
+  await expect(dialog.getByText("Pinned on map")).toBeVisible();
+  await andSaved(page, () => dialog.getByRole("button", { name: "Save", exact: true }).click());
+  const saved = await (await page.request.get("/api/trips/" + tripId(page))).json();
+  expect(saved.trip.days[1].overnight).toEqual({ kind: "stay", name: stay.name, address: stay.address, pin: stay.pin });
 });
 
 test("a hotel can be reused across nights, edited independently and removed without moving activities", async ({ page }) => {

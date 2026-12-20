@@ -89,7 +89,7 @@ function alternative(stops: PlannedStop[]) {
   return best;
 }
 
-/** One instance per request. Never share the coordinates or failures across trips. */
+/** Scope the cache to one draft day, pin batch or chat turn. Never share results across trips. */
 export function createVerifier(signal: AbortSignal) {
   const locations = new Map<string, Promise<Pin | null>>();
   const routes = new Map<string, Promise<Travel | null>>();
@@ -115,8 +115,8 @@ export function createVerifier(signal: AbortSignal) {
     return result;
   }
 
-  // Three four-stop days plus one repaired day. A pair of pins avoids
-  // re-geocoding a less precise address in the directions service.
+  // Allow room for the initial stops, corrections and alternate venues.
+  // Route using the matched pins rather than geocoding those places again.
   async function locate({ name, address, pin }: Place): Promise<Pin | null> {
     signal.throwIfAborted();
     if (pin) return pin;
