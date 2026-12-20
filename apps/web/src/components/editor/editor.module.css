@@ -941,6 +941,7 @@
   overflow: hidden;
 }
 .days[data-detail="compact"] [data-overnight] { font-size: calc(.93rem * var(--boost)); }
+.days:is([data-detail="compact"],[data-detail="mini"]) [data-overnight]:not([data-planned]) { display: none; }
 .days:is([data-detail="compact"],[data-detail="mini"]) [data-travel] {
   left: 0;
   justify-content: center;
@@ -964,6 +965,7 @@
 .board .days[data-detail="mini"] .dayNumber {
   font: 650 calc(.8rem / var(--scale))/1.4 var(--font-ui);
   letter-spacing: -.015em;
+  white-space: nowrap;
 }
 .days[data-detail="mini"] .time { font-size: calc(8 * var(--unit)); }
 .board .days[data-detail="mini"] .name { font-size: calc(9.5 * var(--unit)); }
@@ -998,8 +1000,8 @@
   .days[data-detail="mini"] :is([data-flag], [data-handle], [aria-haspopup="menu"], [data-travel], [data-overnight] svg:last-child) { display: none; }
   .days[data-detail="mini"] [data-overnight] { justify-content: center; border: 0; min-height: calc(22 * var(--unit)); }
   .days[data-detail="mini"] [data-overnight] svg { width: calc(12 * var(--unit)); height: calc(12 * var(--unit)); }
-  .days[data-detail="mini"] .dayFooter button { font-size: 0; min-height: calc(20 * var(--unit)); }
-  .days[data-detail="mini"] .dayFooter svg { width: calc(11 * var(--unit)); height: calc(11 * var(--unit)); }
+  .days[data-detail="mini"] .dayFooter { display: none; }
+  .days[data-detail="mini"] .empty { font-size: 0; min-height: calc(32 * var(--unit)); border-radius: calc(6 * var(--unit)); }
   .days[data-detail="mini"] .time[data-unscheduled] { font-size: 0; }
   .days[data-detail="mini"] .time[data-unscheduled] svg { width: calc(10 * var(--unit)); height: calc(10 * var(--unit)); }
   .main .board .days[data-tight] .summary { min-height: calc(18 * var(--unit)); padding: 0; }
@@ -1009,10 +1011,14 @@
 @container thumbnail (24px < width <= 60px) {
   .days[data-tight] .time:not([data-unscheduled]) svg { display: none; }
 }
+@container thumbnail (24px < width <= 29px) {
+  .days[data-detail="mini"] .time:not([data-unscheduled]) { font-size: calc(7.5 * var(--unit)); }
+}
 @container thumbnail (max-width: 24px) {
   .days[data-detail="mini"] .time { font-size: 0; }
   .days[data-detail="mini"] .time svg { width: calc(9 * var(--unit)); height: calc(9 * var(--unit)); }
-  .main .board .days[data-detail="mini"] .dayNumber { font-size: calc(9 * var(--unit)); }
+  .main .board .days[data-detail="mini"] .dayNumber { font-size: calc(7.5 * var(--unit)); }
+  .days[data-detail="mini"] [data-overnight] svg { width: calc(8 * var(--unit)); height: calc(8 * var(--unit)); }
 }
 @media (pointer: coarse) {
   .days[data-zoomed] :is([data-handle], [aria-haspopup="menu"]) { opacity: .5; }
