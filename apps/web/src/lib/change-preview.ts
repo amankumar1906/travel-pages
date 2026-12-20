@@ -94,7 +94,7 @@ export function previewChange(doc: Doc, input: Change): ChangePreview | null {
   const action = actionFor(doc, change);
   if (!action) return null;
 
-  const next = reduce(doc, action);
+  let next = reduce(doc, action);
   if (next === doc) return null;
   const { key } = action;
   const { day, stop } = change;
@@ -105,7 +105,23 @@ export function previewChange(doc: Doc, input: Change): ChangePreview | null {
     : fieldChanges(previous, target?.stop);
   if (!rows.length) return null;
 
+  // The editor invalidates the previous connections first. Only put back
+  // routes measured for the new position, as part of the same approval.
+  let clearedLegs = countLegs(doc) - countLegs(next);
+  if (change.journeys && target) {
+    const stops = next.days[day].stops;
+    const { inbound, outbound } = change.journeys;
+    if ((inbound && target.index === 0) || (outbound && !stops[target.index + 1])) return null;
+    for (const [offset, travel] of [inbound, outbound].entries()) {
+      if (!travel) continue;
+      const destination = stops[target.index + offset];
+      const previousLeg = doc.days[day].stops.find(s => s.key === destination.key)?.travel;
+      if (previousLeg && !destination.travel) clearedLegs--;
+      next = reduce(next, { type: "travel", key: destination.key, travel });
+    }
+  }
+
   const trip = toTrip(next);
   if (!tripSchema.safeParse(trip).success || new Blob([JSON.stringify(trip)]).size > MAX_BODY_BYTES) return null;
-  return { before: doc, next, change, key, day, rows, clearedLegs: countLegs(doc) - countLegs(next) };
+  return { before: doc, next, change, key, day, rows, clearedLegs };
 }

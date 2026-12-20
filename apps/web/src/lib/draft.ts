@@ -6,6 +6,7 @@ import {
 import { createDraft } from "./api";
 
 export { planSchema, type Plan };
+export const DRAFT_BATCH_SIZE = 3;
 export const briefInput = z.strictObject({
   task: z.literal("brief"),
   today: z.string().refine(isIsoDate),
@@ -16,6 +17,17 @@ export const briefResult = z.strictObject({
   answer: z.string().trim().min(1).max(1600),
   plan: planSchema.nullable(),
 });
+const briefEvent = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("progress"),
+    stage: z.enum(["dates", "preferences", "outline", "summary", "question"]),
+    days: z.int().min(1).max(MAX_DRAFT_DAYS).optional(),
+  }),
+  z.strictObject({ type: z.literal("done"), result: briefResult }),
+  z.strictObject({ type: z.literal("error"), message: z.string().min(1).max(500) }),
+]);
+export type BriefEvent = z.infer<typeof briefEvent>;
+export type BriefProgress = Extract<BriefEvent, { type: "progress" }>;
 export const draftInput = z.strictObject({
   task: z.literal("draft"),
   plan: planSchema,
@@ -36,7 +48,7 @@ const activity = z.strictObject({
 export const draftEvent = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("progress"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
-    stage: z.enum(["checking", "repairing", "rechecking"]),
+    stage: z.enum(["checking", "repairing", "rechecking", "ready"]),
   }),
   z.strictObject({
     type: z.literal("day"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
@@ -60,7 +72,10 @@ async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
   const body = JSON.stringify(input);
   if (new Blob([body]).size > 28_000) throw new Error("Please shorten the trip description and try again.");
   const response = await fetch("/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Trip-Pins": "1", "X-Verify-Draft": "1" }, body, signal,
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Trip-Pins": "1", "X-Verify-Draft": "1",
+      ...(input.task === "brief" ? { Accept: "application/x-ndjson" } : { "X-Draft-Progress": "parallel" }),
+    }, body, signal,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -69,12 +84,53 @@ async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
   return response;
 }
 
-export async function getBrief(turns: BriefInput["turns"], message: string, signal: AbortSignal) {
+// Network chunks can split a JSON line or a UTF-8 character. Cancel upstream
+// on early return (including invalid events and a user pressing Stop).
+async function* planEvents(response: Response, signal: AbortSignal, interrupted: string): AsyncGenerator<unknown> {
+  if (!response.body) throw new Error(interrupted);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += value || "";
+      if (buffer.length > 100_000) throw new Error(interrupted);
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        signal.throwIfAborted();
+        let raw: unknown;
+        try { raw = JSON.parse(line); } catch { throw new Error(interrupted); }
+        yield raw;
+      }
+      if (done) throw new Error(interrupted);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function getBrief(turns: BriefInput["turns"], message: string, signal: AbortSignal,
+  onProgress?: (event: BriefProgress) => void): Promise<BriefResult> {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const input = briefInput.safeParse({ task: "brief", turns: turns.slice(-8), message, today });
   if (!input.success) throw new Error("Describe your trip in 1,600 characters or fewer.");
   const result = await postPlan(input.data, signal);
+  if (result.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+    const interrupted = "Travelbot couldn’t finish the outline. Please send your message again.";
+    for await (const raw of planEvents(result, signal, interrupted)) {
+      const parsed = briefEvent.safeParse(raw);
+      if (!parsed.success) throw new Error(interrupted);
+      const event = parsed.data;
+      if (event.type === "error") throw new Error(event.message);
+      if (event.type === "done") return event.result;
+      onProgress?.(event);
+    }
+    throw new Error(interrupted);
+  }
+  // A previous server revision may still return one JSON document.
   const parsed = briefResult.safeParse(await result.json());
   if (!parsed.success) throw new Error("I couldn’t work out the dates. Try adding an arrival and departure date.");
   return parsed.data;
@@ -109,48 +165,32 @@ export function batchInput({ thread, trip }: StoredTrip): DraftInput {
 export async function* draftBatch(input: DraftInput, signal: AbortSignal,
   onProgress?: (event: DraftProgress) => void): AsyncGenerator<DraftDay> {
   const response = await postPlan(input, signal);
-  if (!response.body) throw new Error(incomplete);
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
   let next = input.from;
-  const end = Math.min(next + 3, input.plan.headings.length);
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      buffer += value || "";
-      if (buffer.length > 100_000) throw new Error(incomplete);
-      const lines = buffer.split("\n");
-      buffer = done ? "" : lines.pop()!;
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        signal.throwIfAborted();
-        let raw: unknown;
-        try { raw = JSON.parse(line); } catch { throw new Error(incomplete); }
-        const result = draftEvent.safeParse(raw);
-        if (!result.success) throw new Error(incomplete);
-        const event = result.data;
-        if (event.type === "error") throw new Error(event.message);
-        if (event.type === "done") {
-          if (end !== next) throw new Error(incomplete);
-          return;
-        }
-        if (event.index !== next || next >= end) throw new Error(incomplete);
-        if (event.type === "progress") {
-          onProgress?.(event);
-          continue;
-        }
-        // Never checkpoint a partial verified day, even across a rolling
-        // server upgrade. Pre-verification drafts have no checks field.
-        if (event.checks && event.activities.some(stop => !stop.pin)) {
-          throw new Error("Day " + (next + 1) + " is missing a map pin. Resume to retry this day.");
-        }
-        next++;
-        yield event;
-      }
-      if (done) throw new Error(incomplete);
+  const end = Math.min(next + DRAFT_BATCH_SIZE, input.plan.headings.length);
+  for await (const raw of planEvents(response, signal, incomplete)) {
+    const result = draftEvent.safeParse(raw);
+    if (!result.success) throw new Error(incomplete);
+    const event = result.data;
+    if (event.type === "error") throw new Error(event.message);
+    if (event.type === "done") {
+      if (end !== next) throw new Error(incomplete);
+      return;
     }
-  } finally {
-    await reader.cancel().catch(() => {});
+    // Checks can overlap within this batch. Only the next complete day
+    // may reach checkpoint(), so an interruption never leaves a gap.
+    if (event.index < next || event.index >= end) throw new Error(incomplete);
+    if (event.type === "progress") {
+      onProgress?.(event);
+      continue;
+    }
+    if (event.index !== next) throw new Error(incomplete);
+    // Never checkpoint a partial verified day, even across a rolling
+    // server upgrade. Pre-verification drafts have no checks field.
+    if (event.checks && event.activities.some(stop => !stop.pin)) {
+      throw new Error("Day " + (next + 1) + " is missing a map pin. Resume to retry this day.");
+    }
+    next++;
+    yield event;
   }
 }
 

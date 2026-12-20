@@ -27,7 +27,7 @@ export function ReviewButton({ chat, busy }: { chat: Discussion; busy?: boolean 
     title={count ? count + " to check. " + description : description}
     onClick={() => mode === "review" ? chat.close() : void chat.open("review")}>
     <ListChecks size={20} />
-    <span className={styles.checkLabel}>Trip checks<small>Timing &amp; routes</small></span>
+    <span>Trip checks</span>
     {count > 0 && <span className={styles.badge}>{count}</span>}
   </button>;
 }

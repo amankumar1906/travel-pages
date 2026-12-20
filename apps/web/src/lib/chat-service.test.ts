@@ -5,6 +5,8 @@ import { chatEventSchema, MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS, type Cha
 import { streamChat } from "./chat-service";
 import { resolvePlace } from "./place-search";
 import { planRequest } from "./plan-service";
+import { previewChange } from "./change-preview";
+import { fromTrip, toTrip } from "./editor";
 
 vi.mock("./place-search", () => ({ resolvePlace: vi.fn() }));
 vi.mock("./azure-maps", () => ({ compareDetour: vi.fn(), routeTravel: vi.fn(), tripWeather: vi.fn() }));
@@ -39,6 +41,7 @@ async function receive(...events: object[]) {
 let client = 0;
 beforeEach(() => {
   client++;
+  vi.mocked(routeTravel).mockResolvedValue(null);
   vi.stubEnv("AZURE_OPENAI_ENDPOINT", "https://test.invalid/");
   vi.stubEnv("AZURE_OPENAI_DEPLOYMENT", "test");
   vi.stubEnv("AZURE_OPENAI_API_KEY", "test-key");
@@ -199,6 +202,49 @@ it("sends a one-turn Azure image input and only returns the public proposal", as
   expect(JSON.parse(text.trim().split("\n").at(-1)!)).toMatchObject({
     type: "done", change: { kind: "add", ...args, notes: null },
   });
+});
+
+it("uses the local airport time for an overnight flight and keeps ticket details out of the proposal", async () => {
+  const ticket = "Dec 24 2028 JFK 23:00 to LAX Dec 25 2028 02:15 +1. PNR X4AB56";
+  const args = { day: 0, name: "Flight arrival at LAX", address: "Los Angeles International Airport (LAX), Los Angeles",
+    time: "02:15", notes: "PNR X4AB56" };
+  mock.mockResolvedValueOnce(new Response(new Blob([encode(delta(ticket)), encode(complete(call("add_stop", args)))])));
+  const response = await post(JSON.stringify({ ...booking, bookingText: ticket, context: undefined,
+    days: [{ date: "2028-12-25", stops: [{ name: "Santa Monica Pier", time: "13:00" }] }] }));
+  const payload = JSON.parse(String(mock.mock.calls[0][1]?.body));
+  expect(payload.instructions).toContain("local arrival date and time");
+  expect(payload.instructions).toContain("local departure date and time");
+  const result = await response.text();
+  expect(result).not.toMatch(/X4AB56|PNR|JFK/);
+  expect(JSON.parse(result.trim().split("\n").at(-1)!)).toMatchObject({
+    type: "done", change: { kind: "add", ...args, notes: null },
+  });
+});
+
+it.each(["PNR X4AB56", "Booking reference X4AB56", "Ticket #X4AB56", "014-1234567890", "Passenger: Sam"])(
+  "blocks a private ticket identifier in public proposal fields (%s)", async privateField => {
+    const args = { day: 0, name: "Flight AA 301", address: "JFK, " + privateField, time: "14:05", notes: null };
+    mock.mockResolvedValueOnce(new Response(encode(complete(call("add_stop", args)))));
+    const response = await streamChat({ ...booking, image: jpeg(100) }, signal);
+    const result = await response.text();
+    expect(result).toContain("hide private ticket details");
+    expect(result).not.toContain(privateField);
+    expect(JSON.parse(result.trim().split("\n").at(-1)!)).toEqual({ type: "done", change: null });
+  },
+);
+
+it("asks for a missing flight time, while accepting public flight numbers and existing times", async () => {
+  const flight = { ...fields, day: 0, name: "Flight AA 301", address: "1 World Way, Los Angeles, CA 90045" };
+  for (const args of [flight, { ...flight, stop: 1 }, { ...flight, name: "Airport Museum" }]) {
+    mock.mockResolvedValueOnce(new Response(encode(complete(call("stop" in args ? "update_stop" : "add_stop", args)))));
+    const response = await streamChat({ ...booking, image: jpeg(100) }, signal);
+    const result = await response.text();
+    const { change } = JSON.parse(result.trim().split("\n").at(-1)!);
+    if (args === flight) {
+      expect(change).toBeNull();
+      expect(result).toContain("local date and flight time");
+    } else expect(change).toMatchObject(args);
+  }
 });
 
 it("keeps pasted booking data out of chat, including when clarification is needed", async () => {
@@ -502,7 +548,7 @@ it.each([14, 52])("uses weather and both measured detours to decide whether to r
     { ...candidate, pin: { ...proposedPoint, source: "auto" } }, checkedTrip.days[1].stops[2], "walk", expect.any(AbortSignal));
   expect(result.filter(e => e.type === "reference").map(e => e.source)).toEqual(["weather", "route", "route"]);
   expect(result.filter(e => e.type === "progress").map(e => e.stage)).toEqual([
-    "weather", "detour", "place", "detour", ...(viaMinutes === 14 ? ["proposal"] : []),
+    "weather", "detour", "place", "detour", ...(viaMinutes === 14 ? ["route", "proposal"] : []),
   ]);
   expect(JSON.stringify(result)).not.toMatch(/Discard this|opaque-context|function_call/);
   expect(JSON.stringify(result.slice(0, -1))).not.toContain("35.68111");
@@ -514,6 +560,45 @@ it.each([14, 52])("uses weather and both measured detours to decide whether to r
   } else expect(result.slice(-2)).toEqual([
     { type: "delta", text: "Keep the terraces. The gallery adds walking." }, { type: "done", change: null },
   ]);
+});
+
+it("keeps both journeys when approving a Tongva Park replacement between pinned stops", async () => {
+  const place = { name: "Tongva Park", address: "1615 Ocean Avenue, Santa Monica, CA" };
+  const stops = ["Will Rogers State Beach", "Santa Monica Beach", "Santa Monica Pier"].map((name, i) => ({
+    name, address: name + ", CA", pin: { lat: [34.036, 34.010, 34.009][i], lon: [-118.54, -118.5, -118.497][i], source: "auto" as const },
+    ...(i && { travel: { mode: "walk" as const, minutes: 55 } }),
+  }));
+  const date = "2026-12-25";
+  vi.mocked(resolvePlace).mockResolvedValue({ lat: 34.011, lon: -118.493 });
+  vi.mocked(routeTravel).mockResolvedValueOnce({ mode: "drive", source: "route", minutes: 12, km: 6 })
+    .mockResolvedValueOnce({ mode: "walk", source: "route", minutes: 7, km: .5 });
+  mock.mockResolvedValueOnce(ask("park", "replace_stop", { ...target, ...fields, ...place }));
+  const events = await checked({ ...input, days: [{ date, stops }], message: "Replace Santa Monica Beach with Tongva Park." });
+  const result = events.at(-1);
+  if (result?.type !== "done" || !result.change) throw new Error("Missing replacement");
+  const doc = fromTrip({ title: "LA", days: [{ date, activities: stops }] });
+  const preview = previewChange(doc, result.change)!;
+  const activities = toTrip(preview.next).days[0].activities;
+  expect(activities[1].name).toBe(place.name);
+  expect(activities.slice(1).map(stop => stop.travel?.minutes)).toEqual([12, 7]);
+  expect(vi.mocked(routeTravel).mock.calls.map(c => c[2])).toEqual(["drive", "walk"]);
+  expect(doc.days[0].stops.slice(1).map(stop => stop.travel?.minutes)).toEqual([55, 55]);
+  expect(preview.clearedLegs).toBe(0);
+});
+
+it("omits new journey fields when an older tab requests a swap", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  mock.mockResolvedValueOnce(ask("swap", "replace_stop", swap));
+  const response = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Travelbot-Agent": "1", "x-forwarded-for": "203.0.113." + client,
+    },
+    body: JSON.stringify(checkedTrip),
+  }));
+  const result = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+  expect(result).toMatchObject({ type: "done", change: { kind: "replace", pin: proposedPoint } });
+  expect(result.change).not.toHaveProperty("journeys");
+  expect(routeTravel).not.toHaveBeenCalled();
 });
 
 it("never runs a fourth lookup even if the model ignores the final tools list", async () => {

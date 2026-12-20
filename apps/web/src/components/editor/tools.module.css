@@ -51,8 +51,6 @@
 }
 .review:hover, .review[aria-expanded="true"] { border-color: var(--rule-strong); background: var(--accent-soft); }
 .review > svg { color: var(--red); }
-.checkLabel { display: grid; text-align: left; font-weight: 630; line-height: 1.2; }
-.checkLabel small { margin-top: .08rem; color: var(--muted); font-size: .72rem; font-weight: 480; letter-spacing: -.005em; }
 .badge {
   border-radius: 1rem;
   background: #f9eae2;
@@ -84,7 +82,6 @@
 }
 @container itinerary-bar (max-width: 38rem) {
   .review { gap: .35rem; font-size: .85rem; padding-inline: .75rem; }
-  .checkLabel small { display: none; }
   .badge {
     position: absolute;
     top: .1rem;

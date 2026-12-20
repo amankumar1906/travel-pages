@@ -99,11 +99,14 @@ export async function POST(request: Request) {
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(40_000)]);
     const verify = request.headers.get("X-Verify-Draft") === "1";
-    if (data.data.task === "brief") return Response.json(await prepareBrief(data.data, signal, verify), { headers: noStore });
-    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify);
+    if (data.data.task === "brief") return await prepareBrief(data.data, signal, verify,
+      request.headers.get("Accept") === "application/x-ndjson");
+    if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify,
+      request.headers.get("X-Draft-Progress") === "parallel");
     // Older tabs only understand text, references and completed changes.
     if (data.data.task === "chat") return await streamChat(data.data, signal,
-      request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1");
+      request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",
+      request.headers.get("X-Travelbot-Journeys") === "1");
     return Response.json(await buildPlan(data.data, signal), { headers: noStore });
   } catch (error) {
     if (error instanceof PlanningError) return fail(error.message, 422);

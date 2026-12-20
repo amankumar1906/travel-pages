@@ -74,6 +74,8 @@ it("checkpoints each complete day and resumes from the first missing date after 
 it.each([
   ["skipped day", encode(day(2), done)],
   ["duplicate day", encode(day(0), done)],
+  ["stale progress event", encode({ type: "progress", index: 0, stage: "checking" })],
+  ["progress event outside the batch", encode({ type: "progress", index: 3, stage: "checking" })],
   ["premature completion", encode(done)],
   ["unknown event", encode({ type: "ready" })],
   ["malformed JSON", "{bad}\n"],

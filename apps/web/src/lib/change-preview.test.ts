@@ -24,6 +24,22 @@ const base: Change = {
 describe("previewChange", () => {
   const pin = { lat: 35.012, lon: 135.77, source: "auto" } as const;
 
+  it("attaches new journeys to the actual insertion point and clears only obsolete legs", () => {
+    const inbound = { mode: "walk", minutes: 9, source: "route" } as const;
+    const outbound = { mode: "drive", minutes: 14, source: "route" } as const;
+    const doc = trip();
+    const edit = { ...base, name: "Tearoom", address: "Station", time: "13:00", pin };
+    const addition = previewChange(doc, { ...edit, kind: "add", journeys: { inbound, outbound } })!;
+    expect(addition.next.days[0].stops.map(s => s.travel)).toEqual([undefined, leg, inbound, outbound, leg]);
+    expect(addition.clearedLegs).toBe(0);
+    const partial = previewChange(doc, { ...edit, kind: "replace", journeys: { inbound } })!;
+    expect(partial.next.days[0].stops.map(s => s.travel)).toEqual([undefined, inbound, undefined, leg]);
+    expect(partial.clearedLegs).toBe(1);
+    expect(doc.days[0].stops[2].travel).toEqual(leg);
+    expect(previewChange(doc, { ...edit, kind: "replace", stop: 0, journeys: { inbound } })).toBeNull();
+    expect(previewChange(doc, { ...edit, kind: "add", pin: undefined, journeys: { inbound } })).toBeNull();
+  });
+
   it.each(["add", "replace"] as const)("keeps a resolved %s pin pending until its preview is applied", kind => {
     const doc = trip();
     const old = { ...pin, source: "manual" as const, lat: 35.03 };

@@ -8,6 +8,30 @@ const min = .04;
 type Point = { x: number; y: number };
 type View = { scale: number; fit: boolean };
 const normal: View = { scale: 1, fit: false };
+const rowContents = "[data-row] > [data-summary], [data-draft-row] > [data-draft-summary], [data-column] > section > header > h2";
+
+// A wrapped address should make just that row taller across the board.
+// Measure the content, never the stretched row, so shortening text shrinks
+// the row again. Batch reads before writes and stay in unzoomed CSS pixels.
+function alignRows(list: HTMLElement) {
+  const multi = Number(getComputedStyle(list).getPropertyValue("--columns")) > Number(list.dataset.zoom || 1);
+  const heights = new Map<string, number>();
+  const rows = Array.from(list.querySelectorAll<HTMLElement>(rowContents),
+    content => {
+      const row = content.parentElement!;
+      const key = row.dataset.row ?? row.dataset.draftRow ?? "heading";
+      if (multi) {
+        const height = parseFloat(getComputedStyle(content).height);
+        heights.set(key, Math.max(heights.get(key) ?? 0, height));
+      }
+      return { row, key };
+    });
+  for (const { row, key } of rows) {
+    const height = heights.get(key);
+    const size = height ? Math.ceil(height) + "px" : "";
+    if (row.style.getPropertyValue("--content-height") !== size) row.style.setProperty("--content-height", size);
+  }
+}
 
 // Keep the scroller in screen pixels. Only the day contents and grid tracks
 // change size. Portals (editors, menus) and the surrounding UI stay full size.
@@ -27,6 +51,7 @@ function fitDays(list: HTMLElement) {
   const columns = Number(getComputedStyle(list).getPropertyValue("--columns"));
   const across = Math.min(1, columns / list.childElementCount);
   paint(list, across);
+  alignRows(list);
   // The top of the board includes the title and toolbar. Reserve the bottom
   // corners for Travelbot and the view controls, even on a short laptop.
   const start = list.getBoundingClientRect().top + window.scrollY;
@@ -35,7 +60,11 @@ function fitDays(list: HTMLElement) {
   if (list.offsetHeight > height) {
     const compact = Math.min(.72, across);
     paint(list, compact);
-    if (list.offsetHeight > height) list.setAttribute("data-tight", "");
+    alignRows(list);
+    if (list.offsetHeight > height) {
+      list.setAttribute("data-tight", "");
+      alignRows(list);
+    }
     scale = compact * Math.min(1, (height - 14) / list.offsetHeight);
     paint(list, scale, compact);
   }
@@ -74,6 +103,19 @@ function anchor(list: HTMLElement, point?: Point) {
   };
 }
 
+function useAlignedRows(list: RefObject<HTMLOListElement | null>, content: unknown) {
+  useLayoutEffect(() => {
+    const el = list.current!;
+    if (el.childElementCount < 2) return;
+    const observer = new ResizeObserver(() => alignRows(el));
+    for (const node of el.querySelectorAll(rowContents)) {
+      observer.observe(node);
+    }
+    alignRows(el);
+    return () => observer.disconnect();
+  }, [list, content]);
+}
+
 export function useBoardZoom(list: RefObject<HTMLOListElement | null>, content: unknown) {
   const [view, setView] = useState(normal);
   const current = useRef(normal);
@@ -102,6 +144,8 @@ export function useBoardZoom(list: RefObject<HTMLOListElement | null>, content: 
     update({ scale: fitDays(el), fit: true });
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [list, update]);
+
+  useAlignedRows(list, content);
 
   // Fit is local to this tab. Recalculate after an edit, a resize or a side
   // panel opening, without sending a trip change or snapping a reader back.

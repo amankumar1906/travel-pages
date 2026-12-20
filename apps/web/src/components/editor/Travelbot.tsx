@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, ImagePlus, LoaderCircle,
+import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, Paperclip, LoaderCircle,
   MapPin, Route, Send, Square, Utensils, X } from "lucide-react";
 import { formatDay, type Thread, type Turn } from "@itinerary/schema";
 import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@/lib/chat";
-import { looksLikeBooking, screenshot } from "@/lib/booking";
+import { bookingFileKind, looksLikeBooking, screenshot } from "@/lib/booking";
 import { previewChange } from "@/lib/change-preview";
 import { PROPOSAL_FALLBACK, type Reference } from "@/lib/conversation";
 import { type Doc } from "@/lib/editor";
 import type { Discussion } from "./useDiscussion";
-import { directions } from "./TravelLeg";
+import { directions, travelDuration } from "./TravelLeg";
+import { TicketPreview } from "./TicketPreview";
 import { AirMail, BotMark as PaperPlane } from "../TravelbotArt";
 import styles from "./tools.module.css";
 
@@ -73,7 +74,7 @@ function Welcome({ chat, suggest }: { chat: Discussion; suggest: (value: string)
     <AirMail className={styles.airmail} />
     <h3>{chat.selected ? "About this stop" : "What’s next for your trip?"}</h3>
     <p>{chat.selected ? "Ask about " + chat.selected.stop.name + " or try one of these."
-      : "Ask about your itinerary, paste a booking or attach a screenshot. You approve every change."}</p>
+      : "Ask about your itinerary, paste a booking or attach a flight ticket. You approve every change."}</p>
     <div className={styles.starters}>
       {choices.map(([Icon, text, value]) => <button type="button" key={text} onClick={() => suggest(value)}>
         <Icon size={18} /> {text} <ArrowUpRight size={16} />
@@ -92,6 +93,7 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
   const stick = useRef(true);
   const [uploadError, setUploadError] = useState("");
   const [reading, setReading] = useState(false);
+  const [ticket, setTicket] = useState<File>();
   const generation = useRef(0);
   const key = selected?.stop.key;
   const messages = turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => turn.question);
@@ -123,12 +125,16 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
     void chat.send();
   }
 
-  async function attach(image: File) {
+  async function attach(source: File) {
     const current = ++generation.current;
     setReading(true);
     setUploadError("");
     try {
-      const url = await screenshot(image);
+      if (bookingFileKind(source) === "pdf") {
+        setTicket(source);
+        return;
+      }
+      const url = await screenshot(source);
       if (generation.current === current) chat.setAttachment({ image: url });
     } catch (cause) {
       if (generation.current === current) setUploadError(cause instanceof Error ? cause.message : "Try a different image.");
@@ -138,6 +144,10 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
   }
 
   return <>
+    {ticket && <TicketPreview file={ticket} onClose={image => {
+      setTicket(undefined);
+      if (image) chat.setAttachment({ image });
+    }} />}
     <div className={styles.body} ref={body} onScroll={e => {
       if (!stream) return;
       const el = e.currentTarget;
@@ -178,7 +188,7 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
           {"image" in attachment
             ? <span style={{ backgroundImage: "url(" + attachment.image + ")" }} />
             : <FileText size={20} />}
-          {"image" in attachment ? "Booking screenshot" : "Pasted booking"}
+          {"image" in attachment ? "Booking image" : "Pasted booking"}
           <button type="button" aria-label="Remove attachment" disabled={disabled} onClick={() => {
             chat.setAttachment(undefined);
             setUploadError("");
@@ -208,15 +218,15 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
             }
           }} />
         <div className={styles.sendRow}>
-          <input type="file" ref={file} hidden accept="image/jpeg,image/png,image/webp"
+          <input type="file" ref={file} hidden accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
             onChange={e => {
               const image = e.target.files?.[0];
               e.target.value = "";
               if (image) void attach(image);
             }} />
-          <button type="button" className={styles.attachButton} title="Attach screenshot" aria-label="Attach screenshot"
+          <button type="button" className={styles.attachButton} title="Attach a flight ticket or booking screenshot (PDF, JPEG, PNG or WebP)"
             disabled={disabled || reading || !!attachment} onClick={() => file.current?.click()}>
-            {reading ? <LoaderCircle className={styles.spin} size={18} /> : <ImagePlus size={18} />} Screenshot
+            {reading ? <LoaderCircle className={styles.spin} size={18} /> : <Paperclip size={18} />} Attach ticket
           </button>
           {chat.task === "chat" ? <button type="button" className={styles.send} onClick={chat.cancel} aria-label="Stop reply"><Square size={13} fill="currentColor" /></button>
             : <button type="submit" className={styles.send} disabled={locked || reading || (!chat.draft.trim() && !attachment)} aria-label="Send message"><ArrowUp size={19} /></button>}
@@ -257,9 +267,11 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
     : stops[1] && "Before " + stops[1].name);
   const place = [change.name || target, change.address ?? current?.address].filter(Boolean).join(", ");
   // A single directions link can represent both legs only for a consistent mode.
-  const mode = current?.travel?.mode;
-  const route = kind === "replace" && stops && index > 0 && index === stop &&
-    (mode === "walk" || mode === "drive" || mode === "bike") && doc.days[day].stops[stop + 1]?.travel?.mode === mode
+  const { inbound, outbound } = change.journeys ?? {};
+  const mode = change.journeys ? inbound?.mode : current?.travel?.mode;
+  const nextMode = change.journeys ? outbound?.mode : doc.days[day]?.stops[stop + 1]?.travel?.mode;
+  const route = (kind === "replace" || kind === "add") && stops && index > 0 && stops[index + 1] &&
+    (mode === "walk" || mode === "drive" || mode === "bike") && nextMode === mode
     ? directions(stops[index - 1], stops[index + 1], mode, stops[index]) : null;
   const title = { add: "Add a stop", update: "Update", move: "Move", replace: "Replace", remove: "Remove" }[kind];
   return <article className={styles.proposal}>
@@ -276,6 +288,14 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
             {kind !== "remove" && <strong>{after || "Clear"}</strong>}
           </dd>
         </div>)}
+        {inbound && stops && <div>
+          <dt>From</dt>
+          <dd>{stops[index - 1].name} · <strong>{travelDuration(inbound.minutes)} {inbound.mode}</strong></dd>
+        </div>}
+        {outbound && stops && <div>
+          <dt>To</dt>
+          <dd>{stops[index + 1].name} · <strong>{travelDuration(outbound.minutes)} {outbound.mode}</strong></dd>
+        </div>}
       </dl>
       {(kind === "replace" || kind === "add" || change.address) && (
         <a className={styles.verify} href={route || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place)}

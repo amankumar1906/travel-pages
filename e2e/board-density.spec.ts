@@ -18,6 +18,34 @@ const trip = JSON.stringify({
   ],
 });
 
+test("wrapped LA addresses and venue titles keep Day 4 level with the other days", async ({ page, isMobile }) => {
+  test.skip(isMobile, "This compares four columns at laptop size.");
+  await page.setViewportSize({ width: 1512, height: 805 });
+  const days = Array.from({ length: 6 }, (_, d) => ({
+    date: "2026-12-" + (25 + d),
+    activities: [
+      d ? { name: "Bradbury Building", address: "304 S Broadway, Los Angeles, CA" }
+        : { name: "Will Rogers State Beach", address: "17000 Pacific Coast Highway, Pacific Palisades, CA" },
+      { name: d === 2 ? "Academy Museum of Motion Pictures in Los Angeles" : "Lunch" },
+      { name: "Gallery" },
+    ],
+    ...(d < 5 && { overnight: { kind: "stay", name: "Rental" } }),
+  }));
+  await importTrip(page, JSON.stringify({ title: "Six days in LA", days }));
+  await page.evaluate(() => document.fonts.ready);
+  const spread = (selector: string) => page.locator(selector).evaluateAll(items => {
+    const tops = items.map(item => item.getBoundingClientRect().top);
+    return Math.max(...tops) - Math.min(...tops);
+  });
+  for (const view of ["View all 6 days", "Back to day view", "Zoom out"]) {
+    for (const selector of ['[data-row="1"]', '[data-row="2"]', '[data-overnight]']) {
+      await expect.poll(() => spread(selector), { timeout: 2000 }).toBeLessThan(1);
+    }
+    await page.getByRole("button", { name: view, exact: true }).click();
+  }
+  await expect.poll(() => spread('[data-row="2"]')).toBeLessThan(1);
+});
+
 test("the board skips repeated venue addresses, keeps directions and wraps long hotel names", async ({ page }) => {
   await importTrip(page, trip);
   const first = day(page, 1);

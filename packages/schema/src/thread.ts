@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { preferenceText, progressSchema } from "./planning.ts";
-import { LIMITS, pinSchema } from "./trip.ts";
+import { LIMITS, pinSchema, travelSchema } from "./trip.ts";
+
+// The approval preview carries only measured durations for the two affected
+// connections. These are server results, never arguments to an AI tool.
+const journey = travelSchema.extend({
+  mode: z.enum(["walk", "drive"]),
+  minutes: z.int().positive(),
+  source: z.literal("route"),
+});
 
 // Null leaves an existing field alone. An empty string explicitly clears it.
 // Every turn can propose at most one mutation. Day and stop indices are zero-based.
@@ -14,10 +22,13 @@ export const changeSchema = z.strictObject({
   address: z.string().max(LIMITS.address).nullable(),
   // Only the server's place matcher attaches a pin to a proposed venue.
   pin: pinSchema.extend({ source: z.literal("auto") }).optional(),
+  journeys: z.strictObject({ inbound: journey.optional(), outbound: journey.optional() }).optional(),
   time: z.string().regex(/^(?:([01]\d|2[0-3]):[0-5]\d)?$/).nullable(),
   notes: z.string().max(LIMITS.notes).nullable(),
 }).refine(change => !change.pin || change.kind === "add" || change.kind === "replace", {
   path: ["pin"], message: "A pin can only accompany a new or replacement stop.",
+}).refine(change => !change.journeys || (change.pin && (change.journeys.inbound || change.journeys.outbound)), {
+  path: ["journeys"], message: "Only a pinned proposal can include measured travel.",
 });
 export type Change = z.infer<typeof changeSchema>;
 

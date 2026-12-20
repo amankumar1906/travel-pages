@@ -15,6 +15,7 @@ import styles from "./travel.module.css";
 type Props = {
   from: Stop;
   to: Stop;
+  suggested?: Travel;
   onSave: (travel?: Travel) => void;
 };
 
@@ -69,13 +70,14 @@ export function TravelTime({ travel, review = false }: { travel?: Travel; review
   </>;
 }
 
-export function TravelLeg({ from, to, onSave }: Props) {
+export function TravelLeg({ from, to, onSave, suggested }: Props) {
   const [editing, setEditing] = useState(false);
-  const travel = to.travel;
-  const action = travel ? "Edit travel" : "Add travel";
+  const travel = to.travel ?? suggested;
+  const action = to.travel ? "Edit travel" : "Add travel";
   const label = action + " from " + from.name + " to " + to.name;
   const id = useId();
-  const description = travel && [modes[travel.mode].label, summary(travel), travel.source && sources[travel.source]]
+  const description = travel && [modes[travel.mode].label, summary(travel), travel.source && sources[travel.source],
+    !to.travel && "Suggested by Azure Maps. Select to save."]
     .filter(Boolean).join(" · ");
   return (
     <>
@@ -96,17 +98,17 @@ export function TravelLeg({ from, to, onSave }: Props) {
       </button>
       {travel && <span id={id} hidden>{description}</span>}
       {editing && (
-        <TravelDialog from={from} to={to} onSave={onSave} onClose={() => setEditing(false)} />
+        <TravelDialog from={from} to={to} suggested={suggested} onSave={onSave} onClose={() => setEditing(false)} />
       )}
     </>
   );
 }
 
-function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => void }) {
+function TravelDialog({ from, to, suggested, onSave, onClose }: Props & { onClose: () => void }) {
   const uid = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
-  const original = to.travel;
+  const original = to.travel ?? suggested;
   const [mode, setMode] = useState<TravelMode>(original?.mode ?? "walk");
   const [minutes, setMinutes] = useState(original?.minutes?.toString() ?? "");
   const [km, setKm] = useState(original?.km?.toString() ?? "");
@@ -119,7 +121,8 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
   const canRoute = mode === "walk" || mode === "drive";
   const working = pending !== null;
   const progress = pending === "route" ? "Calculating route…" : "Estimating…";
-  const provenance = source === "ai" ? "AI estimate" : source ? sources[source] : "Travel details";
+  const provenance = source === "route" && !to.travel ? "Suggested by Azure Maps"
+    : source === "ai" ? "AI estimate" : source ? sources[source] : "Travel details";
 
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -195,7 +198,7 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
       return;
     }
     const leg = result.data;
-    if (!original || leg.mode !== original.mode || leg.minutes !== original.minutes ||
+    if (!to.travel || !original || leg.mode !== original.mode || leg.minutes !== original.minutes ||
         leg.km !== original.km || leg.source !== original.source) {
       onSave(leg);
     }
@@ -213,7 +216,7 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
     >
       <form className={modal.form} onSubmit={submit}>
         <div className={modal.header}>
-          <h2 id={uid + "-title"}>{original ? "Edit travel" : "Add travel"}</h2>
+          <h2 id={uid + "-title"}>{to.travel ? "Edit travel" : "Add travel"}</h2>
           <button type="button" className={modal.close} aria-label="Close" onClick={onClose}>
             <X size={20} aria-hidden="true" />
           </button>
@@ -292,7 +295,7 @@ function TravelDialog({ from, to, onSave, onClose }: Props & { onClose: () => vo
         {error && <p className="error" role="alert">{error}</p>}
 
         <div className={modal.actions}>
-          {original && (
+          {to.travel && (
             <button type="button" className={"btn " + modal.remove} aria-label="Clear travel"
               onClick={() => { onSave(); onClose(); }}>
               <Trash2 size={16} aria-hidden="true" /><span>Clear</span>

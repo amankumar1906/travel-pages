@@ -52,6 +52,7 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   const header = page.getByRole("banner");
   await expect(header.getByRole("button", { name: "Trip checks" })).toBeInViewport();
   await expect(open).toContainText("Trip checks", { useInnerText: true });
+  await expect(open).not.toContainText("Timing & routes");
   await expect(open).toHaveAccessibleDescription(/timing, routes and map pins/);
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
   await expect(open).toBeInViewport();

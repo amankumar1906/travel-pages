@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatDay, formatRange, pluralDays } from "@itinerary/schema";
-import { getBrief, startDraft, type BriefInput, type Plan } from "@/lib/draft";
+import { getBrief, startDraft, type BriefInput, type BriefProgress, type Plan } from "@/lib/draft";
 import { CoverPhoto } from "./editor/CoverPhoto";
 import { BotMark } from "./TravelbotArt";
 import styles from "./planning.module.css";
@@ -14,6 +14,17 @@ type Props = {
   setBuilding: (value: boolean) => void;
   onCreated: () => void;
 };
+
+function progressLabel(progress: BriefProgress | "sending") {
+  if (progress === "sending") return "Sending your trip details";
+  switch (progress.stage) {
+    case "dates": return "Checking destination and dates";
+    case "preferences": return "Organizing your preferences";
+    case "outline": return progress.days ? "Outlining " + pluralDays(progress.days) : "Outlining each day";
+    case "summary": return "Writing your trip summary";
+    case "question": return "Preparing a follow-up question";
+  }
+}
 
 function Summary({ plan }: { plan: Plan }) {
   return (
@@ -48,7 +59,8 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
   const [turns, setTurns] = useState<BriefInput["turns"]>([]);
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [waiting, setWaiting] = useState(false);
+  const [progress, setProgress] = useState<BriefProgress | "sending" | null>(null);
+  const waiting = progress !== null;
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -60,12 +72,12 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
   useLayoutEffect(() => {
     const element = log.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [waiting, turns, error]);
+  }, [progress, turns, error]);
 
   function cancel() {
     request.current?.abort();
     request.current = null;
-    setWaiting(false);
+    setProgress(null);
     input.current?.focus();
   }
 
@@ -74,13 +86,14 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
     if (request.current || !question || building) return;
     const controller = new AbortController();
     request.current = controller;
-    setWaiting(true);
+    setProgress("sending");
     setError("");
     try {
       // Keep the original request as well as the most recent clarifications.
       const history = turns.length > 8 ? [turns[0], ...turns.slice(-7)] : turns;
       const reply = await getBrief(history, question,
-        AbortSignal.any([controller.signal, AbortSignal.timeout(48_000)]));
+        AbortSignal.any([controller.signal, AbortSignal.timeout(48_000)]),
+        event => { if (request.current === controller) setProgress(event); });
       if (controller.signal.aborted) return;
       setTurns([...history, { question, answer: reply.answer }]);
       setPlan(reply.plan);
@@ -95,7 +108,7 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
     } finally {
       if (request.current === controller) {
         request.current = null;
-        setWaiting(false);
+        setProgress(null);
       }
     }
   }
@@ -137,7 +150,9 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
             <p className={styles.question}>{message.trim()}</p>
             <div className={styles.reply}>
               <BotMark className={styles.mark} />
-              <span className={styles.thinking}>Thinking…</span>
+              <span className={styles.progress} role="status" aria-atomic="true">
+                {progressLabel(progress)}<span className={styles.dots} aria-hidden="true"><i /><i /><i /></span>
+              </span>
             </div>
           </div>
         )}
@@ -171,7 +186,7 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
             }}
           />
           {waiting
-            ? <button type="button" onClick={cancel} aria-label="Stop reply"><Square size={14} fill="currentColor" /></button>
+            ? <button key="stop" type="button" onClick={cancel} aria-label="Stop reply"><Square size={14} fill="currentColor" /></button>
             : <button type="submit" aria-label="Send message" disabled={!message.trim() || building}><ArrowUp size={20} /></button>}
         </form>
         <p id="planning-privacy" className={styles.note}>Leave out private details. Azure AI and anyone with the trip link can read your messages.</p>

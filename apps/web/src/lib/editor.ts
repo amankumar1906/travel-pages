@@ -106,7 +106,7 @@ export function findStop(
  * that starts later, so adding by hand keeps the day in time order. A stop
  * without a time, or later than everything else, goes last.
  */
-export function insertIndex(stops: ReadonlyArray<Stop>, time: string): number {
+export function insertIndex(stops: ReadonlyArray<Pick<Activity, "time">>, time: string): number {
   if (!time) return stops.length;
   const later = stops.findIndex((stop) => stop.time && stop.time > time);
   return later === -1 ? stops.length : later;

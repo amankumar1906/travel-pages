@@ -261,6 +261,7 @@
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } }
 .dayHeader {
   display: flex;
+  min-height: var(--content-height, 0);
   align-items: center;
   justify-content: space-between;
   gap: .35rem;
@@ -314,6 +315,7 @@
   box-shadow: 0 2px 5px #24231108, 0 1px 2px #24231104;
 }
 .stop {
+  min-height: calc(var(--content-height, 0px) + 2px);
   transition: border-color .18s, box-shadow .18s;
   scroll-margin-top: calc(var(--offset) - 4rem);
 }
@@ -344,6 +346,9 @@
   color: var(--muted);
   letter-spacing: -.012em;
 }
+/* The whole stretched card, including the space below a shorter address, opens the editor. */
+.stop > .summary { position: static; }
+.stop > .summary::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .time { font-variant-numeric: tabular-nums; font-weight: 575; color: var(--ink-soft); }
 .name {
   margin-top: .38rem;

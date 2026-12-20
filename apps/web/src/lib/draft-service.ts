@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { COVER_IDS, eachDate, TRAVEL_MODES } from "@itinerary/schema";
+import { countDays, COVER_IDS, eachDate, MAX_DRAFT_DAYS, TRAVEL_MODES } from "@itinerary/schema";
 import { events } from "./chat-service";
-import { briefResult, draftEvent, type BriefInput, type DraftEvent, type DraftInput } from "./draft";
+import { briefResult, DRAFT_BATCH_SIZE, draftEvent, type BriefEvent, type BriefInput, type BriefProgress, type DraftEvent, type DraftInput } from "./draft";
 import { PlanningError, requestAzure } from "./plan-service";
 import { resolvePlace } from "./place-search";
 import { checkedDay, planningFields } from "./draft-verification";
@@ -36,22 +36,86 @@ function format(name: string, schema: z.ZodType) {
   return { format: { name, type: "json_schema", strict: true, schema: z.toJSONSchema(schema) } };
 }
 
-export async function prepareBrief(input: BriefInput, signal: AbortSignal, verify = false) {
+const briefError = "I couldn’t confirm the plan. Try specifying the destination and exact travel dates.";
+
+function parseBrief(text: string) {
+  const result = briefResult.safeParse(JSON.parse(text));
+  if (!result.success) throw new PlanningError(briefError);
+  return result.data;
+}
+
+// The provider writes plan before answer. Use field boundaries only for
+// status hints. Never send partial text or reasoning to the browser.
+function briefProgress(text: string): BriefProgress {
+  if (/"plan"\s*:\s*null/.test(text)) return { type: "progress", stage: "question" };
+  if (/"answer"\s*:/.test(text)) return { type: "progress", stage: "summary" };
+  if (/"headings"\s*:\s*\[/.test(text)) {
+    const start = /"start"\s*:\s*"([\d-]+)"/.exec(text)?.[1];
+    const end = /"end"\s*:\s*"([\d-]+)"/.exec(text)?.[1];
+    const days = countDays(start ?? "", end ?? "");
+    return { type: "progress", stage: "outline", ...(days && days > 0 && days <= MAX_DRAFT_DAYS && { days }) };
+  }
+  return { type: "progress", stage: /"preferences"\s*:/.test(text) ? "preferences" : "dates" };
+}
+
+function streamBrief(body: ReadableStream<Uint8Array>, signal: AbortSignal, cancel: AbortController) {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: BriefEvent) => {
+        if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+      };
+      let text = "";
+      let last = briefProgress(text);
+      send(last);
+      try {
+        for await (const event of events(body, 1_000_000)) {
+          signal.throwIfAborted();
+          if (event.type === "response.output_text.delta") {
+            if (typeof event.delta !== "string" || text.length + event.delta.length > 32_000) break;
+            text += event.delta;
+            const current = briefProgress(text);
+            if (current.stage !== last.stage) send(current);
+            last = current;
+          } else if (event.type === "response.completed" && event.response?.status === "completed") {
+            send({ type: "done", result: parseBrief(text) });
+            return;
+          } else if (["response.failed", "response.incomplete", "response.refusal.delta", "error"].includes(event.type)) break;
+        }
+        throw new Error();
+      } catch (error) {
+        send({ type: "error", message: error instanceof PlanningError ? error.message : "The reply was interrupted. Please send your message again." });
+      } finally {
+        if (!cancel.signal.aborted) controller.close();
+      }
+    },
+    cancel() { cancel.abort(); },
+  }), { headers: {
+    "Content-Type": "application/x-ndjson; charset=utf-8",
+    "Cache-Control": "no-store, no-transform",
+    "X-Accel-Buffering": "no",
+  } });
+}
+
+export async function prepareBrief(input: BriefInput, signal: AbortSignal, verify = false, stream = false) {
   const fields = verify ? planFields.extend({ commitments: z.array(commitment) }) : planFields;
-  const outline = z.strictObject({ answer: z.string(), plan: fields.nullable() });
+  const outline = z.strictObject({ plan: fields.nullable(), answer: z.string() });
+  const cancel = new AbortController();
+  const active = AbortSignal.any([signal, cancel.signal]);
   const response = await requestAzure({
     instructions: [instructions, briefing, verify && keepPlans].filter(Boolean).join("\n"),
     input: JSON.stringify({ today: input.today, conversation: input.turns, message: input.message }),
-    text: format("trip_brief", outline), max_output_tokens: 2000,
-  }, signal);
+    stream, text: format("trip_brief", outline), max_output_tokens: 2000,
+  }, active);
+  if (stream) {
+    if (!response.body) throw new PlanningError(briefError);
+    return streamBrief(response.body, active, cancel);
+  }
   const result = await response.json();
   const text = result.output?.find((part: { type: string }) => part.type === "message")
     ?.content?.find((part: { type: string }) => part.type === "output_text")?.text;
-  if (result.status === "completed" && typeof text === "string") {
-    const parsed = briefResult.safeParse(JSON.parse(text));
-    if (parsed.success) return parsed.data;
-  }
-  throw new PlanningError("I couldn’t confirm the plan. Try specifying the destination and exact travel dates.");
+  if (result.status !== "completed" || typeof text !== "string") throw new PlanningError(briefError);
+  return Response.json(parseBrief(text), { headers: { "Cache-Control": "no-store" } });
 }
 
 const activity = z.strictObject({
@@ -113,8 +177,8 @@ async function locateDay(day: DraftEvent, signal: AbortSignal) {
 // Azure streams JSON as arbitrarily split text. Walk complete child objects of
 // {"days":[...]} while ignoring braces inside strings, including escaped quotes.
 // Validate each child separately so a later interruption preserves earlier days.
-async function readBatch(body: ReadableStream<Uint8Array>, dates: string[], from: number, send: Send,
-  signal: AbortSignal, finish: (raw: unknown, date: string, index: number) => Promise<DraftEvent>) {
+async function readBatch(body: ReadableStream<Uint8Array>, size: number, signal: AbortSignal,
+  accept: (raw: unknown, offset: number) => Promise<void>) {
   let text = "", depth = 0, start = 0, end = 0, count = 0;
   let quoted = false, escaped = false;
   let last: unknown;
@@ -137,29 +201,30 @@ async function readBatch(body: ReadableStream<Uint8Array>, dates: string[], from
         }
         if (char === "}" && --depth === 1) {
           end = i + 1;
-          if (count >= dates.length) throw new PlanningError(interrupted);
+          if (count >= size) throw new PlanningError(interrupted);
           const raw: unknown = JSON.parse(text.slice(start, end));
-          if (count === dates.length - 1) last = raw;
-          else send(await finish(raw, dates[count], from + count));
+          if (count === size - 1) last = raw;
+          else await accept(raw, count);
           count++;
         }
       }
     } else if (event.type === "response.completed") {
       // Hold the final day until the provider confirms the whole batch.
       if (event.response?.status !== "completed" || !last || !/^\s*\]\s*\}\s*$/.test(text.slice(end))) break;
-      send(await finish(last, dates[count - 1], from + count - 1));
-      send({ type: "done" });
+      await accept(last, count - 1);
       return;
     } else if (["error", "response.failed", "response.incomplete", "response.refusal.delta"].includes(event.type)) break;
   }
   throw new PlanningError(interrupted);
 }
 
-export async function streamDraft({ plan, from, previous }: DraftInput, signal: AbortSignal, withPins = true, verify = false) {
+export async function streamDraft({ plan, from, previous }: DraftInput, signal: AbortSignal,
+  withPins = true, verify = false, parallel = false) {
   const dates = eachDate(plan.start, plan.end);
-  const requested = dates.slice(from, from + 3);
+  const requested = dates.slice(from, from + DRAFT_BATCH_SIZE);
   const cancel = new AbortController();
-  const active = AbortSignal.any([signal, cancel.signal]);
+  const failed = new AbortController();
+  const active = AbortSignal.any([signal, cancel.signal, failed.signal]);
   const deadline = Date.now() + 38_000;
   const days = verify ? plannedDay : dayOutput;
   const response = await requestAzure({
@@ -179,20 +244,51 @@ export async function streamDraft({ plan, from, previous }: DraftInput, signal: 
       const send: Send = event => {
         if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
       };
-      try {
-        await readBatch(body, requested, from, send, active, async (raw, date, index) => {
-          if (verify) {
-            const day = plannedDay.parse(raw);
-            if (day.date !== date) throw new PlanningError(interrupted);
-            // A difficult day must not consume the next day's map budget.
-            return checkedDay(day, index, plan, createVerifier(active), active, deadline, send);
-          }
-          const day = normalize(raw, date, index);
-          if (withPins) await locateDay(day, active);
-          return day;
+      async function prepare(raw: unknown, date: string, index: number) {
+        if (verify) {
+          const day = plannedDay.parse(raw);
+          if (day.date !== date) throw new PlanningError(interrupted);
+          // A difficult day must not consume the next day's map budget.
+          return checkedDay(day, index, plan, createVerifier(active), active, deadline, send);
+        }
+        const day = normalize(raw, date, index);
+        if (withPins) await locateDay(day, active);
+        return day;
+      }
+
+      // One model response keeps the whole outline in context. Start each
+      // day's checks as its JSON arrives, then publish only a contiguous
+      // prefix. A slow repair on Monday must never let Tuesday save first.
+      let next = from;
+      let ordered = Promise.resolve();
+      async function accept(raw: unknown, offset: number) {
+        active.throwIfAborted();
+        const index = from + offset;
+        // Capture failures immediately, even when waiting on a previous day.
+        const result = prepare(raw, requested[offset], index).then(day => {
+          if (!active.aborted && index > next) send({ type: "progress", index, stage: "ready" });
+          return { day };
+        }, (error: unknown) => ({ error }));
+        ordered = ordered.then(async () => {
+          const item = await result;
+          if (active.aborted) return;
+          if ("error" in item) return failed.abort(item.error);
+          send(item.day);
+          next++;
         });
+        // Older clients reject progress for anything beyond the next day.
+        if (!parallel) await ordered;
+      }
+      try {
+        await readBatch(body, requested.length, active, accept);
+        await ordered;
+        active.throwIfAborted();
+        send({ type: "done" });
       } catch (error) {
-        send({ type: "error", message: error instanceof PlanningError ? error.message : interrupted });
+        // A truncated response may follow one or two complete, valid days.
+        await ordered;
+        const reason = failed.signal.reason ?? error;
+        send({ type: "error", message: reason instanceof PlanningError ? reason.message : interrupted });
       } finally {
         if (!cancel.signal.aborted) controller.close();
       }

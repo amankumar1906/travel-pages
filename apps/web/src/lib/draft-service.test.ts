@@ -51,6 +51,94 @@ function parse(text: string) {
   return text.trim().split("\n").map(line => draftEvent.parse(JSON.parse(line)));
 }
 
+function verifiedBatch() {
+  const days = [1, 2, 3].map(n => {
+    const item = day(n);
+    return { ...item, activities: [{ ...item.activities[0], name: "Garden " + n,
+      visitMinutes: 45, fixed: false, required: false }] };
+  });
+  mock.mockResolvedValueOnce(new Response(new Blob([chunk(JSON.stringify({ days })), complete])));
+}
+
+it("checks three days in parallel but holds finished days until every earlier day is ready", async () => {
+  verifiedBatch();
+  const point = { lat: 35, lon: 135 };
+  let release!: () => void;
+  const slow = new Promise<typeof point>(resolve => { release = () => resolve(point); });
+  vi.mocked(resolvePlace).mockImplementation(async p => p.name === "Garden 1" ? slow : point);
+  const response = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel",
+    }, body: JSON.stringify(draft),
+  }));
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const next = async () => parse((await reader.read()).value!)[0];
+  try {
+    const pending = await Promise.all(Array.from({ length: 5 }, next));
+    expect(pending).toEqual(expect.arrayContaining([
+      ...[0, 1, 2].map(index => ({ type: "progress", index, stage: "checking" })),
+      ...[1, 2].map(index => ({ type: "progress", index, stage: "ready" })),
+    ]));
+    expect(mock).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+  }
+  for (const index of [0, 1, 2]) expect(await next()).toMatchObject({ type: "day", index });
+  expect(await next()).toEqual({ type: "done" });
+});
+
+it("keeps a verified prefix when a later day failed first, and cancels the tail", async () => {
+  verifiedBatch();
+  const point = { lat: 35, lon: 135 };
+  let release!: () => void;
+  const slow = new Promise<typeof point>(resolve => { release = () => resolve(point); });
+  let third: AbortSignal | undefined;
+  vi.mocked(resolvePlace).mockImplementation(async (p, signal) => {
+    if (p.name === "Garden 1") return slow;
+    if (p.name === "Garden 2") return null;
+    third = signal;
+    return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+  });
+  const response = await streamDraft(draft, new AbortController().signal, true, true, true);
+  const output = response.text();
+  try {
+    await vi.waitFor(() => expect(third).toBeDefined(), { timeout: 500 });
+    expect(third!.aborted).toBe(false);
+  } finally {
+    release();
+  }
+  expect(parse(await output).filter(e => e.type !== "progress")).toMatchObject([
+    { type: "day", index: 0 }, { type: "error", message: expect.stringContaining("Day 2 paused") },
+  ]);
+  expect(third!.aborted).toBe(true);
+});
+
+it("cancels pending map lookups when a user pauses a batch", async () => {
+  verifiedBatch();
+  const signals: AbortSignal[] = [];
+  vi.mocked(resolvePlace).mockImplementation(async (_, signal) => {
+    signals.push(signal);
+    return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+  });
+  const response = await streamDraft(draft, new AbortController().signal, true, true, true);
+  const reader = response.body!.getReader();
+  for (let i = 0; i < 3; i++) await reader.read();
+  await reader.cancel();
+  expect(signals).toHaveLength(3);
+  expect(signals.every(s => s.aborted)).toBe(true);
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it("keeps progress strictly ordered for an older client", async () => {
+  verifiedBatch();
+  vi.mocked(resolvePlace).mockResolvedValue({ lat: 35, lon: 135 });
+  const response = await streamDraft(draft, new AbortController().signal, true, true);
+  expect(parse(await response.text())).toMatchObject([
+    ...[0, 1, 2].flatMap(index => [{ type: "progress", index, stage: "checking" }, { type: "day", index }]),
+    { type: "done" },
+  ]);
+});
+
 it("pins only matched stops in a new draft, even when another lookup fails", async () => {
   vi.mocked(resolvePlace).mockResolvedValueOnce({ lat: 35.01, lon: 135.72 })
     .mockRejectedValueOnce(new Error("Search unavailable"));

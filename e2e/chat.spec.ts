@@ -318,6 +318,74 @@ test("a detour previews both walks through the replacement before approval", asy
   expect(await storedTrip(page)).toEqual(original);
 });
 
+test("Tongva Park keeps both measured journeys across a shared proposal, approval and reload", async ({ page }) => {
+  const inbound = { mode: "drive", minutes: 12, km: 6, source: "route" };
+  const outbound = { mode: "walk", minutes: 7, km: .5, source: "route" };
+  const change = { ...base, kind: "replace", name: "Tongva Park", address: "Santa Monica, CA",
+    pin: { lat: 34.011, lon: -118.493, source: "auto" }, journeys: { inbound, outbound } };
+  const original = { title: "Los Angeles", days: [{ date: "2026-12-25", activities: [
+    { name: "Will Rogers State Beach", time: "10:00" },
+    { name: "Santa Monica Beach", time: "11:30", travel: { mode: "walk", minutes: 49 } },
+    { name: "Santa Monica Pier", time: "13:30", travel: { mode: "walk", minutes: 21 } },
+    { name: "Palisades Park", time: "15:15", travel: { mode: "walk", minutes: 14 } },
+  ] }] };
+  const chat = await prepareTrip(page, [{ answer: "Try the park.", change }], [], original);
+  await chat.open.click();
+  await chat.send("Replace Santa Monica Beach with a park nearby.");
+  expect(await storedTrip(page)).toEqual(original);
+  await page.reload();
+  await chat.open.click();
+  await expect(chat.dialog).toContainText("12 min drive");
+  await expect(chat.dialog).toContainText("7 min walk");
+  await expect(chat.dialog).not.toContainText("Resets");
+  await saved(page, "PUT", () => chat.approve.click());
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Edit travel from Will Rogers State Beach to Tongva Park" })).toHaveText("12 min");
+  await expect(page.getByRole("button", { name: "Edit travel from Tongva Park to Santa Monica Pier" })).toHaveText("7 min");
+  const stops = (await storedTrip(page)).days[0].activities;
+  expect(stops[1]).toMatchObject({ time: "11:30", pin: change.pin, travel: inbound });
+  expect(stops[2].travel).toEqual(outbound);
+  expect(stops[3]).toEqual(original.days[0].activities[3]);
+  expect(chat.writes).toHaveLength(1);
+});
+
+test("an earlier Tongva Park replacement previews missing times on reopen without writing", async ({ page }) => {
+  const pin = (lat: number, lon: number) => ({ lat, lon, source: "auto" });
+  const change = { ...base, kind: "replace", name: "Tongva Park", address: "Santa Monica, CA",
+    pin: pin(34.011, -118.493) };
+  const original = { title: "Los Angeles", days: [{ date: "2026-12-25", activities: [
+    { name: "Will Rogers State Beach", pin: pin(34.036, -118.54) },
+    { name: "Santa Monica Beach", pin: pin(34.009, -118.497) },
+    { name: "Santa Monica Pier", pin: pin(34.008, -118.497) },
+  ] }] };
+  const chat = await prepareTrip(page, [{ answer: "Try the park.", change }], [], original);
+  await chat.open.click();
+  await chat.send("Replace Santa Monica Beach with a park nearby.");
+  await saved(page, "PUT", () => chat.approve.click());
+  const requests: string[] = [];
+  await page.route("**/api/plan", route => {
+    const { task, mode, from, to } = route.request().postDataJSON();
+    expect(task).toBe("estimate");
+    expect(from.pin && to.pin).toBeTruthy();
+    requests.push(mode);
+    return route.fulfill({ json: { travel: { mode, source: "route", minutes: mode === "drive" ? 12 : 7 } } });
+  });
+  await page.reload();
+  const first = page.getByRole("button", { name: /from Will Rogers State Beach to Tongva Park/ });
+  const second = page.getByRole("button", { name: /from Tongva Park to Santa Monica Pier/ });
+  await expect(first).toHaveText("12 min");
+  await expect(second).toHaveText("7 min");
+  expect(chat.writes).toHaveLength(1);
+  expect((await storedTrip(page)).days[0].activities[1].travel).toBeUndefined();
+  await first.click();
+  const dialog = page.getByRole("dialog", { name: "Add travel" });
+  await expect(dialog.getByLabel("Minutes")).toHaveValue("12");
+  await andSaved(page, () => dialog.getByRole("button", { name: "Save" }).click());
+  await expect(second).toHaveText("7 min");
+  expect((await storedTrip(page)).days[0].activities[1].travel).toMatchObject({ mode: "drive", minutes: 12, source: "route" });
+  expect(requests.sort()).toEqual(["drive", "walk"]);
+});
+
 test("another browser can discard and approve shared replacements without repeating the AI review", async ({ page, browser }) => {
   const first = { ...base, kind: "replace", name: "River Cafe", address: "South Bank" };
   const second = { ...first, name: "Orchard Cafe", address: "North Street" };

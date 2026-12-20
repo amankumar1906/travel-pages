@@ -26,6 +26,7 @@ import { CalendarDays, Image as ImageIcon, Play } from "lucide-react";
 import dynamic from "next/dynamic";
 import { ExportPdf } from "./ExportPdf";
 import { TravelLeg } from "./TravelLeg";
+import { useMissingRoutes } from "./useMissingRoutes";
 import { OvernightPlan } from "./OvernightPlan";
 import type { SharedPlan } from "./useAutosave";
 import { useDiscussion } from "./useDiscussion";
@@ -70,6 +71,7 @@ type Undo = {
 export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, status, tripChat, notice, busy, shared, onThreadChange }: Props) {
   const uid = useId();
   const [doc, setDoc] = useState(() => fromTrip(initialTrip));
+  const previewRoute = useMissingRoutes(doc, !!shared?.initial?.turns.some(turn => turn.outcome === "applied"));
   const [highlight, setHighlight] = useState<string>();
   function dispatch(action: Action) {
     discussion.edited(action.type !== "title" && action.type !== "cover");
@@ -295,7 +297,7 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
                     <CircleAlert size={17} />
                   </button>
                 )}
-                {next && <TravelLeg from={stop} to={next}
+                {next && <TravelLeg from={stop} to={next} suggested={previewRoute(stop, next)}
                   onSave={travel => edit({ type: "travel", key: next.key, travel })} />}
               </>
             )}

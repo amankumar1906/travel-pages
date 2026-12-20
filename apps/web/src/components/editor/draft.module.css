@@ -11,12 +11,16 @@
 .buttons { flex-wrap: wrap; }
 .waiting { position: relative; border: 1px dashed #dad8d3; border-radius: 15px; color: var(--muted); padding: 1.15rem; font-size: .96rem; min-height: 6rem; overflow: hidden; }
 .waiting[data-working] { border-color: #c89874; background: #fcf8f4; color: #873e27; }
+.waiting small { display: block; margin-top: .32rem; font-size: .8rem; }
 .waiting[data-working]::after { content: ""; position: absolute; bottom: 0; left: 0; width: 38%; height: 3px; background: #bc5632; animation: line 1.5s ease-in-out infinite alternate; }
 .card { animation: appear .28s ease-out backwards; }
 .card > div { cursor: default; }
 .reason { margin: .9rem .2rem; text-wrap: pretty; }
 @keyframes appear { from { transform: translateY(7px); opacity: 0; } }
 @keyframes line { from { transform: translateX(-40%); } to { transform: translateX(210%); } }
+@media (prefers-reduced-motion: reduce) {
+  .waiting[data-working]::after, .card { animation: none; }
+}
 @media (max-width: 600px) {
   .status { flex-direction: column; align-items: start; gap: 0; }
   .progress { margin-top: 1rem; }

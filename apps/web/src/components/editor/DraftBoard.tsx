@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, Pause, Play } from "lucide-react";
 import { formatDay, formatRange, pluralDays, type StoredTrip } from "@itinerary/schema";
-import { batchInput, checkpoint, draftBatch, takeStart } from "@/lib/draft";
+import { batchInput, checkpoint, DRAFT_BATCH_SIZE, draftBatch, takeStart, type DraftProgress } from "@/lib/draft";
 import { ApiError, loadTrip, saveReview } from "@/lib/api";
 import { fromTrip } from "@/lib/editor";
 import { Board } from "./Board";
@@ -18,12 +18,21 @@ import styles from "./editor.module.css";
 import progress from "./draft.module.css";
 
 type Props = { stored: StoredTrip; finish: (saved: StoredTrip) => void; onMissing: () => void };
+type Stage = DraftProgress["stage"] | "saving";
+const labels = {
+  checking: "Checking places and routes",
+  repairing: "Adjusting stops",
+  rechecking: "Checking changes",
+  ready: "Ready to save",
+  saving: "Saving",
+};
 
 export function DraftBoard({ stored, finish, onMissing }: Props) {
   const [snapshot, setSnapshot] = useState(stored);
   const [status, setStatus] = useState<"starting" | "running" | "paused" | "saving">("starting");
   const [error, setError] = useState("");
-  const [step, setStep] = useState("");
+  const [batchEnd, setBatchEnd] = useState(0);
+  const [steps, setSteps] = useState<Record<number, Stage>>({});
   const active = useRef<AbortController | null>(null);
   const room = useLiveRoom(stored.id, onMissing, status === "running");
   const [refresh, setRefresh] = useState(0);
@@ -51,7 +60,9 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
     const signal = request.signal;
     setStatus(keep ? "saving" : "running");
     setError("");
-    setStep("");
+    function showStage(index: number, stage: Stage) {
+      if (!signal.aborted) setSteps(prior => ({ ...prior, [index]: stage }));
+    }
     let current = initial;
     try {
       if (keep) {
@@ -63,12 +74,12 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
       // Each request produces at most three days. Writes are serialized, so
       // the next batch always uses the saved days and the latest revision.
       while (current.thread?.planning) {
-        for await (const event of draftBatch(batchInput(current), signal, ({ stage, index }) => {
-          const label = { checking: "Checking places and routes", repairing: "Adjusting stops", rechecking: "Checking changes" };
-          setStep(label[stage] + " · Day " + (index + 1));
-        })) {
+        const batch = batchInput(current);
+        setBatchEnd(Math.min(batch.from + DRAFT_BATCH_SIZE, batch.plan.headings.length));
+        setSteps({});
+        for await (const event of draftBatch(batch, signal, ({ stage, index }) => showStage(index, stage))) {
           signal.throwIfAborted();
-          setStep("");
+          showStage(event.index, "saving");
           const { thread, trip } = checkpoint(current, event);
           current = await saveReview(current.id, current.updatedAt, thread, trip);
           if (active.current !== request) return;
@@ -119,6 +130,10 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
   const paused = status === "paused";
   const running = status === "starting" || status === "running";
   const watching = paused && room.hasPlanner;
+  const overlapping = !!steps[nextDay + 1];
+  const range = batchEnd > nextDay + 1 ? "days " + (nextDay + 1) + "–" + batchEnd : "day " + (nextDay + 1);
+  const summary = !overlapping && steps[nextDay] ? labels[steps[nextDay]] + " · Day " + (nextDay + 1)
+    : "Planning " + range + " of " + days.length;
   return <EditorFrame status={<span className={progress.indicator}><BotMark /> Travelbot</span>}>
     <header className={styles.cover} data-cover={trip.cover}>
       <CoverPhoto cover={trip.cover!} eager sizes="(max-width: 1500px) 93vw, 1400px" />
@@ -135,7 +150,7 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
     </header>
     <div className={progress.progress}>
       <div role="status" className={progress.status}>
-        <strong>{watching ? "Travelbot is planning" : running ? step || "Planning day " + (nextDay + 1) + " of " + days.length : paused ? "Continue your itinerary" : "Saving itinerary…"}</strong>
+        <strong>{watching ? "Travelbot is planning" : running ? summary : paused ? "Continue your itinerary" : "Saving itinerary…"}</strong>
         <span>{nextDay ? nextDay + " of " + days.length + " days saved" : "Your trip link is ready"}</span>
       </div>
       <div className={progress.buttons}>
@@ -164,14 +179,16 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
             </header>
             {stops.length ? <>
               <ol className={styles.stops}>
-                {stops.map((stop, i) => <li className={styles.stop + " " + progress.card} key={i} style={{ animationDelay: i * 85 + "ms" }}>
-                  <div className={styles.summary}><StopSummary stop={stop} /></div>
+                {stops.map((stop, i) => <li className={styles.stop + " " + progress.card} key={i} data-draft-row={i} style={{ animationDelay: i * 85 + "ms" }}>
+                  <div className={styles.summary} data-draft-summary=""><StopSummary stop={stop} /></div>
                   {stops[i + 1] && <span inert><TravelLeg from={stop} to={stops[i + 1]} onSave={() => {}} /></span>}
                 </li>)}
               </ol>
               <p className={progress.reason}>{reasons[index]}</p>
-            </> : <div className={progress.waiting} data-working={(running || watching) && index === nextDay || undefined}>
+            </> : <div className={progress.waiting}
+              data-working={(watching && index === nextDay) || (running && index < batchEnd && steps[index] !== "ready") || undefined}>
               <span>{headings[index]}</span>
+              {running && overlapping && steps[index] && <small>{labels[steps[index]]}</small>}
             </div>}
           </section>
         </li>)}

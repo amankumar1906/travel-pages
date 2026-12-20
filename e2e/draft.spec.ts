@@ -208,10 +208,16 @@ test("verified drafts keep commitments and measured routes through a restart and
     ["checking", "Checking places and routes"], ["repairing", "Adjusting stops"], ["rechecking", "Checking changes"],
   ];
   const progress = stages.map(([stage]) => ({ type: "progress", index: 0, stage }));
+  const overlapping = [
+    { type: "progress", index: 1, stage: "checking" },
+    { type: "progress", index: 2, stage: "checking" },
+    { type: "progress", index: 2, stage: "ready" },
+  ];
   const { drafts, creates } = await start(page, (route, from) => {
     expect(route.request().headers()["x-verify-draft"]).toBe("1");
+    expect(route.request().headers()["x-draft-progress"]).toBe("parallel");
     // The second day claims verification but has no pin. Don't persist it.
-    return from === 0 ? stream(route, ...progress, first, { ...days[1], checks }, done) : stream(route, ...rest, done);
+    return from === 0 ? stream(route, ...progress, ...overlapping, first, { ...days[1], checks }, done) : stream(route, ...rest, done);
   }, {
     brief,
     beforeBuild: async dialog => {
@@ -244,6 +250,16 @@ test("verified drafts keep commitments and measured routes through a restart and
     await expect(page.getByText(label + " · Day 1", { exact: true })).toBeVisible();
     await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
   }
+  await expect(page.getByText("Planning days 1–3 of 4")).toBeVisible();
+  await expect(day(page, 1)).toContainText("Checking changes");
+  await expect(day(page, 2)).toContainText("Checking places and routes");
+  await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
+  await expect(day(page, 3)).toContainText("Checking places and routes");
+  await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
+  await expect(day(page, 3)).toContainText("Ready to save");
+  await expect(day(page, 4)).not.toContainText(/Checking|Ready/);
+  expect((await stored(page)).thread.planning.nextDay).toBe(0);
+  await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
   const resume = page.getByRole("button", { name: "Resume planning" });
   await expect(resume).toBeEnabled();
   await expect(page.getByText(/Day 2 is missing a map pin/)).toBeVisible();

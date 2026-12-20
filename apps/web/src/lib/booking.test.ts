@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { looksLikeBooking } from "./booking";
+import { bookingFileKind, looksLikeBooking } from "./booking";
+
+describe("flight ticket uploads", () => {
+  it("recognizes PDFs without a browser MIME type and still accepts screenshots", () => {
+    expect(bookingFileKind({ name: "ticket.PDF", type: "", size: 9200 })).toBe("pdf");
+    expect(bookingFileKind({ name: "pass", type: "application/pdf", size: 12_000_000 })).toBe("pdf");
+    expect(bookingFileKind({ name: "pass.png", type: "image/png", size: 1000 })).toBe("image");
+  });
+
+  it("rejects empty, oversized or unsupported files before loading the renderer", () => {
+    for (const size of [0, 12_000_001]) {
+      expect(() => bookingFileKind({ name: "private.pdf", type: "application/pdf", size })).toThrow("12 MB");
+    }
+    expect(() => bookingFileKind({ name: "ticket.pdf", type: "application/html", size: 1 })).toThrow("Choose a PDF");
+  });
+});
 
 describe("booking paste", () => {
   it.each([

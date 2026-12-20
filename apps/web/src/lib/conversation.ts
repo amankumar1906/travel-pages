@@ -86,6 +86,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
   const response = await fetch("/api/plan", {
     method: "POST", headers: {
       "Content-Type": "application/json", "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1",
+      "X-Travelbot-Journeys": "1",
     },
     body: JSON.stringify(input), signal,
   });

@@ -1,19 +1,9 @@
-import type { TravelMode } from "@itinerary/schema";
 import { mapPath, mapWaypoint } from "./azure-maps";
 import { kyotoPoint, kyotoWalk } from "./kyoto-routes";
-import { km, pinPoint, type PlayRequest, type PlayStop, type PlayTrip, type Point } from "./play-trip";
+import { km, pinPoint, roadMode, type PlayRequest, type PlayStop, type PlayTrip, type Point } from "./play-trip";
 
 type Waypoint = { point: Point; city?: string; cityOnly?: boolean } | null;
 type RoadMode = "walk" | "drive";
-
-function roadMode(distance: number, mode?: TravelMode): RoadMode | null {
-  if (distance < .005) return null;
-  if (mode === "walk") return distance <= 100 ? mode : null;
-  if (mode === "drive") return distance <= 2500 ? mode : null;
-  // Don't silently use a driving path for rail, flights, cycling, etc.
-  if (mode || distance > 500) return null;
-  return distance <= 1.6 ? "walk" : "drive";
-}
 
 async function road(a: Point, b: Point, mode: RoadMode, signal: AbortSignal): Promise<Point[] | null> {
   const local = mode === "walk" ? await kyotoWalk(a, b) : null;

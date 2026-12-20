@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { LIMITS, type Pin } from "@itinerary/schema";
+import { LIMITS, type Pin, type Travel } from "@itinerary/schema";
 import { compareDetour, tripWeather } from "./azure-maps";
 import type { Change, ChatEvent, ChatInput } from "./chat";
 import { createVerifier } from "./itinerary-verifier";
+import { insertIndex } from "./editor";
+import { km, pinPoint, roadMode } from "./play-trip";
 import { PlanningError } from "./plan-service";
 
 const index = z.int().nonnegative();
@@ -75,7 +77,7 @@ const placeKey = ({ name, address }: Place) => JSON.stringify([name.trim(), addr
 
 // This state only lives for one request. Only the small return values from
 // lookup() go back to the model. Pins, raw provider data and citations do not.
-export function createLookups({ days }: ChatInput, signal: AbortSignal, send: Send) {
+export function createLookups({ days }: ChatInput, signal: AbortSignal, send: Send, journeys = true) {
   const verifier = createVerifier(signal);
   const seen = new Set<string>();
   const candidates = new Map<string, Pin | null>();
@@ -167,6 +169,38 @@ export function createLookups({ days }: ChatInput, signal: AbortSignal, send: Se
     return { status: "measured", mode, minutes: route.minutes, km: route.km };
   }
 
+  // A detour comparison only gives a total. Measure each new leg separately
+  // so the board and the saved itinerary show the actual incoming times.
+  async function measureJourneys(change: Change, place: Place & { pin: Pin }) {
+    const stops = days[change.day].stops;
+    const adding = change.kind === "add";
+    const index = adding ? insertIndex(stops, change.time ?? "") : change.stop;
+    const before = stops[index - 1];
+    const after = stops[index + (adding ? 0 : 1)];
+    if (!before && !after) return;
+    send({ type: "progress", stage: "route" });
+    async function measure(neighbour: Place | undefined, incoming: boolean, old?: Travel) {
+      if (!neighbour) return;
+      // Preserve an explicit mode choice, never borrow a bus/train duration
+      // or assume that changing a station or airport implies a road journey.
+      if (old && old.mode !== "walk" && old.mode !== "drive") return;
+      const other = await pinned(neighbour);
+      if (!other) return;
+      const distance = km(pinPoint(place.pin), pinPoint(other.pin));
+      const mode = roadMode(distance, old?.source === "manual" ? old.mode : undefined);
+      if (!mode) return;
+      const travel = incoming ? await verifier.route(other, place, mode) : await verifier.route(place, other, mode);
+      if (travel?.source !== "route" || !travel.minutes) return;
+      return { mode, source: "route" as const, minutes: travel.minutes, km: travel.km };
+    }
+    const [inbound, outbound] = await Promise.all([
+      measure(before, true, stops[index]?.travel),
+      measure(after, false, after?.travel),
+    ]);
+    if (inbound || outbound) change.journeys = { inbound, outbound };
+    if ((before && !inbound) || (after && !outbound)) missing.add("all travel times");
+  }
+
   // A terminal proposal might bypass the optional lookup tools. Verify its
   // exact public fields here, even if another candidate was just checked.
   async function proposalReason(change: Change) {
@@ -182,6 +216,7 @@ export function createLookups({ days }: ChatInput, signal: AbortSignal, send: Se
       // locations can accompany a terminal proposal for a new place.
       if ((change.kind === "replace" || change.kind === "add") && pin.source === "auto") {
         change.pin = { lat: pin.lat, lon: pin.lon, source: "auto" };
+        if (journeys) await measureJourneys(change, { ...candidate, pin });
       }
       if (change.kind === "replace" && (change.time === null || change.time === current.time)) {
         const slot = comparisons.filter(c => c.day === change.day && c.stop === change.stop);

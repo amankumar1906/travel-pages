@@ -1,0 +1,30 @@
+.dialog {
+  width: min(94vw, 31rem);
+  max-height: 93dvh;
+  border: none;
+  border-radius: var(--radius-lg);
+  padding: clamp(1rem, 5vw, 1.5rem);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+}
+.dialog::backdrop { background: #17171660; backdrop-filter: blur(5px); }
+.dialog h2 { font-size: 1.4rem; letter-spacing: -.04em; }
+.dialog p { font-size: .9rem; }
+.dialog > p { margin: .35rem 0 1rem; color: var(--muted); }
+.preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: min(46dvh, 26rem);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  padding: 1rem;
+  overflow: hidden;
+}
+.preview img { object-fit: contain; }
+.pager, .actions { display: flex; align-items: center; gap: .75rem; }
+.pager { justify-content: center; margin-top: .5rem; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.pager button { padding: 0; width: 44px; }
+.actions { justify-content: flex-end; margin-top: 1rem; }

@@ -95,7 +95,7 @@ describe("per-trip review", () => {
     const progress = vi.fn();
     const result = await chatReply(input, new AbortController().signal, progress);
     expect(request).toHaveBeenCalledWith("/api/plan", expect.objectContaining({
-      headers: expect.objectContaining({ "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1" }),
+      headers: expect.objectContaining({ "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1", "X-Travelbot-Journeys": "1" }),
     }));
     expect(progress.mock.calls.slice(0, 2)).toEqual([["", "place"], ["", "proposal"]]);
     expect(result).toEqual({ answer: rationale, change, references });
