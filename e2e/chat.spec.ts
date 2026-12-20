@@ -660,7 +660,7 @@ for (const kind of ["screenshot", "booking text"] as const) {
 }
 
 test("trip memory is shared, survives reload and edits, and can be removed without replaying covered turns", async ({ page, browser }) => {
-  const summary = { preferences: ["We like quiet gardens."], constraints: [], avoid: [], decisions: [] };
+  const summary = { preferences: ["We like quiet gardens with paved paths and shaded seating."], constraints: [], avoid: [], decisions: [] };
   const chat = await prepareTrip(page, [
     { answer: "A garden fits.", change: null, memory: { summary, covered: 20 } },
     { answer: "A quiet garden.", change: null },
@@ -699,7 +699,14 @@ test("trip memory is shared, survives reload and edits, and can be removed witho
   await page.reload();
   await chat.open.click();
   await chat.dialog.getByText("Trip memory", { exact: true }).click();
-  await saved(page, "POST", () => chat.dialog.getByRole("button", { name: "Forget We like quiet gardens." }).click());
+  const forget = chat.dialog.getByRole("button", { name: "Forget " + summary.preferences[0] });
+  await expect(forget).toBeVisible();
+  expect(await forget.evaluate(button => {
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    return text.getClientRects().length;
+  })).toBe(1);
+  await saved(page, "POST", () => forget.click());
   await chat.send("What do we like now?");
   expect(chat.chats[2].threadContext.memory?.summary.preferences).toEqual([]);
   expect(JSON.stringify(chat.chats[2])).not.toContain(summary.preferences[0]);
