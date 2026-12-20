@@ -7,7 +7,8 @@ import {
 import { LIMITS } from "@itinerary/schema";
 import { Minus, Plus, Scan } from "lucide-react";
 import type { DayDoc, Stop } from "@/lib/editor";
-import { DayNav } from "./DayNav";
+import { DayNav, useDayNavigation } from "./DayNav";
+import { ZoomHint } from "./ZoomHint";
 import { StopSummary } from "./StopSummary";
 import { useBoardZoom } from "./useBoardZoom";
 import { useBoardGestures } from "./useBoardGestures";
@@ -66,7 +67,7 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
   const suppressClick = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [floating, setFloating] = useState<Stop | null>(null);
-  const [active, setActive] = useState(0);
+  const { active, setActive, overflow } = useDayNavigation(list, days.length);
   const count = days.reduce((total, day) => total + day.stops.length, 0);
   const view = useBoardZoom(list, days);
   function selectDay(index: number) {
@@ -264,8 +265,9 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
     <div data-live="board" className={styles.board} data-count={Math.min(days.length, 5)}
       data-export={exportAction ? "" : undefined} data-dragging={preview ? "" : undefined}>
       <div className={styles.boardTools}>
-        <DayNav days={days} board={list} target={preview?.target?.day} onSelect={selectDay}
-          active={active} setActive={setActive} />
+        {overflow && !view.fit && days.length > 1 && (
+          <DayNav days={days} target={preview?.target?.day} onSelect={selectDay} active={active} />
+        )}
         <div className={styles.overviewHint}>
           <strong>{count} {count === 1 ? "stop" : "stops"}</strong>
           <span>Select a day to zoom in</span>
@@ -274,7 +276,7 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
       </div>
       <DragContext.Provider value={preview}>
         <ol
-          ref={list} className={styles.days} aria-label="Trip itinerary"
+          ref={list} className={styles.days} aria-label="Trip itinerary" data-overflow={overflow ? "" : undefined}
           onPointerDown={pointerDown} onPointerMove={pointerMove}
           onPointerUp={event => {
             const move = session.current;
@@ -301,6 +303,10 @@ export function Board({ days, children, exportAction, onDrop, announce }: Props)
         </ol>
       </DragContext.Provider>
       <div role="group" aria-label="Board zoom" className={styles.zoomTools}>
+        {exportAction && days.length > 1 && (
+          <ZoomHint days={days.length} eligible={overflow && !preview} zoomed={view.fit || view.scale !== 1}
+            onFit={view.fitAll} />
+        )}
         <button type="button" aria-label="Zoom out" title="Zoom out" disabled={!view.canShrink || !!preview}
           onClick={() => view.step(-1)}><Minus size={17} /></button>
         <button type="button" aria-label="Reset zoom" title="Reset to 100%" className={styles.percent}

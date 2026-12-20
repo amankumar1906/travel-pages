@@ -53,6 +53,70 @@ test("fit shows ten days in one row, zoom is local and the last stop stays edita
   expect(writes).toHaveLength(1);
 });
 
+test("the first zoom tip fits the trip and stays dismissed on reload", async ({ page }) => {
+  await importTrip(page, trip);
+  const tip = page.getByRole("button", { name: /^See all 10 days/ });
+  await expect(tip).toBeVisible();
+  await tip.click();
+  await expect(control(page, "Fit all days")).toHaveAttribute("aria-pressed", "true");
+  await expect(tip).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Itinerary days" })).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Itinerary days" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("travel-pages.zoom-hint"))).toBe("seen");
+  await expect(tip).toBeHidden();
+});
+
+test("the zoom tip can be dismissed without changing the view and respects reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await importTrip(page, trip);
+  const close = control(page, "Dismiss zoom tip");
+  await expect(close).toBeVisible();
+  await expect(page.locator("[data-zoom-hint] svg g").first()).toHaveCSS("animation-name", "none");
+  await close.click();
+  await expect(close).toBeHidden();
+  await expect(control(page, "Reset zoom")).toHaveText("100%");
+  await expect(page.getByRole("navigation", { name: "Itinerary days" })).toBeVisible();
+});
+
+test("manual zoom shows day tabs only while the ten-day board overflows", async ({ page, isMobile }) => {
+  await importTrip(page, trip);
+  const tabs = page.getByRole("navigation", { name: "Itinerary days" });
+  const board = page.getByRole("list", { name: "Trip itinerary", exact: true });
+  const overflows = () => board.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+  const expectFit = async () => {
+    await expect.poll(overflows).toBe(false);
+    await expect(tabs).toBeHidden();
+    await expect(board).toHaveCSS("scrollbar-width", "none");
+    await expect(board.locator("[data-column]").first()).toBeInViewport({ ratio: 0.99 });
+    await expect(board.locator("[data-column]").last()).toBeInViewport({ ratio: 0.99 });
+  };
+
+  await expect(tabs).toBeVisible();
+  // At 100% one day fits on a phone, four on desktop. Stop at the exact boundary.
+  const fitPercent = isMobile ? "10%" : "40%";
+  const percent = control(page, "Reset zoom");
+  for (let step = 0; step < 12 && await percent.innerText() !== fitPercent; step++) {
+    await control(page, "Zoom out").click();
+  }
+  await expect(percent).toHaveText(fitPercent);
+  await expect(control(page, "Fit all days")).toHaveAttribute("aria-pressed", "false");
+  await expectFit();
+
+  if (!isMobile) {
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ ...viewport, width: 800 });
+    await expect.poll(overflows).toBe(true);
+    await expect(tabs).toBeVisible();
+    await page.setViewportSize(viewport);
+    await expectFit();
+  }
+
+  await control(page, "Zoom in").click();
+  await expect.poll(overflows).toBe(true);
+  await expect(tabs).toBeVisible();
+});
+
 test("a pointer drop from Day 1 to Day 10 uses the fitted card positions", async ({ page, isMobile }) => {
   test.skip(isMobile, "Uses a mouse.");
   await importTrip(page, trip);

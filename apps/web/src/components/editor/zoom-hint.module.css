@@ -1,0 +1,67 @@
+.hint {
+  position: absolute;
+  bottom: calc(100% + 13px);
+  left: 0;
+  display: flex;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  align-items: center;
+  color: white;
+  background: #242321;
+  border-radius: 17px;
+  box-shadow: 0 8px 24px #25180e24, 0 2px 6px #25180e16;
+  transform-origin: 72% bottom;
+}
+.hint::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  left: 184px;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: inherit;
+}
+.hint button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  border-radius: 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+.tryIt { text-align: left; padding: 10px 0 10px 12px; gap: 10px; }
+.tryIt > span { color: #d4d2ce; font-size: .79rem; line-height: 1.5; }
+.tryIt strong { display: block; font-size: .96rem; letter-spacing: -.02em; font-weight: 620; color: white; }
+.tryIt:hover strong { color: #ffbc8f; }
+.close { width: 44px; height: 44px; justify-content: center; opacity: .75; }
+.close:hover { opacity: 1; }
+.tap { display: none; }
+.columns { transform-origin: center; }
+@media (pointer: coarse) {
+  .tap { display: inline; }
+  .click { display: none; }
+}
+@media (max-width: 660px) { .hint::after { left: 162px; } }
+@media (max-width: 397px) { .hint::after { left: 144px; } }
+@media (max-width: 349px) { .hint::after { left: 117px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .hint { animation: enter .28s ease-out; }
+  .columns { animation: shrink 2.3s .4s ease-in-out 3; }
+  .fingers circle { animation: pinch 2.3s .4s ease-in-out 3; }
+  .fingers circle:first-child { --dx: -7px; --dy: 7px; }
+  .fingers circle:last-child { --dx: 7px; --dy: -7px; }
+}
+@keyframes enter { from { transform: translateY(6px) scale(.96); opacity: 0; } }
+@keyframes pinch {
+  12% { transform: none; }
+  49%, 65% { transform: translate(var(--dx), var(--dy)); }
+  50% { opacity: 1; }
+  65%, 82% { opacity: 0; }
+}
+@keyframes shrink {
+  12% { transform: scale(1); }
+  49%, 68% { transform: scale(.56); }
+}
