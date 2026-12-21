@@ -213,27 +213,45 @@ function optIn() {
 it.each([true, false])("records the source check separately from HTTP success, citations = %s", async cited => {
   const query = "Getty Center visiting hours";
   const source = { type: "url_citation", url: "https://www.getty.edu/visit/", title: "Untrusted title" };
-  const lookup = { type: "function_call", name: "search_web", status: "completed",
-    call_id: "search-id", arguments: JSON.stringify({ query }) };
-  azure.mockResolvedValueOnce(sse(completed(lookup))).mockResolvedValueOnce(Response.json({
-    status: "completed", output: [
-      { type: "web_search_call", status: "completed", action: { type: "search", query } },
-      { type: "message", content: [{ type: "output_text", text: "External text", annotations: cited ? [source] : [] }] },
-    ],
-  }));
-  if (cited) azure.mockResolvedValueOnce(sse(delta("Here are the hours."), completed()));
+  const result = { type: "web_search_call", status: "completed", id: "search-id", action: { type: "search", query } };
+  const answer = "Visit between 10:00 and 16:00.";
+  azure.mockResolvedValueOnce(sse(
+    { type: "response.web_search_call.in_progress", item_id: result.id },
+    { type: "response.web_search_call.completed", item_id: result.id },
+    { type: "response.web_search_call.in_progress", item_id: "second-action" },
+    delta(answer),
+    completed(result, { ...result, id: "second-action", action: { type: "open_page", url: source.url } },
+      { type: "message", content: [{ type: "output_text", text: answer, annotations: cited ? [source] : [] }] }),
+  ));
   const response = await post(chat, { cookie: optIn(), "x-travelbot-web": "1" });
   const body = await response.text();
   expect(body.includes(source.url)).toBe(cited);
   await pending[0]();
   expect(records[0]).toMatchObject({
-    status: 200, outcome: "ok", tools: 1, modelCalls: cited ? 3 : 2, mapsCalls: 0,
-    spans: expect.arrayContaining([expect.objectContaining({ kind: "web", ok: cited })]),
+    status: 200, outcome: "ok", tools: 1, modelCalls: 1, mapsCalls: 0,
+    spans: [{ kind: "model", ok: true }, { kind: "web", ok: cited }],
     evaluations: expect.arrayContaining([{ check: "sources", pass: cited }, { check: "budget", pass: true }]),
   });
   expect(records[0].webSources).toBe(Number(cited));
-  expect(samples[0].calls[1].response).toContain("web_search_call");
+  expect(samples[0].calls).toHaveLength(1);
+  const first = samples[0].calls[0];
+  expect(first.request).toContain(chat.message);
+  expect(first.response).toContain("web_search_call");
+  expect(first.response).toContain("open_page");
+  expect(first.response.includes(answer)).toBe(cited);
   expect(JSON.stringify([samples, records])).not.toMatch(/getty|untrusted title|external text|search-id/i);
+});
+
+it("marks a skipped required lookup as a failed source check and suppresses its unverified text", async () => {
+  azure.mockResolvedValueOnce(sse(delta("Unverified guess"), completed()));
+  const response = await post({ ...chat, message: "What are the opening hours?" },
+    { cookie: optIn(), "x-travelbot-web": "1" });
+  expect(await response.text()).not.toContain("Unverified guess");
+  await pending[0]();
+  expect(records[0]).toMatchObject({
+    status: 200, modelCalls: 1, webSources: 0, evaluations: expect.arrayContaining([{ check: "sources", pass: false }]),
+  });
+  expect(samples[0].calls[0].response).not.toContain("Unverified guess");
 });
 
 it("pairs each tool request and final answer to its own indexed model span, never to the snapshot", async () => {
@@ -244,7 +262,7 @@ it("pairs each tool request and final answer to its own indexed model span, neve
     .mockResolvedValueOnce(sse(delta("We could"), delta(" walk."), { type: "response.completed",
       response: { status: "completed", model: "example-123", output: [],
         usage: { input_tokens: 445, output_tokens: 82, input_tokens_details: { cached_tokens: 123 } } } }));
-  const response = await post(chat, { cookie: optIn() });
+  const response = await post(chat, { cookie: optIn(), "x-travelbot-web": "1" });
   expect(await response.text()).toContain("walk");
   await pending[0]();
   expect(samples).toHaveLength(1);
@@ -258,6 +276,16 @@ it("pairs each tool request and final answer to its own indexed model span, neve
   expect(records[0].spans.filter(s => s.kind === "model").map(s => s.call)).toEqual([1, 2]);
   expect(records[0].capture).toBe("operator");
   expect(JSON.stringify(records)).not.toMatch(/walk|Private|calculate_route/);
+});
+
+it("reports the final model count in authenticated evaluation chat only", async () => {
+  for (const synthetic of [false, true]) {
+    azure.mockResolvedValueOnce(sse(delta("Hello"), completed()));
+    const response = await post(chat, { "x-ops-synthetic": synthetic ? token : "wrong" });
+    const last = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+    expect(last.type).toBe("done");
+    expect(last.modelCalls).toBe(synthetic ? 1 : undefined);
+  }
 });
 
 it("keeps every booking and ordinary or forged request out of the detail store", async () => {

@@ -113,10 +113,11 @@ export function finishChecks(event: OpsEvent, input: unknown) {
       event.webSources ??= 0;
       grade(event, "sources", !booking && web.length === 1 && web[0].ok && event.webSources > 0);
     }
-    // One web lookup consumes one agent tool slot and one dedicated Azure call.
-    // Compaction can use one more call, independently of the four agent rounds.
-    const calls = booking ? 1 : 4 + Number(!!memory) + Number(!!web.length);
-    grade(event, "budget", event.modelCalls <= calls && event.tools <= (booking ? 0 : 3) &&
+    // A native web lookup runs inside one of the four chat rounds. Only
+    // memory compaction can add a model call outside the agent loop.
+    const calls = booking ? 1 : 4 + Number(!!memory);
+    const lookups = booking ? 0 : 3 + Number(!!web.length);
+    grade(event, "budget", event.modelCalls <= calls && event.tools <= lookups &&
       web.length <= (booking ? 0 : 1));
   }
   if (event.task === "draft") {

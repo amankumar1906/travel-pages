@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatEventSchema } from "@itinerary/shared/chat";
-import { publicQuery } from "./web-search.ts";
+import { requiresWeb } from "./web-search.ts";
 import { POST } from "../routes/plan.ts";
 
 const provider = vi.fn<typeof fetch>();
@@ -20,9 +20,13 @@ function step(text: string, ...output: object[]) {
   return new Response((text ? event({ type: "response.output_text.delta", delta: text }) : "")
     + event({ type: "response.completed", response: { status: "completed", output } }));
 }
-function lookup(value: string | null = query) {
-  return step("", { type: "function_call", status: "completed", name: "search_web",
-    call_id: "web-1", arguments: JSON.stringify({ query: value }) });
+function searched(data = result) {
+  return new Response(event({ type: "response.output_item.added", item: { type: "web_search_call" } }) +
+    event({ type: "response.web_search_call.in_progress" }) +
+    event({ type: "response.web_search_call.searching" }) +
+    event({ type: "response.output_item.added", item: { type: "message", phase: "final_answer" } }) +
+    event({ type: "response.output_text.delta", delta: "Unverified draft." }) +
+    event({ type: "response.completed", response: data }));
 }
 let client = 0;
 const payload = (n: number) => JSON.parse(String(provider.mock.calls[n][1]?.body));
@@ -31,9 +35,8 @@ async function chat(message = "What are the Getty Center's opening hours on Tues
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1",
       "X-Forwarded-For": "client-" + ++client, ...(web && { "X-Travelbot-Web": "1" }) },
-    body: JSON.stringify({ task: "chat", message, history: [{ role: "user", text: "Private history marker" }],
-      days: [{ date: "2027-04-06", stops: [{ name: "Getty Center", address: "Los Angeles, CA" },
-        { name: "Private meetup", address: "12 Secret St" }] }], ...extra }),
+    body: JSON.stringify({ task: "chat", message, history: [],
+      days: [{ date: "2027-04-06", stops: [{ name: "Getty Center", address: "Los Angeles, CA" }] }], ...extra }),
   }));
   expect(response.status).toBe(200);
   return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
@@ -51,19 +54,32 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("checks hours with Azure web search, cites the result and keeps private trip context out of search", async () => {
-  provider.mockResolvedValueOnce(lookup()).mockResolvedValueOnce(Response.json(result))
-    .mockResolvedValueOnce(step("Visit on Tuesday between 10:00 and 18:30."));
+it("checks hours, cites the source and finishes within one streamed model request", async () => {
+  const data = structuredClone(result);
+  data.output[1].content![0].text += " ([getty.edu](" + citation.url + "))";
+  provider.mockResolvedValueOnce(searched(data));
   const events = await chat();
-  expect(events.map(item => item.type)).toEqual(["progress", "sources", "delta", "done"]);
-  expect(events[0]).toEqual({ type: "progress", stage: "web" });
-  expect(events[1]).toEqual({ type: "sources", sources: [citation] });
-  expect(payload(0).tools).toContainEqual(expect.objectContaining({ name: "search_web" }));
-  expect(payload(1)).toMatchObject({ store: false, tools: [{ type: "web_search" }], tool_choice: "required", max_tool_calls: 2 });
-  expect(JSON.stringify(payload(1))).toContain(query);
-  expect(JSON.stringify(payload(1))).not.toMatch(/Private history marker|Private meetup|Secret St|secret-key/);
-  expect(JSON.parse(payload(2).input.at(-1).output)).toMatchObject({ status: "available", findings: finding });
-  expect(payload(2).tools).not.toContainEqual(expect.objectContaining({ name: "search_web" }));
+  expect(provider).toHaveBeenCalledOnce();
+  expect(events).toEqual([
+    { type: "progress", stage: "web" }, { type: "sources", sources: [citation] },
+    { type: "delta", text: finding }, { type: "done", change: null },
+  ]);
+  expect(payload(0)).toMatchObject({ store: false, stream: true, tool_choice: { type: "web_search" }, max_tool_calls: 2 });
+  expect(payload(0).tools).toContainEqual({ type: "web_search" });
+  expect(payload(0).tools).toContainEqual(expect.objectContaining({ name: "check_weather" }));
+  expect(payload(0).tools).not.toContainEqual(expect.objectContaining({ name: "search_web" }));
+});
+
+it("recognizes optional hosted lookups from completed output, deduplicating two actions and citations", async () => {
+  const [search, answer] = structuredClone(result.output);
+  answer.content![0].annotations.push(answer.content![0].annotations[0]);
+  provider.mockResolvedValueOnce(step("Draft", search, search, answer));
+  const events = await chat("Do I need to reserve a ticket for that one?");
+  expect(payload(0).tool_choice).toBeUndefined();
+  expect(events.filter(e => e.type === "progress")).toHaveLength(1);
+  expect(events).toContainEqual({ type: "sources", sources: [citation] });
+  expect(events).toContainEqual({ type: "delta", text: finding });
+  expect(provider).toHaveBeenCalledOnce();
 });
 
 it("does not stream a guess if the model skips a required search for current hours", async () => {
@@ -73,52 +89,55 @@ it("does not stream a guess if the model skips a required search for current hou
     event({ type: "response.completed", response: { status: "completed", output: [] } }),
   ));
   const events = await chat();
-  expect(payload(0).tool_choice).toEqual({ type: "function", name: "search_web" });
+  expect(payload(0).tool_choice).toEqual({ type: "web_search" });
   expect(JSON.stringify(events)).not.toContain("midnight");
   expect(events).toContainEqual({ type: "delta", text: expect.stringMatching(/couldn’t verify/) });
   expect(events.at(-1)).toEqual({ type: "done", change: null });
 });
 
-it.each(["failed", "no web call", "no citation", "unsafe link", "unverified", "network"])(
-  "won’t pass an unsupported answer back to the agent (%s)", async cause => {
+it.each(["failed", "no web call", "no citation", "unsafe link", "unverified", "over budget"])(
+  "never publishes uncited answers or unverified streaming text (%s)", async cause => {
     const data = structuredClone(result);
     if (cause === "failed") data.output[0].status = "failed";
     if (cause === "no web call") data.output.shift();
     if (cause === "no citation") data.output[1].content![0].annotations = [];
     if (cause === "unsafe link") data.output[1].content![0].annotations[0].url = "javascript:alert(1)";
     if (cause === "unverified") data.output[1].content![0].text = "UNVERIFIED";
-    provider.mockResolvedValueOnce(lookup()).mockResolvedValueOnce(cause === "network"
-      ? new Response("internal error", { status: 503 }) : Response.json(data));
+    if (cause === "over budget") data.output.unshift(data.output[0], data.output[0]);
+    provider.mockResolvedValueOnce(searched(data));
     const events = await chat();
-    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider).toHaveBeenCalledOnce();
     expect(events.map(e => e.type)).toEqual(["progress", "delta", "done"]);
     expect(events[1]).toMatchObject({ text: expect.stringMatching(/couldn’t verify/) });
     expect(events[2]).toEqual({ type: "done", change: null });
   },
 );
 
-it.each(["hotel contact jane@example.com", "guest PNR AB5C8X", "reservation code ABC123",
-  "booking ID ZD42K9", "record locator ABC123", "confirmation #ZD42K9", "my phone +1 (310) 555-0100",
-  "look up https://host.example/private", "home address 123 Private Street", "33.888891, -117.888888"])(
-  "rejects sensitive or unsafe search terms (%s)", value => {
-    expect(publicQuery(value)).toBe(false);
-  },
-);
-
-it("stops before sending private terms to web search", async () => {
-  const value = "booking ID ZD42K9";
-  provider.mockResolvedValueOnce(lookup(value));
-  const events = await chat();
+it("does not ask the model for a guess after a failed required web request", async () => {
+  provider.mockResolvedValueOnce(new Response("upstream error", { status: 503 }));
+  expect(await chat()).toEqual([
+    { type: "delta", text: expect.stringMatching(/couldn’t verify/) }, { type: "done", change: null },
+  ]);
   expect(provider).toHaveBeenCalledOnce();
-  expect(events.map(e => e.type)).toEqual(["delta", "done"]);
-  expect(JSON.stringify(events)).not.toContain(value);
+});
+
+it("keeps search off when the prompt or retained context includes private details", async () => {
+  for (const [message, history] of [
+    ["Check my booking ID ZD42K9.", "Hello"], ["What are the opening hours?", "My PNR is ZD42K9."],
+  ]) {
+    provider.mockResolvedValueOnce(step("I can’t use the web for this question."));
+    await chat(message, { history: [{ role: "user", text: history }] });
+    const body = payload(provider.mock.calls.length - 1);
+    expect(body.tools).not.toContainEqual({ type: "web_search" });
+    expect(body.tool_choice).toBeUndefined();
+  }
 });
 
 it.each(["Do not search the web.", "Stay offline.", "Don't go online.", "Without browsing."])(
   "removes search from the available tools when asked to keep the request offline (%s)", async instruction => {
     provider.mockResolvedValueOnce(step("I can't verify that without checking.", { type: "message" }));
     await chat(instruction + " What are the opening hours?");
-    expect(payload(0).tools).not.toContainEqual(expect.objectContaining({ name: "search_web" }));
+    expect(payload(0).tools).not.toContainEqual({ type: "web_search" });
     expect(payload(0).tool_choice).toBeUndefined();
   },
 );
@@ -134,28 +153,45 @@ it("leaves the booking channel and tabs without citation support unchanged", asy
 });
 
 it.each(["Is the Getty Center open?", "How much does admission to the Getty cost?", "How much are tickets for the Getty Center?"])(
-  "requires evidence for a direct question (%s)", async message => {
-    provider.mockResolvedValueOnce(step("A guess."));
-    const events = await chat(message);
-    expect(payload(0).tool_choice).toEqual({ type: "function", name: "search_web" });
-    expect(JSON.stringify(events)).not.toContain("A guess.");
+  "requires evidence for a direct question (%s)", message => {
+    expect(requiresWeb(message)).toBe(true);
   },
 );
 
-it("does not force a search for a hypothetical closure or an ordinary itinerary edit", async () => {
-  for (const message of ["What if the Getty Center is closed on Tuesday?", "Move lunch to 12:30."]) {
-    provider.mockResolvedValueOnce(step("Let's consider it."));
-    await chat(message);
-    expect(payload(provider.mock.calls.length - 1).tool_choice).toBeUndefined();
-  }
+it("does not force a search for a hypothetical closure or an ordinary itinerary edit", () => {
+  expect(requiresWeb("What if the Getty Center is closed on Tuesday?")).toBe(false);
+  expect(requiresWeb("Move lunch to 12:30.")).toBe(false);
 });
 
-it("enforces the single search limit even if the agent calls the tool again", async () => {
-  provider.mockResolvedValueOnce(lookup()).mockResolvedValueOnce(Response.json(result))
-    .mockResolvedValueOnce(step("", { type: "function_call", status: "completed", name: "search_web",
-      call_id: "web-2", arguments: JSON.stringify({ query: "second search" }) }));
-  const events = await chat();
-  expect(provider).toHaveBeenCalledTimes(3);
-  expect(events.filter(e => e.type === "sources")).toHaveLength(1);
+it("still requires user approval for a cited time change", async () => {
+  const change = { type: "function_call", status: "completed", name: "update_stop", call_id: "call-1",
+    arguments: JSON.stringify({ day: 0, stop: 0, time: "11:00", name: null, address: null, notes: null }) };
+  const data = structuredClone(result);
+  data.output[1].content![0].text += " \uE200cite\uE202turn0search0\uE201";
+  provider.mockResolvedValueOnce(step(finding, ...data.output, change));
+  const events = await chat("Check the opening hours, then propose moving my stop to 11:00.");
+  expect(events).toContainEqual({ type: "sources", sources: [citation] });
+  expect(events.at(-1)).toMatchObject({ type: "done", rationale: finding, change: { kind: "update", time: "11:00" } });
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+
+it("withholds a proposal when the hosted lookup supplied no supporting links", async () => {
+  const change = { type: "function_call", status: "completed", name: "remove_stop", call_id: "call-1",
+    arguments: JSON.stringify({ day: 0, stop: 0 }) };
+  provider.mockResolvedValueOnce(step("Pretend this venue closed.", result.output[0], change));
+  const events = await chat("Is the Getty open?");
   expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(JSON.stringify(events)).not.toContain("Pretend");
+});
+
+it("does not send tentative text when an optional search loses its connection", async () => {
+  provider.mockResolvedValueOnce(new Response(
+    event({ type: "response.web_search_call.in_progress" }) +
+    event({ type: "response.output_item.added", item: { type: "message", phase: "final_answer" } }) +
+    event({ type: "response.output_text.delta", delta: "Tentative answer." }),
+  ));
+  const events = await chat("Are cameras allowed in the museum?");
+  expect(events).toContainEqual({ type: "delta", text: expect.stringMatching(/couldn’t verify/) });
+  expect(JSON.stringify(events)).not.toContain("Tentative");
 });

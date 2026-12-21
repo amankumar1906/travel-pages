@@ -96,10 +96,11 @@ describe("web evidence in Travelbot", () => {
     expect(ordinary.evaluations).not.toContainEqual(expect.objectContaining({ check: "sources" }));
   });
 
-  it("allows one search call and one compaction outside four agent rounds, still at most three lookups", () => {
+  it("counts native web within four agent rounds, in addition to three custom lookups", () => {
     for (const [spans, modelCalls, tools, pass] of [
-      [[search], 5, 3, true], [[search, memory], 6, 3, true], [[search], 6, 3, false],
-      [[search, memory], 6, 4, false], [[search, search], 4, 3, false], [[], 5, 1, false],
+      [[search], 1, 1, true], [[search], 4, 4, true], [[search, memory], 5, 4, true],
+      [[search], 5, 3, false], [[search, memory], 6, 4, false], [[search], 4, 5, false],
+      [[search, search], 4, 3, false], [[], 4, 4, false], [[], 5, 1, false],
     ] as const) {
       const e = event("chat");
       e.modelCalls = modelCalls;

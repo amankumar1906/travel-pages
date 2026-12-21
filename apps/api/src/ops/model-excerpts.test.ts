@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { prepareBrief } from "../planning/draft-service.ts";
 import { streamChat } from "../planning/chat-service.ts";
-import { modelRequest, modelResponse } from "./model-excerpts.ts";
+import { modelRequest, modelResponse, withWebAnswer } from "./model-excerpts.ts";
 
 const ask = { role: "user", content: "Can we still make the pier by 13:30?" };
 const call = {
@@ -222,4 +222,42 @@ it("shows hosted search activity without retaining provider queries, action deta
     { type: "web_search_call", status: "completed", action: { type: "search" } },
     { type: "web_search_call", status: "completed", action: { type: "open_page" } },
   ]);
+});
+
+it("keeps ordinary messages and functions visible while offering native web search", () => {
+  const native = { type: "web_search" };
+  const fn = { type: "function", name: "compare_detour" };
+  const request = modelRequest({ input: [ask], tools: [fn, { ...native, user_location: { city: "Private city" } }],
+    tool_choice: { ...native, extra: "Private" }, max_tool_calls: 2 });
+  expect(JSON.parse(request.text)).toMatchObject({ input: [ask], tools: [fn, native], tool_choice: native, max_tool_calls: 2 });
+  expect(request.text).not.toContain("Private");
+});
+
+it("hides search arguments and web snippets on a later custom tool step", () => {
+  const search = { type: "web_search_call", status: "completed", id: "Private",
+    action: { type: "search", query: "Private query", sources: [{ url: "https://private.invalid/" }] } };
+  const message = { type: "message", role: "assistant", content: [{ type: "output_text", text: "Private excerpt" }] };
+  const request = modelRequest({ input: [ask, search, message, call, tool] });
+  const response = modelResponse({ status: "completed", output: [search, message, call] });
+  for (const excerpt of [request, response]) {
+    expect(excerpt.text).toContain("compare_detour");
+    expect(excerpt.text).toContain("web_search_call");
+    expect(excerpt.text).not.toMatch(/private|https:|query/i);
+  }
+});
+
+it("keeps only the displayed web answer and masks any unsafe content in it", () => {
+  const call = modelResponse({ status: "completed", output: [
+    { type: "web_search_call", status: "completed", action: { type: "search", query: "private-query" } },
+    { type: "message", role: "user", content: "private-spoof" },
+    { type: "message", role: "assistant", content: "private-excerpt" },
+  ] });
+  const reply = withWebAnswer(call.text, "The museum closes at 18:00.");
+  expect(JSON.parse(reply.text).answer).toBe("The museum closes at 18:00.");
+  expect(reply.text).not.toContain("private");
+  for (const value of ["See https://private.invalid", "Email jane@private.invalid", "PNR ABC123"]) {
+    const redacted = withWebAnswer(call.text, value);
+    expect(JSON.parse(redacted.text).answer).toBe("[redacted]");
+    expect(redacted.text).not.toContain("private");
+  }
 });

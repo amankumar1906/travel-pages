@@ -4,7 +4,7 @@ import type { OpsDetails, OpsEvent } from "@itinerary/schema";
 import { observeOutput, finishChecks } from "./ops-checks.ts";
 import { afterResponse } from "./ops-sink.ts";
 import { captureUntil } from "./ops-access.ts";
-import { hostedSearch, modelRequest, modelResponse } from "./model-excerpts.ts";
+import { standaloneSearch, modelRequest, modelResponse, withWebAnswer } from "./model-excerpts.ts";
 
 type Kind = OpsEvent["spans"][number]["kind"];
 type Issue = OpsEvent["issue"];
@@ -111,6 +111,12 @@ export function traceOutput<T extends object>(output: T): T {
   if (trace && !trace.closed) {
     if ("type" in output && (output.type === "done" || output.type === "error")) trace.terminal ??= output.type;
     try { observeOutput(trace.event, trace.input, output); } catch { console.warn("ops.check_failed"); }
+    // The signed evaluation CLI grades model-call counts at stream completion.
+    // The detail store writes later, so the CLI cannot rely on a second read.
+    if (trace.details?.source === "evaluation" && trace.event.task === "chat" &&
+        "type" in output && output.type === "done") {
+      return { ...output, modelCalls: trace.event.modelCalls };
+    }
   }
   return output;
 }
@@ -175,11 +181,28 @@ export function startMapCall(path: string, signal: AbortSignal) {
     : path === "geocode" || path.startsWith("search/") ? "place" : "maps", signal);
 }
 
-export async function traceStep<T>(kind: "repair" | "verify" | "proposal" | "memory" | "web", work: () => Promise<T>) {
+// Several hosted actions may run inside the same model request. The span
+// starts on the first native search event and ends at citation validation.
+export function startWebLookup() {
+  const end = span("web");
+  const trace = traces.getStore();
+  const call = trace?.details?.calls.at(-1);
+  return (ok: boolean, answer?: string) => {
+    end(ok);
+    if (trace?.closed || !call || call.status !== "completed") return;
+    try {
+      const reply = withWebAnswer(call.response, ok ? answer : undefined);
+      call.response = reply.text;
+      if (reply.truncated) call.truncated = true;
+    } catch { call.response = '{"status":"unavailable"}'; }
+  };
+}
+
+export async function traceStep<T>(kind: "repair" | "verify" | "proposal" | "memory", work: () => Promise<T>) {
   const end = span(kind);
   try {
     const result = await work();
-    end((kind !== "repair" && kind !== "memory" && kind !== "web") || !!result);
+    end((kind !== "repair" && kind !== "memory") || !!result);
     return result;
   } catch (error) {
     end(false);
@@ -223,7 +246,7 @@ export async function traceModel(signal: AbortSignal, payload: { model: string }
   const finish = span("model", signal);
   const started = performance.now();
   const call = beginCapture(trace, payload);
-  const search = !!call && hostedSearch(payload);
+  const standalone = !!call && standaloneSearch(payload);
   const read: ModelRead = {
     text: call ? "" : undefined,
     end(ok, status, result) {
@@ -240,7 +263,7 @@ export async function traceModel(signal: AbortSignal, payload: { model: string }
         // eligible. Provider errors, partial output and headers stay private.
         const reply = modelResponse(ok
           ? { ...result, output_text: result?.output_text ?? (read.text || undefined) }
-          : { status: call.status }, search);
+          : { status: call.status }, standalone);
         call.response = reply.text;
         if (reply.truncated) call.truncated = true;
       } catch { call.response = '{"status":"unavailable"}'; }

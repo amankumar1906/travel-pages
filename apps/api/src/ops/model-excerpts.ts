@@ -47,16 +47,27 @@ function clean(data: unknown, depth = 0, toolSchema = false): unknown {
 
 function items(data: unknown[], input: boolean) {
   const result: Fields[] = [];
+  // Hosted actions contain generated queries, source URLs and untrusted
+  // snippets, including when Azure output is replayed to a custom tool.
+  const hasWeb = data.some(part => object(part) && part.type === "web_search_call");
   const searches = new Set<unknown>();
   for (const part of data) {
     if (!object(part)) continue;
-    if (part.type === "function_call") {
+    if (part.type === "web_search_call") {
+      const type = object(part.action) ? part.action.type : undefined;
+      result.push({
+        type: part.type,
+        status: part.status === "completed" || part.status === "failed" || part.status === "incomplete" ? part.status : undefined,
+        action: type === "search" || type === "open_page" || type === "find_in_page" ? { type } : undefined,
+      });
+    } else if (part.type === "function_call") {
       const search = part.name === "search_web";
       if (search) searches.add(part.call_id);
       result.push({ type: part.type, name: clean(part.name), arguments: search ? hidden : clean(part.arguments) });
     } else if (input && part.type === "function_call_output") {
       result.push({ type: part.type, output: searches.has(part.call_id) ? hidden : clean(part.output) });
     } else if (part.type === "message" || (input && !part.type && part.role === "user")) {
+      if (hasWeb && part.type === "message") continue;
       const content = Array.isArray(part.content)
         ? part.content.filter(value => object(value) && (value.type === "output_text" || (input && value.type === "input_text")))
           .map(({ type, text }) => ({ type, text: clean(text) }))
@@ -87,21 +98,24 @@ function excerpt(value: Fields) {
   return { ...unavailable, truncated: true };
 }
 
-export function hostedSearch(payload: unknown) {
-  return object(payload) && Array.isArray(payload.tools) &&
+// A standalone search has only a query as input. In normal Travelbot
+// requests, offering search must not hide the conversation or other tools.
+export function standaloneSearch(payload: unknown) {
+  return object(payload) && !Array.isArray(payload.input) && Array.isArray(payload.tools) &&
     payload.tools.some(tool => object(tool) && tool.type === "web_search");
 }
 
 export function modelRequest(payload: unknown) {
   if (!object(payload) || payload.input == null) return unavailable;
-  const search = hostedSearch(payload);
+  const search = standaloneSearch(payload);
   const choice = payload.tool_choice;
   const forcedSearch = object(choice) && choice.name === "search_web" && choice.type === "function";
   return excerpt({
     input: search ? hidden : Array.isArray(payload.input) ? items(payload.input, true) : clean(payload.input),
     instructions: clean(payload.instructions),
     tools: search ? [{ type: "web_search" }] : clean(payload.tools, 0, true),
-    tool_choice: forcedSearch ? { type: "function", name: "search_web" } : choice === "required" ? choice : undefined,
+    tool_choice: object(choice) && choice.type === "web_search" ? { type: "web_search" }
+      : forcedSearch ? { type: "function", name: "search_web" } : choice === "required" ? choice : undefined,
     max_tool_calls: Number.isSafeInteger(payload.max_tool_calls) ? payload.max_tool_calls : undefined,
     text: clean(payload.text),
     max_output_tokens: Number.isSafeInteger(payload.max_output_tokens) ? payload.max_output_tokens : undefined,
@@ -111,23 +125,25 @@ export function modelRequest(payload: unknown) {
   });
 }
 
-export function modelResponse(payload: unknown, search = false) {
+// Add only the exact answer approved for display, never the unvalidated
+// provider message or its URL annotations. The call was already redacted.
+export function withWebAnswer(response: string, answer?: string) {
+  const call = JSON.parse(response);
+  if (call.status !== "completed" || !Array.isArray(call.output) ||
+    !call.output.some((item: unknown) => object(item) && item.type === "web_search_call")) return unavailable;
+  return excerpt({ status: call.status, output: call.output, answer: clean(answer) });
+}
+
+export function modelResponse(payload: unknown, standalone = false) {
   if (!object(payload)) return unavailable;
   const { status } = payload;
   if (status === "failed" || status === "incomplete") return excerpt({ status });
   if (payload.error || (status !== undefined && status !== "completed")) return unavailable;
-  // Hosted searches may contain user-derived queries and arbitrary external
-  // content. Retain only action types, even if the model skipped the tool.
-  const calls = Array.isArray(payload.output)
-    ? payload.output.filter(item => object(item) && item.type === "web_search_call") : [];
-  if (search || calls.length) return excerpt({ status, output: calls.map(call => {
-    const type = call.action?.type;
-    return {
-      type: "web_search_call",
-      status: ["completed", "failed", "incomplete"].includes(call.status) ? call.status : undefined,
-      action: ["search", "open_page", "find_in_page"].includes(type) ? { type } : undefined,
-    };
-  }) });
+  if (standalone) {
+    const calls = Array.isArray(payload.output)
+      ? payload.output.filter(item => object(item) && item.type === "web_search_call") : [];
+    return excerpt({ status, output: items(calls, false) });
+  }
   const output = Array.isArray(payload.output) ? items(payload.output, false) : [];
   if (output.length) return excerpt({ output, status });
   if (typeof payload.output_text === "string") return excerpt({ output: clean(payload.output_text), status });

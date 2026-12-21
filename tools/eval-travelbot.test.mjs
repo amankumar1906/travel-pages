@@ -53,7 +53,7 @@ const examples = {
   web_hours: [
     { type: "progress", stage: "web" },
     { type: "sources", sources: [{ title: "Plan your visit", url: "https://www.getty.edu/visit/" }] },
-    delta("The Getty Center will be closed that day."), done({ change: null }),
+    delta("The Getty Center will be closed that day."), done({ change: null, modelCalls: 1 }),
   ],
 };
 
@@ -218,6 +218,8 @@ test("checking opening hours needs a search, the official citation, the closure 
     [citation, answer, end], [progress, answer, end], [progress, fake, answer, end],
     [progress, citation, delta("Open at 10 on Tuesdays."), end],
     [progress, citation, delta("It is not closed."), end],
-    [progress, citation, answer, done({ change: proposal })],
+    [progress, citation, answer, done({ change: proposal, modelCalls: 1 })],
+    [progress, citation, answer, done({ change: null, modelCalls: 3 })],
+    [progress, citation, answer, done({ change: null })],
   ]) assert.ok(grade("web_hours", events));
 });

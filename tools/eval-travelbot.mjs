@@ -214,6 +214,7 @@ export function grade(scenario, events) {
         ? null : "Expected the current pier time and no edit";
     }
     case "web_hours": {
+      if (events.at(-1).modelCalls !== 1) return "Expected one Azure response for this web question";
       if (change !== null) return "Unexpected itinerary change";
       if (!events.some(e => e.type === "progress" && e.stage === "web")) return "Missing web lookup";
       const sources = webSourcesSchema.safeParse(events.find(e => e.type === "sources")?.sources).data;
