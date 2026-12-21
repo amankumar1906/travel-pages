@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Both sides of the private telemetry boundary enforce a closed vocabulary.
+// Summary events and runs use a closed vocabulary on both sides of the API.
 // No URLs, payloads, exception messages, user IDs or itinerary IDs.
 const count = z.int().nonnegative();
 const evaluation = z.strictObject({
@@ -9,6 +9,7 @@ const evaluation = z.strictObject({
 });
 const span = z.strictObject({
   kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal", "memory"]),
+  call: z.int().positive().optional(),
   startMs: count,
   durationMs: count,
   ok: z.boolean(),
@@ -21,6 +22,7 @@ export const opsEventSchema = z.strictObject({
   status: count.max(599),
   durationMs: count,
   modelCalls: count,
+  capture: z.literal("operator").optional(),
   // Older traces have no memory counters. Never accept the summary or turns here.
   historyTokens: count.optional(),
   historyEntries: count.optional(),
@@ -49,6 +51,7 @@ const scenarios = z.enum([
 ]);
 const scenarioResult = z.strictObject({
   scenario: scenarios,
+  traceId: z.uuid().optional(),
   pass: z.boolean(),
   durationMs: count,
   result: z.enum(["passed", "mismatch", "unavailable"]),
@@ -72,3 +75,26 @@ export const opsSnapshotSchema = z.strictObject({
 export type OpsEvent = z.infer<typeof opsEventSchema>;
 export type OpsRun = z.infer<typeof opsRunSchema>;
 export type OpsSnapshot = z.infer<typeof opsSnapshotSchema>;
+
+// Only a separate, short-lived detail lookup carries the sanitized model I/O.
+// Call indexes refer to start order even when responses finish out of order.
+const modelCall = z.strictObject({
+  index: z.int().positive(),
+  model: z.string().min(1).max(160),
+  request: z.string().max(60_000),
+  response: z.string().max(60_000),
+  status: z.enum(["completed", "failed", "incomplete"]),
+  inputTokens: count.optional(),
+  outputTokens: count.optional(),
+  cachedTokens: count.optional(),
+  durationMs: count,
+  truncated: z.boolean().optional(),
+});
+
+export const opsDetailsSchema = z.strictObject({
+  id: z.uuid(),
+  source: z.enum(["evaluation", "operator"]),
+  calls: z.array(modelCall).min(1).max(8)
+    .refine(items => new Set(items.map(item => item.index)).size === items.length),
+});
+export type OpsDetails = z.infer<typeof opsDetailsSchema>;

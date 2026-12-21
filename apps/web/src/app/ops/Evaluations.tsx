@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { OpsSnapshot } from "@itinerary/schema";
 import { ArrowUpRight, CircleCheck, CircleX, Clock3 } from "lucide-react";
 import { checks, elapsed, scenarios, time, type Check, type Run } from "./metrics";
+import { EvaluationCalls } from "./ModelCalls";
 import s from "./ops.module.css";
 
 type Cases = Run["cases"];
@@ -48,6 +49,7 @@ function CaseList({ cases, previous }: { cases: Cases; previous?: Run }) {
       <div><Result result={c.result} />
         {old && old.result !== c.result && <small>Was {state[old.result].toLowerCase()}</small>}</div>
       <span>{elapsed(c.durationMs)}</span>
+      {c.traceId && <EvaluationCalls key={c.traceId} traceId={c.traceId} name={name} />}
     </div>;
   });
 }
@@ -72,7 +74,7 @@ export function Evaluations({ data, inspect }: { data: OpsSnapshot; inspect: (ch
         {runs.map(run => <option key={run.id} value={run.id}>{time(run.at, true)} · {run.version}</option>)}
       </select>}
     </div>
-    <p className={s.note}>Operator-run tests use fictional trips and the deployed AI. Runs are kept for 14 days, separate from customer traffic.</p>
+    <p className={s.note}>Operator-run tests use fictional trips and the deployed AI. Results stay separate from customer traffic for 14 days. Model details are available for 24 hours.</p>
     {selected ? <>
       <div className={s.summary}>
         <strong>{score(selected.cases)} passed</strong>

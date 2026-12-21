@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { opsEventSchema, type OpsEvent } from "@itinerary/schema";
+import { opsDetailsSchema, opsEventSchema, type OpsDetails, type OpsEvent } from "@itinerary/schema";
 import { POST } from "../app/api/plan/route";
-import { startMapCall, traceOutput, traceRequest, traceStep } from "./ops-trace";
+import { NextRequest } from "next/server";
+import { session, setCapture } from "./ops-access";
+import { requestAzure } from "./plan-service";
+import { modelJson, startMapCall, traceOutput, traceRequest, traceStep } from "./ops-trace";
 
 const pending: Array<() => Promise<void>> = [];
 const records: OpsEvent[] = [];
-vi.mock("next/server", () => ({ after: (fn: () => Promise<void>) => pending.push(fn) }));
-vi.mock("./ops-sink", () => ({ recordOps(event: OpsEvent) { records.push(opsEventSchema.parse(event)); } }));
+const samples: OpsDetails[] = [];
+vi.mock("next/server", async importOriginal => ({ ...await importOriginal<typeof import("next/server")>(), after: (fn: () => Promise<void>) => pending.push(fn) }));
+vi.mock("./ops-sink", () => ({
+  recordOps(event: OpsEvent) { records.push(opsEventSchema.parse(event)); },
+  recordDetails(value: OpsDetails) { samples.push(opsDetailsSchema.parse(value)); },
+}));
 
 const azure = vi.fn<typeof fetch>();
 const token = "secret-ops-key-never-include";
@@ -43,7 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  pending.length = records.length = 0;
+  pending.length = records.length = samples.length = 0;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -193,4 +200,89 @@ it("keeps recent context, skips the checkpoint and records a failed memory check
   await pending[0]();
   expect(records[0]).toMatchObject({ outcome: "ok", memoryUsed: false, historyEntries: 30,
     foldedTurns: 0, evaluations: expect.arrayContaining([{ check: "memory", pass: false }]) });
+});
+
+function optIn() {
+  const key = "demo-access-test-never-include";
+  vi.stubEnv("OPS_VIEW_KEY", key);
+  const url = "https://test.invalid/api/ops";
+  const auth = session(new NextRequest(url, { headers: { authorization: "Bearer " + key } }), true);
+  const cookie = auth.headers.get("set-cookie")!.split(";")[0];
+  return setCapture(new NextRequest(url + "/capture", { headers: { cookie } }), true)
+    .headers.get("set-cookie")!.split(";")[0];
+}
+
+it("pairs each tool request and final answer to its own indexed model span, never to the snapshot", async () => {
+  const route = { type: "function_call", name: "calculate_route", call_id: "opaque-call", status: "completed",
+    arguments: JSON.stringify({ fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "drive" }) };
+  azure.mockResolvedValueOnce(sse(completed(route)))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(sse(delta("We could"), delta(" walk."), { type: "response.completed",
+      response: { status: "completed", model: "example-123", output: [],
+        usage: { input_tokens: 445, output_tokens: 82, input_tokens_details: { cached_tokens: 123 } } } }));
+  const response = await post(chat, { cookie: optIn() });
+  expect(await response.text()).toContain("walk");
+  await pending[0]();
+  expect(samples).toHaveLength(1);
+  expect(samples[0]).toMatchObject({ source: "operator", id: records[0].id, calls: [
+    { index: 1, status: "completed", request: expect.stringContaining(chat.message),
+      response: expect.stringContaining("calculate_route") },
+    { index: 2, status: "completed", model: "example-123", request: expect.stringContaining("function_call_output"),
+      response: expect.stringContaining("We could walk."), inputTokens: 445, outputTokens: 82, cachedTokens: 123 },
+  ] });
+  expect(JSON.stringify(samples)).not.toMatch(/never-include|secret-model-key|opaque-call/);
+  expect(records[0].spans.filter(s => s.kind === "model").map(s => s.call)).toEqual([1, 2]);
+  expect(records[0].capture).toBe("operator");
+  expect(JSON.stringify(records)).not.toMatch(/walk|Private|calculate_route/);
+});
+
+it("keeps every booking and ordinary or forged request out of the detail store", async () => {
+  const cookie = optIn();
+  for (const [body, headers] of [
+    [{ ...chat, bookingText: "PNR demo-ticket" }, { cookie }],
+    [{ ...chat, image: "data:image/jpeg;base64,/9j//9k=" }, { cookie }],
+    [chat, { cookie: cookie + "x" }], [chat, {}],
+  ] as [object, Record<string,string>][]) {
+    azure.mockResolvedValueOnce(sse(delta("Sample answer"), completed()));
+    await (await post(body, headers)).text();
+  }
+  await Promise.all(pending.map(fn => fn()));
+  expect(records).toHaveLength(4);
+  expect(records.every(e => !e.capture)).toBe(true);
+  expect(samples).toHaveLength(0);
+});
+
+it("keeps evaluation payloads accessible by trace ID but separate from production counters", async () => {
+  const output = JSON.stringify({ plan, answer: "Weekend plan" });
+  azure.mockResolvedValueOnce(Response.json({ status: "completed",
+    output: [{ type: "message", content: [{ type: "output_text", text: output }] }] }));
+  const result = await post(brief, { "x-ops-synthetic": token, accept: "application/json" });
+  await result.json();
+  await Promise.all(pending.map(fn => fn()));
+  expect(records).toHaveLength(0);
+  expect(samples).toHaveLength(1);
+  expect(samples[0]).toMatchObject({ id: result.headers.get("x-trace-id"), source: "evaluation",
+    calls: [{ request: expect.stringContaining("Private trip to LA"), response: expect.stringContaining("Weekend plan") }] });
+});
+
+it("preserves start order for concurrent calls and hides error bodies when a retry fails", async () => {
+  const request = new Request("https://test.invalid/api/plan", { headers: { cookie: optIn() } });
+  const reply = (text: string) => Response.json({ status: "completed", output_text: text });
+  azure.mockResolvedValueOnce(reply("First day")).mockResolvedValueOnce(reply("Second day"))
+    .mockResolvedValueOnce(new Response("secret provider details", { status: 429 }));
+  await traceRequest(request, "draft", { plan, from: 0 }, async () => {
+    const first = await requestAzure({ input: "Morning", instructions: "Draft" }, request.signal);
+    const second = await requestAzure({ input: "Afternoon", instructions: "Draft" }, request.signal);
+    await modelJson(second);
+    await modelJson(first);
+    await expect(requestAzure({ input: "Evening" }, request.signal)).rejects.toThrow();
+    return Response.json({});
+  });
+  await pending[0]();
+  expect(samples[0]?.calls).toMatchObject([
+    { index: 1, request: expect.stringContaining("Morning"), response: expect.stringContaining("First day") },
+    { index: 2, request: expect.stringContaining("Afternoon"), response: expect.stringContaining("Second day") },
+    { index: 3, request: expect.stringContaining("Evening"), status: "failed" },
+  ]);
+  expect(JSON.stringify(samples)).not.toContain("secret provider details");
 });

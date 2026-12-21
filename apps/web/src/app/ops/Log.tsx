@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { OpsEvent } from "@itinerary/schema";
 import { ChevronDown, X } from "lucide-react";
 import { checks, count, elapsed, labels, needsAttention, outcomes, time, type Row, type Check } from "./metrics";
+import { CaptureSwitch, ModelCalls } from "./ModelCalls";
 import s from "./ops.module.css";
 
 const issue = { none: "", validation: "Invalid request", quota: "Rate limit", upstream: "Provider error",
@@ -10,7 +11,9 @@ const spans = { model: "Azure AI", maps: "Azure Maps", weather: "Weather", route
   place: "Location", memory: "Trip memory", repair: "Repair", verify: "Verification", proposal: "Proposal" };
 
 function Trace({ row }: { row: Row }) {
+  const [call, setCall] = useState<number>();
   const stages = [...row.spans].sort((a,b) => a.startMs - b.startMs);
+  const captured = row.capture === "operator" && stages.some(stage => stage.kind === "model" && stage.call);
   const scale = Math.max(row.durationMs, 1, ...stages.map(span => span.startMs + span.durationMs));
   return <div className={s.trace}>
     <p className={s.note}>HTTP {row.status} · {count(row.modelCalls, "model call")} · {count(row.mapsCalls, "Maps call")} · {count(row.tools, "chat lookup")}
@@ -34,14 +37,30 @@ function Trace({ row }: { row: Row }) {
       <span className={g.pass ? s.good : s.bad}>{g.pass ? "Pass" : "Fail"}</span> {checks[g.check]}</div>)}
     {!!stages.length && <div className={s.timeline}>
       <h3>Request timeline</h3>
-      <p className={s.note}>Overlapping bars ran at the same time. Model timing includes reading the response.</p>
-      {stages.map(({ kind, startMs, durationMs, ok }, i) => <div key={i} className={s.stage}>
-        <span>{spans[kind]}{!ok && " · Failed"}</span>
-        <div title={"Started at " + elapsed(startMs)}>
+      <p className={s.note}>Overlapping bars ran at the same time. Model timing includes reading the response.
+        {captured && " Open an Azure AI call to inspect its request and response."}</p>
+      {stages.map(({ kind, startMs, durationMs, ok, call: number }, i) => {
+        const inspect = captured && kind === "model" && number !== undefined;
+        const bar = <span className={s.track} title={"Started at " + elapsed(startMs)}>
           <i data-ok={ok} style={{ left: 100 * startMs / scale + "%", width: 100 * durationMs / scale + "%" }} />
-        </div>
-        <span>{elapsed(durationMs)}</span>
-      </div>)}
+        </span>;
+        return inspect ? <button className={s.stage} key={i} aria-expanded={call === number}
+          aria-label={"Azure AI call " + number + (ok ? "" : ", failed") + ", " + elapsed(durationMs)}
+          onClick={() => setCall(call === number ? undefined : number)}>
+          <span>Azure AI · {number} <ChevronDown size={14} /></span>
+          {bar}
+          <span>{elapsed(durationMs)}</span>
+        </button> : <div key={i} className={s.stage}>
+          <span>{spans[kind]}{!ok && " · Failed"}</span>
+          {bar}
+          <span>{elapsed(durationMs)}</span>
+        </div>;
+      })}
+      {call !== undefined && <ModelCalls traceId={row.id} index={call} />}
+      {!captured && row.modelCalls > 0 && <p className={s.note}>
+        {row.task === "booking" ? "Booking requests and responses stay private." :
+          "No model text saved. Turn on Capture my calls in Request log for future sample trips."}
+      </p>}
       {stages.length === 64 && <p className={s.note}>Showing up to 64 steps.</p>}
     </div>}
     <code>{row.id}</code>
@@ -58,6 +77,7 @@ export function Log({ events, preview, check, clear }: Props) {
     (!check || row.evaluations.some(result => result.check === check && !result.pass)));
   const rows = matching.slice(0, preview ? 5 : limit);
   return <section className={s.log} aria-label="Request list">
+    {!preview && <CaptureSwitch />}
     {!preview && <div className={s.filters}>
       <select aria-label="Request type" value={task} onChange={e => setTask(e.target.value)}>
         <option value="">All requests</option>
@@ -81,7 +101,7 @@ function Entry({ row }: { row: Row }) {
   const result: OpsEvent["outcome"] = row.outcome;
   return <div className={s.entry}>
     <button className={s.columns} aria-expanded={open} onClick={() => setOpen(!open)}>
-      <time title={time(row.at, true)} dateTime={row.at}>{time(row.at)}</time><strong>{labels[row.task]}</strong>
+      <time title={time(row.at, true)} dateTime={row.at}>{time(row.at)}</time><strong>{labels[row.task]}{row.capture && <small className={s.captured}>Captured</small>}</strong>
       <span className={needsAttention(row) ? s.bad : s.good}>{result === "ok" && needsAttention(row) ? "Check failed" : outcomes[result]}</span>
       <span>{row.modelCalls}</span><span>{row.mapsCalls}</span><span>{elapsed(row.durationMs)}</span>
       <ChevronDown size={16} />

@@ -57,3 +57,94 @@ test("operations is unlinked and protected, with read-only sessions, traces and 
   await expect(page.getByLabel("Access key")).toBeVisible();
   expect((await page.request.get("/api/ops")).status()).toBe(401);
 });
+
+test("model inspection loads only the selected trace, matches call numbers and keeps private text out of closed rows", async ({ page }) => {
+  const now = new Date().toISOString();
+  const trace = randomUUID(), evaluation = randomUUID(), expired = randomUUID();
+  const model = (call: number) => ({ kind: "model", call, startMs: call * 500, durationMs: 250, ok: true });
+  const row = {
+    id: trace, at: now, task: "chat", capture: "operator", outcome: "ok", status: 200, durationMs: 1500,
+    modelCalls: 2, mapsCalls: 0, tools: 0, days: 0, stops: 0, pins: 0, legs: 0, routed: 0, repairs: 0,
+    adjusted: 0, conflicts: 0, savedMinutes: 0, proposal: false, issue: "none", evaluations: [],
+    spans: [{ kind: "memory", startMs: 450, durationMs: 350, ok: true }, model(1), model(2)],
+  };
+  const call = (index: number, request: string, response: string) => ({
+    index, model: "Travelbot", durationMs: 250, inputTokens: 204, outputTokens: 81, cachedTokens: 32,
+    status: "completed", request, response,
+  });
+  const sample = { scenario: "memory_recall", result: "passed", pass: true, durationMs: 1500 };
+  const fixtureRun = (version: string, traceId: string) => ({
+    id: randomUUID(), version, at: now, cases: [{ ...sample, traceId }],
+  });
+  await page.route("**/api/ops?hours=*", route => route.fulfill({ json: {
+    asOf: now, hours: 24, truncated: false,
+    events: [row, { ...row, id: randomUUID(), capture: undefined, task: "draft" }],
+    runs: [fixtureRun("abc1234", evaluation), fixtureRun("def5678", expired)],
+  } }));
+  const changes: boolean[] = [];
+  await page.route("**/api/ops/capture", route => {
+    if (route.request().method() === "POST") changes.push(route.request().postDataJSON().enabled);
+    return route.fulfill({ json: { until: changes.at(-1) ? Date.now() + 900_000 : null } });
+  });
+  const requests: string[] = [];
+  await page.route("**/api/ops/details/*", route => {
+    const id = route.request().url().split("/").at(-1)!;
+    requests.push(id);
+    if (id === expired) return route.fulfill({ status: 404 });
+    return route.fulfill({ json: { id, source: id === trace ? "operator" : "evaluation",
+      calls: id === trace ? [call(2,
+        JSON.stringify({ input: [{ role: "user", content: { days: [] } }, { role: "user", content: "Which restaurant fits our plans for dinner after the walk at Santa Monica Pier?" }] }),
+        JSON.stringify({ output: [{ type: "function_call", name: "locate_place", arguments: { name: "Noodle shop" } }] })), call(1, "Remember food preferences", "No meat")]
+        : [call(1, "Check the dietary preference", "Pescatarian"), call(2, "Second input", "A second reply")] } });
+  });
+  await page.goto("/ops");
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+  await button("Request log").click();
+  const capture = page.getByRole("switch", { name: "Capture my calls" });
+  await expect(capture).toBeEnabled();
+  await expect(capture).not.toBeChecked();
+  await capture.click();
+  await expect(capture).toBeChecked();
+  await capture.click();
+  await expect(capture).not.toBeChecked();
+  expect(changes).toEqual([true, false]);
+
+  await button(/Day planning/).click();
+  await expect(button(/Azure AI call/)).toHaveCount(0);
+  await button(/Travelbot/).click();
+  const second = button(/Azure AI call 2/);
+  await expect(second).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await second.click();
+  await expect(page.getByText("Which restaurant fits our plans for dinner after the walk at Santa Monica Pier?", { exact: true })).toBeVisible();
+  await expect(page.getByText("locate_place", { exact: true })).toBeVisible();
+  expect(await page.getByText("Traveler", { exact: true }).evaluate(label => {
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return text.getClientRects().length;
+  })).toBe(1);
+  await expect(page.getByLabel("Model request")).toContainText("Which restaurant fits our plans for dinner after the walk at Santa Monica Pier?");
+  await expect(page.getByLabel("Model response")).toContainText("Noodle shop");
+  await expect(page.getByText("No meat")).toHaveCount(0);
+  expect(requests).toEqual([trace]);
+  await button(/Azure AI call 1/).click();
+  await expect(page.getByText("No meat")).toBeVisible();
+  await expect(page.getByText("Which restaurant fits our plans for dinner after the walk at Santa Monica Pier?")).toHaveCount(0);
+  await button(/Travelbot/).click();
+  await expect(page.getByText("No meat")).toHaveCount(0);
+
+  await button("Evaluations").click();
+  const inspect = button(/Model calls/);
+  await expect(inspect).toBeVisible();
+  expect(requests).not.toContain(evaluation);
+  await inspect.click();
+  await expect(page.getByText("Pescatarian", { exact: true })).toBeVisible();
+  await button("Call 2").click();
+  await expect(page.getByText("A second reply")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByLabel("Evaluation run").selectOption({ index: 1 });
+  await expect(page.getByText("A second reply")).toHaveCount(0);
+  await inspect.click();
+  await expect(page.getByText(/expired/i)).toBeVisible();
+  expect(requests.at(-1)).toBe(expired);
+});

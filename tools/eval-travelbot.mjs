@@ -2,6 +2,7 @@
 // The fixtures are independent so a failed outline doesn't prevent testing the planner.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { changeSchema, memoryStateSchema, opsRunSchema, planSchema } from "@itinerary/schema";
 
 const beach = [
@@ -194,6 +195,7 @@ export function grade(scenario, events) {
 
 async function evaluate(origin, token, scenario, fetcher) {
   const started = performance.now();
+  let traceId;
   let result = "unavailable";
   let detail = "Planner unavailable or timed out";
   try {
@@ -207,6 +209,7 @@ async function evaluate(origin, token, scenario, fetcher) {
       },
       body: JSON.stringify(scenarios[scenario]),
     });
+    traceId = z.uuid().safeParse(response.headers.get("x-trace-id")).data;
     if (!response.ok) {
       detail = "Planner returned HTTP " + response.status;
       await response.body?.cancel();
@@ -225,7 +228,7 @@ async function evaluate(origin, token, scenario, fetcher) {
   }
   const durationMs = Math.round(performance.now() - started);
   console.log(scenario, result, durationMs + "ms", detail ?? "");
-  return { scenario, pass: result === "passed", durationMs, result };
+  return { scenario, pass: result === "passed", durationMs, result, ...(traceId && { traceId }) };
 }
 
 export async function run(base, token, version, fetcher = fetch) {

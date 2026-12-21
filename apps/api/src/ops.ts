@@ -1,18 +1,23 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { opsEventSchema, opsRunSchema, opsSnapshotSchema, type OpsEvent, type OpsRun } from "@itinerary/schema";
+import { opsDetailsSchema, opsEventSchema, opsRunSchema, opsSnapshotSchema, type OpsEvent, type OpsRun } from "@itinerary/schema";
 import type { Pool } from "./db.ts";
 import { StorageError } from "./store.ts";
 
 const windowQuery = z.strictObject({ hours: z.enum(["1", "24", "168"]).default("24") });
+
+// Any telemetry write purges expired details. Reads apply this cutoff too,
+// even if a quiet deployment has received no writes since expiry.
+const purgeDetails = "DELETE FROM ops_details WHERE recorded_at <= now() - interval '24 hours'";
 
 // Both insertion and retention use the database clock across all replicas.
 // A retry never refreshes the timestamp or overwrites an existing sample.
 async function record(pool: Pool, kind: "event" | "run", { id, ...payload }: OpsEvent | OpsRun) {
   try {
     await pool.query(
-      `WITH expired AS (DELETE FROM ops_samples WHERE recorded_at < now() - interval '14 days')
+      `WITH expired AS (DELETE FROM ops_samples WHERE recorded_at < now() - interval '14 days'),
+       expired_details AS (${purgeDetails})
        INSERT INTO ops_samples (kind, id, payload) VALUES ($1, $2, $3::jsonb)
        ON CONFLICT (kind, id) DO NOTHING`,
       [kind, id, JSON.stringify(payload)],
@@ -80,6 +85,29 @@ export function attachOps(app: FastifyInstance, pool: Pool, token: string | unde
     if (!parsed.success) return reply.code(422).send({ error: "invalid_run" });
     await record(pool, "run", parsed.data);
     return reply.code(204).send();
+  });
+  app.post("/internal/ops/details", { onRequest: authorize, bodyLimit: 1_500_000 }, async (request, reply) => {
+    const parsed = opsDetailsSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(422).send({ error: "invalid_details" });
+    const { id, ...payload } = parsed.data;
+    await pool.query(
+      `WITH expired AS (${purgeDetails} RETURNING id)
+       INSERT INTO ops_details (id, payload)
+       SELECT $1::uuid, $2::json WHERE NOT EXISTS (SELECT 1 FROM expired WHERE id = $1)
+       ON CONFLICT (id) DO NOTHING`,
+      [id, JSON.stringify(payload)],
+    ).catch(error => { throw new StorageError(error); });
+    return reply.code(204).send();
+  });
+  app.get<{ Params: { id: string } }>("/internal/ops/details/:id", { onRequest: authorize }, async (request, reply) => {
+    const { id } = request.params;
+    if (!z.uuid().safeParse(id).success) return reply.code(404).send({ error: "not_found" });
+    const { rows } = await pool.query<{ payload: object }>(
+      `SELECT payload FROM ops_details WHERE id = $1 AND recorded_at > now() - interval '24 hours'`,
+      [id],
+    ).catch(error => { throw new StorageError(error); });
+    if (!rows.length) return reply.code(404).send({ error: "not_found" });
+    return opsDetailsSchema.parse({ ...rows[0].payload, id });
   });
   app.get("/internal/ops", { onRequest: authorize }, async (request, reply) => {
     const query = windowQuery.safeParse(request.query);

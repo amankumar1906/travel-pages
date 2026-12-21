@@ -157,7 +157,9 @@ test("ten independent requests and a single redacted report, including failed an
     if (calls.length === 2) return new Response(JSON.stringify(done({ result: { plan } })));
     if (calls.length === 3) return new Response('{"type":"error","message":"sensitive"}' + "\n" + JSON.stringify(done()));
     const events = Object.values(examples)[calls.length - 1];
-    return new Response(events.map(e => JSON.stringify(e)).join("\n") + "\n");
+    return new Response(events.map(e => JSON.stringify(e)).join("\n") + "\n", {
+      headers: { "x-trace-id": calls.length === 4 ? "4cb57cc4-6c8c-4f51-8609-0fd470457b82" : "sensitive" },
+    });
   });
   assert.equal(passed, false);
   assert.equal(calls.length, 11);
@@ -173,6 +175,8 @@ test("ten independent requests and a single redacted report, including failed an
   assert.equal(last.headers.Authorization, "Bearer " + token);
   const report = JSON.parse(last.body);
   assert.equal(report.version, "abc1234");
+  assert.equal(report.cases[3].traceId, "4cb57cc4-6c8c-4f51-8609-0fd470457b82");
+  assert.equal(report.cases.filter(item => item.traceId).length, 1);
   assert.deepEqual(report.cases.map(c => c.result), ["unavailable", "mismatch", "unavailable", ...Array(7).fill("passed")]);
   const logged = logs.mock.calls.map(call => call.arguments.join(" ")).join("\n");
   assert.doesNotMatch(logged + last.body, /synthetic-test-secret|sensitive|ZD42K9|Tongva Park|headings|preferences|pescatarian|threadContext/i);

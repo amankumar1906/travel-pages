@@ -74,7 +74,7 @@ function Dashboard({ data }: { data: OpsSnapshot }) {
     </>}
     {tab === "Evaluations" && <Evaluations data={data} inspect={check => open("Request log", check)} />}
     {tab === "Request log" && <Log events={data.events} check={rule} clear={() => setRule(undefined)} />}
-    <footer className={s.foot}>Times are local. Logs contain counts, timings and check results. No chat text, locations or attachments.</footer>
+    <footer className={s.foot}>Times are local. Requests record timings and checks by default. Model text is limited to evaluations and opted-in captures. Attachments are excluded.</footer>
   </>;
 }
 

@@ -6,7 +6,7 @@ import { compareDetour, routeTravel, tripWeather } from "./azure-maps";
 import { changeSchema, type Change, type ChatEvent, type ChatInput } from "./chat";
 import { createLookups, detourText, distance, lookups } from "./chat-lookups";
 import { modelContext, plannerBusy, PlanningError, requestAzure } from "./plan-service";
-import { countLookup, finishModel, traceCancellation, traceContext, traceOutput, traceStep } from "./ops-trace";
+import { countLookup, finishModel, modelDelta, traceCancellation, traceContext, traceOutput, traceStep } from "./ops-trace";
 
 const index = z.int().nonnegative();
 const target = { day: index, stop: index };
@@ -223,10 +223,11 @@ export async function* events(body: ReadableStream<Uint8Array>, remaining = Infi
         const data = line.slice(5).trim();
         if (!data || data === "[DONE]") continue;
         const event = JSON.parse(data);
-        if (event.type === "response.completed") finishModel(body, event.response?.status === "completed");
+        if (event.type === "response.output_text.delta") modelDelta(body, event.delta);
+        else if (event.type === "response.completed") finishModel(body, event.response?.status === "completed", undefined, event.response);
         else if (["error", "response.failed", "response.incomplete"].includes(event.type)) {
           const code = event.code ?? event.error?.code ?? event.response?.error?.code;
-          finishModel(body, false, code === "rate_limit_exceeded" ? 429 : undefined);
+          finishModel(body, false, code === "rate_limit_exceeded" ? 429 : undefined, event.response);
         }
         yield event;
       }

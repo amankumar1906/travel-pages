@@ -14,7 +14,7 @@ export function testPool(): Pool {
 
 /** Drop everything the migrations create, for a run that starts from nothing. */
 export async function resetDatabase(pool: Pool): Promise<void> {
-  await pool.query("DROP TABLE IF EXISTS ops_samples, trip_messages, trips, schema_migrations");
+  await pool.query("DROP TABLE IF EXISTS ops_details, ops_samples, trip_messages, trips, schema_migrations");
 }
 
 export async function countTrips(pool: Pool): Promise<number> {

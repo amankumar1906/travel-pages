@@ -3,7 +3,7 @@ import type { Pool } from "../src/db.ts";
 import { migrate } from "../src/migrate.ts";
 import { resetDatabase, testPool } from "./database.ts";
 
-const files = ["001_create_trips.sql", "002_review_thread.sql", "003_live.sql", "004_ops.sql"];
+const files = ["001_create_trips.sql", "002_review_thread.sql", "003_live.sql", "004_ops.sql", "005_ops_details.sql"];
 let pool: Pool;
 
 beforeAll(async () => {

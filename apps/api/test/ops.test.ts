@@ -21,10 +21,10 @@ beforeAll(async () => {
   await migrate(pool);
   await Promise.all([app.ready(), disabled.ready()]);
 });
-beforeEach(async () => { await pool.query("TRUNCATE ops_samples"); });
+beforeEach(async () => { await pool.query("TRUNCATE ops_samples, ops_details"); });
 afterAll(async () => {
   await Promise.all([app.close(), disabled.close()]);
-  await pool.query("TRUNCATE ops_samples");
+  await pool.query("TRUNCATE ops_samples, ops_details");
   await pool.end();
 });
 
@@ -41,7 +41,14 @@ const run: OpsRun = {
     { scenario: "park_swap", pass: false, result: "mismatch", durationMs: 4310 },
   ],
 };
-const post = (type: "events" | "runs", payload: object) =>
+const call = {
+  index: 1, model: "trip-review", request: "Fictional test request", response: "Fictional answer",
+  status: "completed", inputTokens: 121, outputTokens: 16, cachedTokens: 20, durationMs: 1010,
+};
+const details = { id: event.id, source: "operator", calls: [call, { ...call, index: 2, response: "Second answer" }] };
+const readDetails = (id: string) => app.inject({ url: "/internal/ops/details/" + id, headers });
+
+const post = (type: "events" | "runs" | "details", payload: object) =>
   app.inject({ method: "POST", url: "/internal/ops/" + type, payload, headers });
 async function get(hours?: number) {
   const url = hours === undefined ? "/internal/ops" : "/internal/ops?hours=" + hours;
@@ -54,6 +61,8 @@ async function get(hours?: number) {
 it("requires the internal token for reads and writes, even when the server has no token", async () => {
   for (const options of [
     { method: "GET", url: "/internal/ops" },
+    { method: "GET", url: "/internal/ops/details/" + details.id },
+    { method: "POST", url: "/internal/ops/details", payload: details },
     { method: "POST", url: "/internal/ops/events", payload: event },
     { method: "POST", url: "/internal/ops/runs", payload: run },
   ] as const) {
@@ -166,4 +175,56 @@ it("reports when the request window overflows and keeps only the latest 12 runs 
   expect(clipped.events[0]).toMatchObject(recent);
   expect(clipped.events).toHaveLength(500);
   expect(clipped.events.map(item => item.id)).not.toContain(lastID);
+});
+
+it("keeps request and response bodies out of summaries, with separate lookups for a captured trace and a test case", async () => {
+  const captured = { ...event, capture: "operator", spans: [{ ...event.spans[0], call: 1 }] };
+  const evaluation = { ...details, id: randomUUID(), source: "evaluation", calls: [{ ...call, request: "Test".repeat(5000) }] };
+  const runWithTrace = { ...run, cases: [{ ...run.cases[0], traceId: evaluation.id }] };
+  expect((await post("events", captured)).statusCode).toBe(204);
+  expect((await post("runs", runWithTrace)).statusCode).toBe(204);
+  for (const trace of [details, evaluation]) {
+    expect((await post("details", trace)).statusCode).toBe(204);
+    const result = await readDetails(trace.id);
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect(result.json()).toEqual(trace);
+  }
+  const summary = await get();
+  expect(summary.events).toMatchObject([captured]);
+  expect(summary.runs).toMatchObject([runWithTrace]);
+  expect(JSON.stringify(summary)).not.toMatch(/Fictional|TestTest|Second answer/);
+  expect((await readDetails(randomUUID())).statusCode).toBe(404);
+  expect((await readDetails("invalid")).statusCode).toBe(404);
+});
+
+it("rejects malformed calls, unrecognized fields, duplicate indexes and excessive detail payloads", async () => {
+  for (const invalid of [
+    { calls: [] }, { calls: [call, call] }, { calls: Array.from({ length: 9 }, (_, i) => ({ ...call, index: i+1 })) },
+    { calls: [{ ...call, raw: "extra" }] }, { calls: [{ ...call, index: 0 }] }, { calls: [{ ...call, inputTokens: -1 }] },
+    { calls: [{ ...call, request: "a".repeat(60_001) }] }, { calls: [{ ...call, response: "a".repeat(60_001) }] },
+    { calls: [{ ...call, model: "a".repeat(161) }] }, { source: "anonymous" }, { headers: {} }, { id: "invalid" },
+  ]) {
+    const response = await post("details", { ...details, ...invalid });
+    expect(response.statusCode).toBe(422);
+    expect(response.body).not.toMatch(/Fictional|extra/);
+  }
+  const long = "旅".repeat(60_000);
+  const large = Array.from({ length: 5 }, (_, i) => ({ ...call, index: i + 1, request: long, response: long }));
+  expect((await post("details", { ...details, calls: large })).statusCode).toBe(413);
+  expect((await readDetails(details.id)).statusCode).toBe(404);
+});
+
+it("retries cannot overwrite calls or extend their 24-hour lifetime", async () => {
+  expect((await post("details", details)).statusCode).toBe(204);
+  await pool.query("UPDATE ops_details SET recorded_at = now() - interval '23 hours'");
+  const timestamp = await pool.query("SELECT recorded_at FROM ops_details");
+  expect((await post("details", { ...details, calls: [call] })).statusCode).toBe(204);
+  expect((await readDetails(details.id)).json()).toEqual(details);
+  expect((await pool.query("SELECT recorded_at FROM ops_details")).rows).toEqual(timestamp.rows);
+  await pool.query("UPDATE ops_details SET recorded_at = now() - interval '24 hours'");
+  expect((await readDetails(details.id)).statusCode).toBe(404);
+  await post("events", event);
+  expect((await pool.query("SELECT id FROM ops_details")).rowCount).toBe(0);
+  expect((await get()).events).toHaveLength(1);
 });
