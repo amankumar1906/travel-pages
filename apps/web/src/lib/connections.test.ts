@@ -26,6 +26,39 @@ describe("optional connections in review", () => {
 });
 
 describe("overnight context", () => {
+  const abode = "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India";
+  const bandra = "Mount Mary Road, Bandra West, Mumbai";
+
+  it.each([
+    [abode, bandra], [bandra, abode],
+    ["Mumbai, Maharashtra", "Bandra West, Mumbai"],
+    ["Mumbai, Maharashtra, 400001, India", "Mumbai 400050, India"],
+    ["Mumbai, MH 400 001, India", "Colaba, Mumbai"],
+    ["Bengaluru, Karnataka-560001, India", "Bengaluru"],
+    ["Maharashtra 400001, India", "Mumbai"],
+    ["Old Delhi, Delhi 110006, India", "Delhi, India"],
+  ])("does not mistake a state or postal code for a different city (%s and %s)", (from, to) => {
+    expect(connections(trip(from, to), emptyThread())).toMatchObject([{ kind: "travel" }]);
+  });
+
+  it("keeps the hotel local when only the next stop is pinned", () => {
+    const doc = trip(abode, bandra);
+    doc.days[0].stops[1].name = "Abode Bombay";
+    doc.days[1].stops[0].pin = { lat: 19.046, lon: 72.822, source: "auto" };
+    expect(connections(doc, emptyThread())).toMatchObject([{ kind: "travel" }]);
+  });
+
+  it.each([false, true])("distinguishes two cities in one state with postal addresses (pinned %s)", pinned => {
+    const doc = trip(abode, "Shaniwar Peth, Pune, Maharashtra 411030, India");
+    if (pinned) {
+      doc.days[0].stops[1].pin = { lat: 18.924, lon: 72.833, source: "auto" };
+      doc.days[1].stops[0].pin = { lat: 18.519, lon: 73.855, source: "auto" };
+    }
+    expect(connections(doc, emptyThread())[0]).toMatchObject({
+      kind: "overnight", text: "How will you get from Mumbai to Pune?",
+    });
+  });
+
   it.each([
     ["Paris", "Rome"],
     ["2 Rue Dauphine, Paris", "22 Via Veneto, Rome"],

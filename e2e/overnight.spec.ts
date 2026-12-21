@@ -47,6 +47,24 @@ test("an overnight hint is optional, shared, dismissible and never starts an AI 
   }
 });
 
+test("mixed Mumbai address formats only prompt for the onward trip to Pune", async ({ page }) => {
+  const stops = [
+    { name: "Flora Fountain", address: "Dadabhai Naoroji Road at Veer Nariman Road, Mumbai, Maharashtra 400001, India" },
+    { name: "Abode Bombay", address: "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India" },
+    { name: "Basilica of Our Lady of the Mount", address: "Mount Mary Road, Bandra West, Mumbai" },
+    { name: "Shaniwar Wada", address: "Shaniwar Peth, Pune, Maharashtra 411030, India" },
+  ];
+  await importTrip(page, JSON.stringify({
+    title: "Mumbai and Pune",
+    days: stops.map((stop, i) => ({ date: "2026-12-" + (27 + i), activities: [stop] })),
+  }));
+  await button(page, "Trip checks").click();
+  const connections = page.getByRole("region", { name: "Connections" });
+  await expect(connections.getByText("How will you get from Mumbai to Pune?")).toBeVisible();
+  await expect(connections.getByText("Day 3 → 4")).toBeVisible();
+  await expect(button(page, "Next connection")).toHaveCount(0);
+});
+
 test("six days in one metro area have five optional stay slots and no overnight review prompts", async ({ page }) => {
   const places = [
     ["Griffith Observatory", "Los Angeles", 34.119, -118.3],

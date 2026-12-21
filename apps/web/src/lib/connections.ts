@@ -29,15 +29,37 @@ function isRegion(label: string) {
   return regions.has(clean(label));
 }
 
+// Indian postal addresses often end in "city, state PIN, India". A short
+// address for the same city can end directly in the city name. Delhi,
+// Chandigarh and Puducherry also name cities, so keep them as localities.
+// https://www.india.gov.in/directory/contact-directory/state-uts
+const indianRegions = new Set([
+  "andaman and nicobar islands", "andhra pradesh", "arunachal pradesh", "assam", "bihar", "chhattisgarh",
+  "dadra and nagar haveli and daman and diu", "goa", "gujarat", "haryana", "himachal pradesh", "jammu and kashmir",
+  "jharkhand", "karnataka", "kerala", "ladakh", "lakshadweep", "madhya pradesh", "maharashtra", "manipur",
+  "meghalaya", "mizoram", "nagaland", "odisha", "punjab", "rajasthan", "sikkim", "tamil nadu",
+  "telangana", "tripura", "uttar pradesh", "uttarakhand", "west bengal",
+]);
+
+function withoutPostalCode(part: string) {
+  return part.replace(/^\d{4,6}\s+|[\s-]+(?:\d{3}\s?\d{3}|\d{4,5}(?:-\d{4})?)$/g, "").trim();
+}
+
 function placeLabel(address: string | undefined, distant: boolean) {
   const parts = address?.split(",").map(s => s.trim()).filter(Boolean);
   if (!parts?.length) return;
-  if (parts.length > 1 && isRegion(parts.at(-1)!)) parts.pop();
-  // When the pins confirm an intercity journey, prefer the city over a
-  // trailing state abbreviation (e.g. Los Angeles, CA 90012, USA).
-  if (distant && parts.length > 1 && /^[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?$/.test(parts.at(-1)!)) parts.pop();
-  const area = parts.at(-1)!;
-  const place = area.replace(/^\d{4,6}\s+|\s+\d{4,6}$/g, "").replace(/^Downtown\s+/i, "");
+  const country = parts.length > 1 && isRegion(parts.at(-1)!) ? clean(parts.pop()!) : undefined;
+  if (/^(?:\d{4,6}|\d{3} \d{3})$/.test(parts.at(-1)!)) parts.pop();
+  if (!parts.length) return;
+  const tail = parts.pop()!;
+  const label = withoutPostalCode(tail);
+  const state = (!country || country === "india") && indianRegions.has(clean(label));
+  // Keep ambiguous abbreviations out of the city comparison unless we
+  // have a country or the pins already show a long transfer.
+  const abbreviation = (distant || country === "india") && /^[A-Z]{2}$/.test(label);
+  const city = state || abbreviation ? parts.at(-1) : label;
+  if (!city) return;
+  const place = withoutPostalCode(city).replace(/^Downtown\s+/i, "");
   if (place.length > 2 && place.length <= 36 && !localDetail.test(place)) return place;
 }
 
