@@ -8,6 +8,7 @@ COPY packages/schema/package.json packages/schema/package.json
 COPY packages/shared/package.json packages/shared/package.json
 
 FROM manifests AS frontend
+COPY tsconfig.base.json ./
 RUN npm ci -w @itinerary/web -w @itinerary/shared -w @itinerary/schema
 COPY packages/schema packages/schema
 COPY packages/shared packages/shared

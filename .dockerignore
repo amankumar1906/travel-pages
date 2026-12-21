@@ -12,3 +12,6 @@ playwright-report
 e2e
 infra
 *.md
+
+**/*.test.ts
+apps/api/test
