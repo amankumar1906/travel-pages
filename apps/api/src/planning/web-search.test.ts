@@ -31,6 +31,8 @@ function searched(data = result) {
 let client = 0;
 const payload = (n: number) => JSON.parse(String(provider.mock.calls[n][1]?.body));
 async function chat(message = "What are the Getty Center's opening hours on Tuesday?", extra = {}, web = true) {
+  // Each synthetic request has its own rate-limit window.
+  vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000 + client * 60_000);
   const response = await POST(new Request("https://example.com/api/plan", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1",
@@ -49,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", provider);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   provider.mockReset();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -194,4 +197,23 @@ it("does not send tentative text when an optional search loses its connection", 
   const events = await chat("Are cameras allowed in the museum?");
   expect(events).toContainEqual({ type: "delta", text: expect.stringMatching(/couldn’t verify/) });
   expect(JSON.stringify(events)).not.toContain("Tentative");
+});
+
+it.each([
+  "Replace the beach with either Tongva Park or Palisades Park. Respect what we ruled out earlier. Propose a swap at the same time.",
+  "Please move the Getty Center to 11:00.",
+  "Add my hotel for all nights.",
+])("keeps simple edit requests on the itinerary and Maps tools (%s)", async message => {
+  provider.mockResolvedValueOnce(step("Which day?"));
+  await chat(message);
+  const tools = payload(0).tools;
+  expect(tools).not.toContainEqual({ type: "web_search" });
+  expect(tools).toContainEqual(expect.objectContaining({ name: "compare_candidate" }));
+  expect(tools).toContainEqual(expect.objectContaining({ name: "replace_stop" }));
+});
+
+it("can still verify current facts when an edit depends on them", async () => {
+  provider.mockResolvedValueOnce(searched());
+  await chat("Replace the beach with a museum that is open tomorrow.");
+  expect(payload(0).tools).toContainEqual({ type: "web_search" });
 });

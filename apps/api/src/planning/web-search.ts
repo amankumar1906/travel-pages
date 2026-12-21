@@ -72,4 +72,13 @@ export function requiresWeb(message: string) {
   ].some(pattern => pattern.test(message));
 }
 
+// A direct edit can use Maps to check the new stop. Giving it web search
+// as well can lead to an uncited search and a route call in the same step.
+// Leave search available when the edit depends on current public information.
+export function editOnly(message: string) {
+  const command = /^\s*(?:(?:please|can you|could you|let['’]s)\s+)*(?:add|remove|update|replace|move|reschedule|swap|rename|delete|reorder|change)\b/i;
+  const external = /\b(?:search|web|online|sources?|check|verify|official|look up|find|recommend|latest|current|reviews?|ratings?|open\w*|clos(?:ed?|ing|ures?)|hours?|schedules?|rules?|restrictions?|prices?|fees?|costs?|available|availability|tickets?|events?|reservations?|admission|entry|visa|disruptions?)\b/i;
+  return command.test(message) && !external.test(message) && !requiresWeb(message);
+}
+
 export const unverified = "I couldn’t verify that from a current web source. Please check the official site or try again.";

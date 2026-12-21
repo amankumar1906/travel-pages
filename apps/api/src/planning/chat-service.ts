@@ -8,7 +8,7 @@ import { checkWeather, createLookups, detourText, distance, lookups } from "./ch
 import { modelContext, plannerBusy, PlanningError, requestAzure } from "./plan-service.ts";
 import { partialStayRequest, stayInstructions, stayProposal, stayTool } from "./stay-tool.ts";
 import { webSafeContext } from "./web-privacy.ts";
-import { maxWebActions, offlineRequest, requiresWeb, searchInstructions, unverified, verifiedWebAnswer, webTool } from "./web-search.ts";
+import { editOnly, maxWebActions, offlineRequest, requiresWeb, searchInstructions, unverified, verifiedWebAnswer, webTool } from "./web-search.ts";
 import { countChatRepair, countLookup, finishModel, modelDelta, startWebLookup, traceCancellation, traceContext, traceOutput, traceStep } from "../ops/ops-trace.ts";
 
 const index = z.int().nonnegative();
@@ -471,7 +471,8 @@ export async function streamChat(input: ChatInput, signal: AbortSignal, progress
   const context = input.threadContext ? await prepareContext(input, active, checked) : undefined;
   const trip = modelContext({ days: input.days,
     memory: context?.memory, history: context?.history ?? input.history, context: input.context });
-  const web = checked && allowWeb && !offlineRequest(input.message) && webSafeContext(input.message, trip);
+  const web = checked && allowWeb && !offlineRequest(input.message) &&
+    !editOnly(input.message) && webSafeContext(input.message, trip);
   const prompt = [instructions, input.threadContext && memoryInstructions, checked ? checking : singlePass,
     web ? searchInstructions : "Web search is unavailable for this turn. Do not rely on memory for current public facts.",
     stays && stayInstructions, attachment && bookingInstructions,
