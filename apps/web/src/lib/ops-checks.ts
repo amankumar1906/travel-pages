@@ -3,6 +3,7 @@ import { DRAFT_BATCH_SIZE, type BriefResult, type DraftEvent, type DraftInput } 
 import type { ChatEvent, ChatInput } from "./chat";
 import type { PlayTrip } from "./play-trip";
 import { insertIndex } from "./editor";
+import { planStay } from "./stay";
 
 type Check = OpsEvent["evaluations"][number]["check"];
 
@@ -53,6 +54,12 @@ export function observeOutput(event: OpsEvent, input: unknown, output: unknown) 
       event.proposal = true;
       const { kind, day, stop, toDay, to, journeys, pin, time, notes } = item.change;
       const days = (input as ChatInput).days;
+      if (kind === "stay" && event.task === "chat") {
+        const plan = planStay(days, item.change);
+        grade(event, "target", !!plan && !!(plan.add.length || plan.convert.length));
+        grade(event, "grounding", !!pin);
+        return;
+      }
       const list = days[day]?.stops;
       const destination = toDay !== null && days[toDay]?.stops;
       const validMove = kind !== "move" || (destination && to !== null &&

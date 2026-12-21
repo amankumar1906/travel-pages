@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, Paperclip, LoaderCircle,
-  MapPin, Route, Send, Square, Utensils, X } from "lucide-react";
+  MapPin, Moon, Route, Send, Square, Utensils, X } from "lucide-react";
 import { formatDay, type Thread, type Turn } from "@itinerary/schema";
 import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@/lib/chat";
 import { bookingFileKind, looksLikeBooking, screenshot } from "@/lib/booking";
@@ -253,7 +253,7 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
         </div>
       </form>
       <p className={styles.disclosure}>{attachment ? "Remove private codes before sending to Azure AI. Messages and proposed card details are shared with this trip." :
-        chat.shared ? "Azure AI sees your stops and messages. Anyone with this trip link can read the conversation." : "Azure AI sees your stops and messages. Save a copy to keep your conversation."}
+        chat.shared ? "Azure AI sees your stops, stays and messages. Anyone with this trip link can read the conversation." : "Azure AI sees your stops, stays and messages. Save a copy to keep your conversation."}
         {pending && " A new message replaces the pending proposal."}</p>
     </footer>
   </>;
@@ -279,8 +279,9 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
   const { change } = pending;
   const preview = useMemo(() => previewChange(doc, change), [doc, change]);
   const { kind, day, stop } = change;
-  const current = kind === "add" ? undefined : doc.days[day]?.stops[stop];
-  const target = current?.name || "";
+  const stay = preview?.stay;
+  const current = kind === "add" || kind === "stay" ? undefined : doc.days[day]?.stops[stop];
+  const target = kind === "stay" ? change.name : current?.name || "";
   const stops = preview?.next.days[day]?.stops;
   const index = stops?.findIndex(s => s.key === preview?.key) ?? -1;
   const neighbour = kind === "add" && stops && (index > 0 ? "After " + stops[index - 1].name
@@ -293,13 +294,24 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
   const route = (kind === "replace" || kind === "add") && stops && index > 0 && stops[index + 1] &&
     (mode === "walk" || mode === "drive" || mode === "bike") && nextMode === mode
     ? directions(stops[index - 1], stops[index + 1], mode, stops[index]) : null;
-  const title = { add: "Add a stop", update: "Update", move: "Move", replace: "Replace", remove: "Remove" }[kind];
+  const title = { add: "Add a stop", update: "Update", move: "Move", replace: "Replace", remove: "Remove",
+    stay: stay?.added ? "Stay at" : "Keep the stay at" }[kind];
+  const nights = stay && (stay.nightCount === 1 ? "1 night" : stay.nightCount + " nights") +
+    (stay.added === 0 ? " · No new nights" : stay.added < stay.nightCount ? " · " + stay.added + " new" : "");
   return <article className={styles.proposal}>
-    <p className={styles.kicker}>Day {day + 1} · {doc.days[day] && formatDay(doc.days[day].date)}</p>
+    {stay ? <p className={styles.kicker}><Moon size={14} aria-hidden="true" />{nights}</p> :
+      <p className={styles.kicker}>Day {day + 1} · {doc.days[day] && formatDay(doc.days[day].date)}</p>}
     {preview ? <>
       <h3>{title} {target}</h3>
       {neighbour && <p className={styles.hint}>{neighbour}</p>}
-      <dl>
+      {stay ? <>
+        {change.address && <p className={styles.hint}>{change.address}</p>}
+        {stay.dates.map(({ checkIn, checkOut }) => <dl className={styles.stayDates} key={checkIn}>
+          <div><dt>Check-in</dt><dd><strong>{checkIn}</strong></dd></div>
+          <div><dt>Check-out</dt><dd><strong>{checkOut}</strong></dd></div>
+        </dl>)}
+        {stay.notices.map(note => <p key={note} className={styles.hint}>{note}</p>)}
+      </> : <dl>
         {preview.rows.map(({ label, before, after }) => <div key={label}>
           <dt>{label}</dt>
           <dd>
@@ -316,8 +328,8 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
           <dt>To</dt>
           <dd>{stops[index + 1].name} · <strong>{travelDuration(outbound.minutes)} {outbound.mode}</strong></dd>
         </div>}
-      </dl>
-      {(kind === "replace" || kind === "add" || change.address) && (
+      </dl>}
+      {(kind === "replace" || kind === "add" || stay || change.address) && (
         <a className={styles.verify} href={route || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place)}
           target="_blank" rel="noreferrer">Check {route ? "route" : "place"} on Google Maps <ArrowUpRight size={14} /></a>
       )}
@@ -329,6 +341,12 @@ function Proposal({ doc, chat, pending, follow }: Props & { pending: NonNullable
       <button className="btn btn-quiet" disabled={chat.locked} onClick={() => void chat.discard()}>Discard</button>
       {preview && <button className="btn btn-primary" disabled={chat.locked} onClick={() => {
         follow();
+        if (stay) {
+          const dates = stay.dates.map(d => d.checkIn + " to " + d.checkOut);
+          const answer = [title + " " + target, nights, ...dates, ...stay.notices].join(" · ");
+          void chat.approve(preview.next, preview.key, { question: pending.question, answer });
+          return;
+        }
         const summary = preview.rows.filter(r => r.label !== "Notes").map(r => r.label + " " + (r.after || r.before)).join(" · ");
         const answer = [title + " " + target, summary || "Notes updated"].join(" · ");
         void chat.approve(preview.next, preview.key, { question: pending.question, answer, focus: pending.focus || "Day " + (day + 1) });

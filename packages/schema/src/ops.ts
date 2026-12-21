@@ -46,7 +46,7 @@ export const opsEventSchema = z.strictObject({
 });
 
 const scenarios = z.enum([
-  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour",
+  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour", "hotel_stay",
   "memory_recall", "memory_correction", "memory_avoid", "memory_board",
 ]);
 const scenarioResult = z.strictObject({

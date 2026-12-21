@@ -8,7 +8,7 @@ import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
 import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
 import { findMissingPins, MAX_PIN_LOOKUPS } from "@/lib/places";
 import { connections, dismissConnection, type Connection } from "@/lib/connections";
-import { previewChange } from "@/lib/change-preview";
+import { previewChange, proposalTouchesDay } from "@/lib/change-preview";
 import type { ChatStage } from "@/lib/chat";
 import {
   activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
@@ -325,7 +325,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     // A preview on an unrelated day is still valid after a review change.
     const pending = thread.pending;
     const proposal = pending?.change;
-    const affected = proposal && (changes[proposal.day] || (proposal.toDay !== null && changes[proposal.toDay]));
+    const affected = proposal && changes.some((changed, day) => changed && proposalTouchesDay(proposal, day));
     const updated = issue ? { ...retained, pending: affected ? null : pending }
       : record(retained, { ...turn, ...(pending?.booking && { booking: true }), outcome: "applied" });
     if (await save(updated, next, highlight)) {

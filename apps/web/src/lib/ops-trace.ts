@@ -129,6 +129,11 @@ export function traceContext(counts: Pick<OpsEvent, "historyEntries" | "historyT
   if (trace && !trace.closed) Object.assign(trace.event, counts);
 }
 
+export function countChatRepair() {
+  const trace = traces.getStore();
+  if (trace && !trace.closed) trace.event.repairs++;
+}
+
 export function countLookup() {
   const trace = traces.getStore();
   if (trace && !trace.closed) trace.event.tools++;

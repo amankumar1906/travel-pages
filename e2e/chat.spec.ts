@@ -458,6 +458,55 @@ test("another browser can discard and approve shared replacements without repeat
   expect(chat.reviews).toHaveLength(1);
 });
 
+test("one Travelbot approval moves duplicate hotel stops into a shared three-night stay and one undo restores them", async ({ page, browser }) => {
+  const hotel = {
+    name: "Abode Bombay",
+    address: "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India",
+  };
+  const pin = { lat: 18.923948, lon: 72.832505, source: "auto" };
+  const change = { ...base, kind: "stay", stop: 0, toDay: 3, ...hotel, pin };
+  const original = { title: "Mumbai", days: [
+    { date: "2026-12-27", activities: [{ name: "Chhatrapati Shivaji Maharaj Vastu Sangrahalaya", time: "14:00" }, hotel] },
+    { date: "2026-12-28", activities: [{ name: "Marine Drive", time: "17:00" }, hotel] },
+    { date: "2026-12-29", activities: [{ name: "Gateway of India", time: "09:00" }] },
+    { date: "2026-12-30", activities: [{ name: "Flight home", time: "12:00" }] },
+  ] };
+  const chat = await prepareTrip(page, [{ answer: "", change }], [], original);
+  await chat.open.click();
+  await chat.send("add it for all days");
+  await expect(chat.approve).toBeVisible();
+  expect(await storedTrip(page)).toEqual(original);
+
+  // A second browser loads the shared proposal, then watches the approval and undo.
+  const peer = await browser.newPage();
+  try {
+    await peer.goto(page.url());
+    const other = controls(peer);
+    await other.open.click();
+    const proposal = other.dialog.getByRole("article");
+    await expect(proposal).toContainText(hotel.name);
+    await expect(proposal).toContainText("3 nights");
+    await expect(proposal).toContainText(/27 Dec.*30 Dec/s);
+    await other.close.click();
+    const nights = peer.locator("[data-overnight]");
+    await expect(nights).toHaveText(Array(3).fill("Add stay"));
+    await saved(page, "PUT", () => chat.approve.click());
+    await expect(nights).toHaveText(Array(3).fill(hotel.name));
+    const overnight = { kind: "stay", ...hotel, pin };
+    expect((await storedTrip(page)).days).toEqual(original.days.map((day, i) =>
+      i === 3 ? day : { ...day, activities: [day.activities[0]], overnight }));
+    expect(chat.writes).toHaveLength(1);
+
+    await saved(page, "PUT", () => chat.dialog.getByRole("button", { name: "Undo", exact: true }).click());
+    await expect(nights).toHaveText(Array(3).fill("Add stay"));
+    expect(await storedTrip(page)).toEqual(original);
+    expect(chat.writes).toHaveLength(2);
+    expect(chat.chats).toHaveLength(1);
+  } finally {
+    await peer.close();
+  }
+});
+
 test("a time edit can be undone from the drawer, and the next answer sees the restored schedule", async ({ page }) => {
   const question = "Move lunch on the first day to 12:45.";
   const answer = "Lunch is back at noon.";

@@ -150,6 +150,73 @@ describe("draft location matching", () => {
   const laPoint = { lon: -118.25, lat: 34.05 };
   const query = (index: number) => new URL(String(mock.mock.calls[index][0])).searchParams.get("query");
 
+  const hotel = {
+    name: "Abode Bombay",
+    address: "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India",
+  };
+  const colaba = {
+    poi: { name: hotel.name }, position: { lat: 18.923948, lon: 72.832505 },
+    address: { municipality: "Mumbai", country: "India", postalCode: "400001",
+      freeformAddress: "Battery Street, Apollo Bandar, Colaba, Mumbai 400001, Maharashtra" },
+  };
+  const otherHotel = {
+    poi: colaba.poi, position: { lat: 19.101116, lon: 72.845479 },
+    address: { municipality: "Mumbai", country: "India", postalCode: "400057",
+      freeformAddress: "Hanuman Mandir Road, Navpada, Ville Parle East, Mumbai 400057, Maharashtra" },
+  };
+  const mumbai = (type: string, formattedAddress: string, locality = "Mumbai") => ({
+    geometry: { type: "Point", coordinates: [72.81, 18.89] },
+    properties: { type, confidence: "High", address: { locality, formattedAddress } },
+  });
+  it("uses a postcode hit as a city hint, then matches the hotel's name, municipality and postal code", async () => {
+    maps([mumbai("Postcode1", "400001, India")], [otherHotel, colaba]);
+    expect(await resolvePlace(hotel, signal)).toEqual(colaba.position);
+    expect(query(0)).toBe(hotel.name + ", " + hotel.address);
+    expect(query(1)).toBe("Abode Bombay, Mumbai");
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses an explicit district to distinguish branches instead of pinning an unrelated street address", async () => {
+    maps([mumbai("Address", "Navy Officers Quarters, 1 Upper Colaba Road, Mumbai 400005")], [otherHotel, colaba]);
+    expect(await resolvePlace({ name: hotel.name, address: "Colaba, Mumbai" }, signal)).toEqual(colaba.position);
+    expect(query(1)).toBe("Abode Bombay, Mumbai");
+  });
+
+  it("recognizes the same city with the postal code appended and keeps the requested country", async () => {
+    const area = mumbai("Postcode1", "400001, India");
+    const address = { ...area.properties.address, countryRegion: { name: "India" } };
+    const place = { name: hotel.name, address: "Colaba, Mumbai 400001, India" };
+    maps([{ ...area, properties: { ...area.properties, address } }], [colaba]);
+    expect(await resolvePlace(place, signal)).toEqual(colaba.position);
+    expect(query(1)).toBe("Abode Bombay, Mumbai");
+    maps([{ ...area, properties: { ...area.properties, address } }], [
+      { ...colaba, address: { ...colaba.address, country: "Australia" } },
+    ]);
+    expect(await resolvePlace(place, signal)).toBeNull();
+  });
+
+  it("leaves competing branches unpinned when only the city is known", async () => {
+    maps([mumbai("PopulatedPlace", "Mumbai, India")], [otherHotel, colaba]);
+    expect(await resolvePlace({ name: hotel.name, address: "Mumbai" }, signal)).toBeNull();
+  });
+
+  it.each([
+    [otherHotel],
+    [{ ...colaba, poi: { name: "Abode Bombay Cafe" } }],
+    [{ ...colaba, address: { ...colaba.address, municipality: "Delhi" } }],
+    [colaba, { ...colaba, position: otherHotel.position }],
+  ])("declines wrong or ambiguous businesses even after a postal code match (%#)", async (...businesses) => {
+    maps([mumbai("Postcode1", "400001, India")], businesses);
+    expect(await resolvePlace(hotel, signal)).toBeNull();
+    expect(mock.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("does not borrow a city from a mismatched geocoder hit", async () => {
+    maps([mumbai("Postcode1", "400001, India", "Delhi")], []);
+    expect(await resolvePlace(hotel, signal)).toBeNull();
+    expect(query(1)).not.toContain("Delhi");
+  });
+
   it("removes district labels from numbered US lookups, keeping the building and city", async () => {
     mock.mockResolvedValueOnce(Response.json({ features: [la("317 S Broadway")] }));
     expect(await resolvePlace(market, signal)).toEqual(laPoint);

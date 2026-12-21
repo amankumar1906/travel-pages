@@ -66,3 +66,12 @@ describe("live AI evaluations", () => {
     expect(points.at(-1)?.total).toBe(20);
   });
 });
+
+it("grades the whole stay range and pin even on an empty day", () => {
+  const input = { days: ["2026-12-27", "2026-12-28", "2026-12-29"].map(date => ({ date, stops: [] })) };
+  for (const ok of [false, true]) {
+    const e = event("chat");
+    observeOutput(e, input, { type: "done", change: { kind: "stay", day: 0, toDay: ok ? 2 : 3, name: "Hotel", pin: ok ? {} : undefined } });
+    expect(e.evaluations).toEqual([{ check: "target", pass: ok }, { check: "grounding", pass: ok }]);
+  }
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LIMITS, threadSchema, type Activity } from "@itinerary/schema";
 import { chatEventSchema, type Change } from "./chat";
-import { previewChange } from "./change-preview";
+import { previewChange, proposalTouchesDay } from "./change-preview";
 import { fromTrip, toTrip } from "./editor";
 
 const leg = { mode: "walk", minutes: 12, km: 0.8, source: "manual" } as const;
@@ -204,5 +204,96 @@ describe("previewChange", () => {
     const large = trip(Array.from({ length: 83 }, () => ({ name: "Tea", notes: "茶".repeat(LIMITS.notes) })));
     expect(previewChange(large, { ...base, time: "15:30" })).not.toBeNull();
     expect(previewChange(large, { ...base, kind: "add", name: "Lunch", notes: "茶".repeat(LIMITS.notes) })).toBeNull();
+  });
+});
+
+describe("Travelbot stays", () => {
+  const hotel = { name: "Abode Bombay", address: "Lansdowne House, Colaba, Mumbai" };
+  const pin = { lat: 18.924, lon: 72.8325, source: "auto" } as const;
+  const stay: Change = { ...base, ...hotel, pin, kind: "stay", day: 0, stop: 0, toDay: 3 };
+  const mumbai = () => fromTrip({
+    title: "Mumbai",
+    days: [27, 28, 29, 30].map(date => ({
+      date: "2026-12-" + date,
+      activities: [{ name: "Museum" }, ...(date < 29 ? [hotel] : [])],
+    })),
+  });
+
+  it("previews three nights and the two matching stops together with a single undo snapshot", () => {
+    const doc = mumbai();
+    const original = structuredClone(doc);
+    const preview = previewChange(doc, stay)!;
+    expect(preview.key).toBe("overnight-0");
+    expect(preview.before).toBe(doc);
+    expect(doc).toEqual(original);
+    expect(preview.stay?.nightCount).toBe(3);
+    expect(preview.stay?.dates).toEqual([{ checkIn: "Sun 27 Dec", checkOut: "Wed 30 Dec" }]);
+    expect(preview.stay?.notices.join(" ")).toContain("Days 1–2");
+    for (const day of toTrip(preview.next).days.slice(0, 3)) {
+      expect(day.overnight).toEqual({ kind: "stay", ...hotel, pin });
+      expect(day.activities).toEqual([{ name: "Museum" }]);
+    }
+    expect(preview.next.days[3]).toBe(doc.days[3]);
+    expect(previewChange(preview.next, stay)).toBeNull();
+  });
+
+  it("shows split dates and keeps existing overnight bookings and their activities intact", () => {
+    const doc = mumbai();
+    doc.days[1].overnight = { kind: "transit", mode: "train" };
+    const preview = previewChange(doc, stay)!;
+    expect(preview.next.days[1]).toBe(doc.days[1]);
+    expect(preview.stay?.nightCount).toBe(2);
+    expect(preview.stay?.dates).toEqual([
+      { checkIn: "Sun 27 Dec", checkOut: "Mon 28 Dec" },
+      { checkIn: "Tue 29 Dec", checkOut: "Wed 30 Dec" },
+    ]);
+    expect(preview.stay?.notices.join(" ")).toContain("Night 2");
+  });
+
+  it("shows existing nights and discloses a consolidation that adds no new nights", () => {
+    const doc = mumbai();
+    doc.days[0].overnight = { kind: "stay", ...hotel, arrival: "drive" };
+    const preview = previewChange(doc, { ...stay, toDay: 1 })!;
+    expect(preview.next.days[0].overnight).toBe(doc.days[0].overnight);
+    expect(preview.next.days[0].stops).toHaveLength(1);
+    expect(preview.stay?.added).toBe(0);
+    expect(preview.stay?.notices.join(" ")).toContain("Day 1");
+    expect(previewChange(preview.next, { ...stay, toDay: 1 })).toBeNull();
+  });
+
+  it("keeps the original check-in when extending an existing stay", () => {
+    const doc = mumbai();
+    doc.days[0].overnight = { kind: "stay", ...hotel, arrival: "drive" };
+    const preview = previewChange(doc, stay)!;
+    expect(preview.stay).toMatchObject({
+      nightCount: 3, added: 2, dates: [{ checkIn: "Sun 27 Dec", checkOut: "Wed 30 Dec" }],
+    });
+    expect(preview.next.days[0].overnight).toBe(doc.days[0].overnight);
+  });
+
+  it("checks edits to each night until checkout while move edits only affect their endpoints", () => {
+    const move: Change = { ...base, kind: "move", toDay: 3, to: 0 };
+    const days = [0, 1, 2, 3];
+    expect(days.map(day => proposalTouchesDay(stay, day))).toEqual([true, true, true, false]);
+    expect(days.map(day => proposalTouchesDay(move, day))).toEqual([true, false, false, true]);
+  });
+
+  it("never discards manual details and highlights the first open night", () => {
+    const doc = mumbai();
+    doc.days[0].overnight = { kind: "stay", name: "Other hotel" };
+    doc.days[1].stops[1].notes = "Meet at reception";
+    const preview = previewChange(doc, stay)!;
+    expect(preview.key).toBe("overnight-1");
+    expect(preview.next.days[0]).toBe(doc.days[0]);
+    expect(preview.next.days[1].stops[1]).toBe(doc.days[1].stops[1]);
+    expect(preview.next.days[1].overnight).toMatchObject(hotel);
+  });
+
+  it("rejects gaps and impossible checkout dates", () => {
+    const doc = mumbai();
+    expect(previewChange(doc, { ...stay, toDay: 4 })).toBeNull();
+    expect(previewChange(doc, { ...stay, day: 1, toDay: 1 })).toBeNull();
+    doc.days[3].date = "2027-01-02";
+    expect(previewChange(doc, stay)).toBeNull();
   });
 });

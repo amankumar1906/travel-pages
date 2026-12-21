@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { memoryStateSchema, type ThreadContext, changeSchema, type Pin, type Travel } from "@itinerary/schema";
+import { memoryStateSchema, type ThreadContext, changeSchema, type Overnight, type Pin, type Travel } from "@itinerary/schema";
 export { changeSchema, type Change } from "@itinerary/schema";
 export const MAX_CHAT_IMAGE_CHARS = 1_000_000;
 export const MAX_BOOKING_TEXT_CHARS = 12_000;
@@ -7,7 +7,7 @@ export const MAX_BOOKING_TEXT_CHARS = 12_000;
 export type HistoryLine = { role: "user" | "assistant"; text: string };
 export type ChatInput = {
   task: "chat";
-  days: { date: string; stops: { name: string; address?: string; pin?: Pin; time?: string; travel?: Travel }[] }[];
+  days: { date: string; overnight?: Overnight; stops: { name: string; address?: string; pin?: Pin; time?: string; travel?: Travel }[] }[];
   message: string;
   // At most one source for this turn. Neither belongs in the thread.
   image?: string;

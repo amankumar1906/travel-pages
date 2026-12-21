@@ -69,7 +69,9 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
   }
   const body: ChatInput = {
     task: "chat",
-    days: doc.days.map(({ date, stops }) => ({
+    days: doc.days.map(({ date, stops, overnight }) => ({
+      ...(overnight && { overnight: overnight.kind === "stay"
+        ? { kind: overnight.kind, name: overnight.name, address: overnight.address } : overnight }),
       date, stops: stops.map(({ name, address, pin, time, travel }) => ({ name, address, pin, time, travel })),
     })),
     message,
@@ -98,7 +100,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
   const response = await fetch("/api/plan", {
     method: "POST", headers: {
       "Content-Type": "application/json", "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1",
-      "X-Travelbot-Journeys": "1",
+      "X-Travelbot-Journeys": "1", "X-Travelbot-Stays": "1",
     },
     body: JSON.stringify(input), signal,
   });

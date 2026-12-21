@@ -286,3 +286,25 @@ it("preserves start order for concurrent calls and hides error bodies when a ret
   ]);
   expect(JSON.stringify(samples)).not.toContain("secret provider details");
 });
+
+it("counts a corrected single-night proposal in the same trace without logging the hotel", async () => {
+  vi.stubEnv("AZURE_MAPS_KEY", "");
+  const place = { name: "Example hotel", address: "Colaba, Mumbai" };
+  const stay = (id: string, checkOut: string) => sse(completed({
+    type: "function_call", name: "set_stay", call_id: id, status: "completed",
+    arguments: JSON.stringify({ ...place, checkIn: "2026-12-27", checkOut }),
+  }));
+  azure.mockResolvedValueOnce(stay("one", "2026-12-28")).mockResolvedValueOnce(stay("both", "2026-12-29"));
+  const response = await post({
+    ...chat, message: "Add the hotel for all days",
+    days: [27, 28, 29].map(d => ({ date: "2026-12-" + d, stops: [] })),
+  }, { "x-travelbot-stays": "1" });
+  expect(await response.text()).toContain('"toDay":2');
+  await Promise.all(pending.map(cb => cb()));
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    modelCalls: 2, repairs: 1, proposal: true,
+    evaluations: expect.arrayContaining([{ check: "target", pass: true }, { check: "grounding", pass: false }]),
+  });
+  expect(JSON.stringify(records)).not.toMatch(/Example hotel|Colaba|Mumbai/);
+});

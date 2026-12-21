@@ -11,7 +11,7 @@ const fields = new Set([
   "role", "content", "text", "message", "messages", "previous", "category", "history", "context", "memory",
   "preferences", "constraints", "avoid", "decisions", "remove", "today", "conversation", "question", "answer",
   "plan", "start", "end", "cover", "headings", "heading", "outline", "title", "commitments", "requested",
-  "days", "date", "stops", "activities", "time", "name", "address", "notes", "visitMinutes", "fixed", "required",
+  "days", "date", "overnight", "checkIn", "checkOut", "stops", "activities", "time", "name", "address", "notes", "visitMinutes", "fixed", "required",
   "index", "issues", "allowedChanges", "changes", "refineAddress", "backupAllowed", "replace", "replacement", "backup",
   "kind", "suggestions", "reason", "status", "known", "day", "stop", "from", "to", "fromDay", "fromStop", "toDay",
   "toStop", "viaDay", "viaStop", "mode", "travel", "source", "travelMinutes", "minutes", "km", "directMinutes",

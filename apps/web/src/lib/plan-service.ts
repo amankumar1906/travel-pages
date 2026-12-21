@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { threadContextSchema, isIsoDate, LIMITS, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
+import { threadContextSchema, isIsoDate, LIMITS, overnightSchema, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
 import { routeTravel, tripWeather } from "./azure-maps";
 import { MAX_BOOKING_TEXT_CHARS, MAX_CHAT_IMAGE_CHARS } from "./chat";
 import type { Suggestion } from "./planner";
@@ -15,10 +15,13 @@ const stop = location.extend({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   travel: travelSchema.optional(),
 });
-const days = z.array(z.strictObject({
+const day = z.strictObject({
   date: z.string().refine(isIsoDate),
   stops: z.array(stop).max(TOOL_LIMITS.stops),
-})).min(1).max(TOOL_LIMITS.days).refine(list => countStops(list) <= TOOL_LIMITS.stops);
+});
+const days = z.array(day).min(1).max(TOOL_LIMITS.days).refine(list => countStops(list) <= TOOL_LIMITS.stops);
+const chatDays = z.array(day.extend({ overnight: overnightSchema.optional() }))
+  .min(1).max(TOOL_LIMITS.days).refine(list => countStops(list) <= TOOL_LIMITS.stops);
 const review = z.strictObject({ task: z.literal("review"), days })
   .refine(input => input.days.some(day => day.stops.length > 0));
 
@@ -35,7 +38,7 @@ const screenshot = z.string().refine(value => {
 
 const chat = z.strictObject({
   task: z.literal("chat"),
-  days,
+  days: chatDays,
   message: z.string().trim().min(1).max(1600),
   image: screenshot.optional(),
   threadContext: threadContextSchema.optional(),

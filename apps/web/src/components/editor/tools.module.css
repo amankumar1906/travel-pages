@@ -249,6 +249,16 @@
 .proposal dd { margin: 0; white-space: pre-wrap; }
 .proposal del { color: var(--muted); }
 .proposal strong { font-weight: 600; }
+.proposal .stayDates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block: .68rem;
+  border-block: 1px solid var(--rule);
+}
+.proposal .stayDates > div { display: block; border: 0; padding-block: .58rem; }
+.proposal .stayDates > div + div { padding-left: .66rem; border-left: 1px solid var(--rule); }
+.proposal .stayDates dd { margin-top: .14rem; }
+.proposal .hint + .hint { margin-top: .42rem; }
 .proposal .decisions { margin-top: .65rem; }
 @media(min-width:1220px) {
   .panel { width: var(--chat-width); }

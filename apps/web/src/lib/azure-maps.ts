@@ -150,7 +150,7 @@ export function matchesUSLocation(expected: USLocation, address: {
   return !expected.street || (!!line && streetKey(line) === streetKey(expected.street));
 }
 
-async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "general", expected?: USLocation) {
+async function geocodeResults(query: string, signal: AbortSignal) {
   if (!query) return null;
   // Azure can mark the same street in a different borough as High/Good.
   // Standardize directional numbered streets and verify any explicit US ZIP.
@@ -160,8 +160,12 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
   const result = geocodes.safeParse(await request("geocode", {
     "api-version": "2026-01-01", query, top: "4",
   }, signal));
-  if (!result.success) return null;
-  const candidates = result.data.features;
+  return result.success ? { query, candidates: result.data.features, zip } : null;
+}
+
+type GeocodeResults = NonNullable<Awaited<ReturnType<typeof geocodeResults>>>;
+
+function preciseMatch({ query, candidates, zip }: GeocodeResults, lookup: Lookup, expected?: USLocation) {
   const initial = candidates[0]?.properties;
   // A city alone is useful for intercity connections. A city alongside a
   // landmark is context, not a second pin. Never substitute it for a POI.
@@ -204,7 +208,12 @@ async function geocode(query: string, signal: AbortSignal, lookup: Lookup = "gen
   const location = address?.locality
     ? [address.locality, address.countryRegion?.name].filter(Boolean).join(", ")
     : address?.formattedAddress;
-  return { lon, lat, type, location, city: address?.locality && location };
+  return { lon, lat, type, location, city: address?.locality && location, postalCode: address?.postalCode };
+}
+
+async function geocode(query: string, signal: AbortSignal) {
+  const result = await geocodeResults(query, signal);
+  return result && preciseMatch(result, "general");
 }
 
 async function waypoint(place: Place, signal: AbortSignal): Promise<Point | null> {
@@ -234,24 +243,59 @@ function normalized(s: string) {
   return s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+// In unnumbered international addresses, a trailing numeric postal code
+// identifies a district. Keep it as a constraint even on shorter queries.
+export function numericPostcode(context: string) {
+  return /(?:^|[\s,])(\d{4,6})\s*(?:,\s*[^,\d]+)?$/.exec(context)?.[1];
+}
+
+// A postal area or unrelated building is never a pin for the venue. It
+// can still identify which part of the original address names the city.
+function cityHint(result: GeocodeResults, context: string, postalCode?: string) {
+  const address = result.candidates[0]?.properties.address;
+  if (!address?.locality) return;
+  const parts = context.split(",").map(part => normalized(postalCode ? part.replace(postalCode, "") : part));
+  const index = parts.indexOf(normalized(address.locality));
+  if (index < 0) return;
+  const country = address.countryRegion?.name;
+  return {
+    locality: address.locality,
+    country: country && parts.includes(normalized(country)) ? normalized(country) : undefined,
+    districts: parts.slice(0, index).filter(Boolean),
+  };
+}
+
 // Search can resolve named businesses that geocoding doesn't know. It also
 // returns fuzzy guesses worldwide, so require a name *and* municipality match.
-async function findPoi(name: string, context: string, signal: AbortSignal, expected?: USLocation) {
+async function findPoi(name: string, context: string, signal: AbortSignal, expected?: USLocation,
+  hint?: ReturnType<typeof cityHint>, postalCode?: string) {
   const result = places.safeParse(await request("search/poi/json", {
-    "api-version": "1.0", query: name + ", " + context, limit: "5",
+    "api-version": "1.0", query: name + ", " + (hint?.locality || context), limit: "5",
   }, signal));
   if (!result.success || signal.aborted) return null;
-  const cities = context.split(",").map(normalized);
+  const parts = context.split(",").map(normalized);
   const exact = normalized(name);
-  const [hit, ...other] = result.data.results.filter(({ address, poi }) => {
+  const matches = result.data.results.filter(({ address, poi }) => {
     if (!address.municipality || normalized(poi.name) !== exact) return false;
-    if (!expected) return cities.includes(normalized(address.municipality));
+    if (!expected) {
+      const city = normalized(address.municipality);
+      if (hint ? normalized(hint.locality) !== city : !parts.includes(city)) return false;
+      if (hint?.country && normalized(address.country ?? "") !== hint.country) return false;
+      if (!postalCode) return true;
+      return address.postalCode ? address.postalCode === postalCode
+        : normalized(address.freeformAddress ?? "").split(" ").includes(postalCode);
+    }
     return matchesUSLocation(expected, {
       locality: address.municipality, postalCode: address.postalCode, formattedAddress: address.freeformAddress,
       countryRegion: { name: address.country }, adminDistricts: [{ shortName: address.countrySubdivision }],
       addressLine: address.streetNumber && address.streetName ? address.streetNumber + " " + address.streetName : undefined,
     });
   });
+  // Two branches can share a name and city. Only narrow them by a whole
+  // district component explicitly present before the requested city.
+  const nearby = hint?.districts.length ? matches.filter(({ address }) =>
+    address.freeformAddress?.split(",").some(part => hint.districts.includes(normalized(part)))) : [];
+  const [hit, ...other] = nearby.length ? nearby : matches;
   if (!hit) return null;
   const { lon, lat } = hit.position;
   if (other.some(r => Math.hypot(lon - r.position.lon, lat - r.position.lat) > .004)) return null;
@@ -275,14 +319,23 @@ export async function mapWaypoint(place: Place, allowCity: boolean, signal: Abor
     queries[1] = expected.district ? expected.street + ", " + expected.district : address;
     if (queries[0] === queries[1]) queries[1] = named;
   }
+  const landmark = !expected && !allowCity && !/\d/.test(parts[0]);
+  const postalCode = landmark ? numericPostcode(address || context) : undefined;
+  let city: ReturnType<typeof cityHint>;
   for (const query of new Set(queries)) {
     if (!query || signal.aborted) continue;
-    const match = await geocode(query, signal, allowCity ? "intercity" : "landmark", expected);
+    const result = await geocodeResults(query, signal);
+    if (!result) continue;
+    const match = preciseMatch(result, allowCity ? "intercity" : "landmark", expected);
+    if (landmark) {
+      city ??= cityHint(result, address || context, postalCode);
+      if (match?.type === "Address" || (postalCode && match?.postalCode !== postalCode)) continue;
+    }
     if (match) return {
       point: [match.lon, match.lat] as Point, city: match.city, cityOnly: match.type === "PopulatedPlace",
     };
   }
-  return context && !signal.aborted ? findPoi(name, context, signal, expected) : null;
+  return context && !signal.aborted ? findPoi(name, context, signal, expected, city, postalCode) : null;
 }
 
 type RoutePoints = [Point, Point] | [Point, Point, Point];

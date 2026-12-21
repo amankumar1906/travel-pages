@@ -15,6 +15,10 @@ const beach = [
 }));
 const beachChat = { task: "chat", history: [], days: [{ date: "2026-12-25", stops: beach }] };
 const brief = { task: "brief", today: "2026-12-20", turns: [] };
+const hotel = {
+  name: "Abode Bombay",
+  address: "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India",
+};
 const bookingCode = "ZD42K9";
 
 // Only the recall case starts cold. The other cases simulate an existing
@@ -62,6 +66,16 @@ export const scenarios = {
   detour: {
     ...beachChat,
     message: "Compare driving directly from Will Rogers State Beach to Santa Monica Pier with driving via the saved Santa Monica Beach stop. Check both routes and tell me if it's a detour. Don't change my plan.",
+  },
+  hotel_stay: {
+    task: "chat", history: [], message: "add it for all days",
+    days: [27, 28, 29, 30].map(n => ({ date: "2026-12-" + n, stops: n < 29 ? [hotel] : [] })),
+    threadContext: { turns: [
+      { question: "Which boutique hotel should we stay at for our three nights in Colaba?",
+        answer: "Abode Bombay in Colaba. Check in December 27 and check out December 30." },
+      { question: "OK, add the boutique hotel", answer: "Add a stop · Name Abode Bombay · Address " + hotel.address,
+        focus: "Day 1", outcome: "applied" },
+    ] },
   },
   memory_recall: {
     ...beachChat,
@@ -163,6 +177,11 @@ export function grade(scenario, events) {
         e.text.startsWith("Will Rogers State Beach → Santa Monica Pier\n") &&
         /Direct · [1-9]\d* min/.test(e.text) && /Via Santa Monica Beach · [1-9]\d* min/.test(e.text) &&
         e.text.includes("Driving only")) ? null : "Missing direct and via driving measurements";
+    case "hotel_stay":
+      if (!changeSchema.safeParse(change).success || change.kind !== "stay" || change.day !== 0 || change.toDay !== 3 ||
+          change.name !== hotel.name || change.address !== hotel.address) return "Expected one three-night stay in Colaba";
+      return change.pin && Math.abs(change.pin.lat - 18.92395) < .003 && Math.abs(change.pin.lon - 72.8325) < .003
+        ? null : "Missing hotel pin or wrong branch";
     case "memory_recall": {
       const state = memoryStateSchema.safeParse(events.at(-1).memory);
       const diet = /\bpesc[ae]tarian(?:ism|s)?\b/i;
@@ -204,7 +223,7 @@ async function evaluate(origin, token, scenario, fetcher) {
       headers: {
         Origin: origin, "Content-Type": "application/json", Accept: "application/x-ndjson",
         "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel",
-        "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1", "X-Travelbot-Journeys": "1",
+        "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1", "X-Travelbot-Stays": "1", "X-Travelbot-Journeys": "1",
         "X-Ops-Synthetic": token,
       },
       body: JSON.stringify(scenarios[scenario]),

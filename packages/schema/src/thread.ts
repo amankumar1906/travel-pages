@@ -13,9 +13,10 @@ const journey = travelSchema.extend({
 // Null leaves an existing field alone. An empty string explicitly clears it.
 // Every turn can propose at most one mutation. Day and stop indices are zero-based.
 export const changeSchema = z.strictObject({
-  kind: z.enum(["update", "replace", "add", "move", "remove"]),
+  kind: z.enum(["update", "replace", "add", "move", "remove", "stay"]),
   day: z.int().nonnegative(),
   stop: z.int().nonnegative(),
+  // For stays, day is check-in and toDay is checkout (exclusive).
   toDay: z.int().nonnegative().nullable(),
   to: z.int().nonnegative().nullable(),
   name: z.string().max(LIMITS.name).nullable(),
@@ -25,11 +26,15 @@ export const changeSchema = z.strictObject({
   journeys: z.strictObject({ inbound: journey.optional(), outbound: journey.optional() }).optional(),
   time: z.string().regex(/^(?:([01]\d|2[0-3]):[0-5]\d)?$/).nullable(),
   notes: z.string().max(LIMITS.notes).nullable(),
-}).refine(change => !change.pin || change.kind === "add" || change.kind === "replace", {
-  path: ["pin"], message: "A pin can only accompany a new or replacement stop.",
-}).refine(change => !change.journeys || (change.pin && (change.journeys.inbound || change.journeys.outbound)), {
-  path: ["journeys"], message: "Only a pinned proposal can include measured travel.",
-});
+}).refine(change => change.kind !== "stay" || (
+  change.name?.trim() && change.toDay !== null && change.toDay > change.day &&
+  change.stop === 0 && change.to === null && change.time === null && change.notes === null && !change.journeys
+), { message: "Choose a place, check-in day and later checkout day." })
+  .refine(change => !change.pin || change.kind === "add" || change.kind === "replace" || change.kind === "stay", {
+    path: ["pin"], message: "A pin can only accompany a stay, new stop or replacement.",
+  }).refine(change => !change.journeys || (change.pin && (change.journeys.inbound || change.journeys.outbound)), {
+    path: ["journeys"], message: "Only a pinned proposal can include measured travel.",
+  });
 export type Change = z.infer<typeof changeSchema>;
 
 const suggestionSchema = z.strictObject({

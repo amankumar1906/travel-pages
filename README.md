@@ -61,6 +61,8 @@ In a long conversation, open **Trip memory** in Travelbot to see saved preferenc
 
 Travelbot proposes one change at a time. Check the fields, position and affected travel connections before choosing **Approve** or **Discard**. Approval saves the edit and conversation together. Discard removes the proposal without changing the plan. **Undo** in the same panel restores the previous plan until another action or reload. A new message replaces a pending proposal. Manual changes to the days clear outdated suggestions while preserving the conversation.
 
+For lodging, ask Travelbot to add a hotel for the whole trip or provide check-in and checkout dates. Review the nights, skipped bookings and any duplicate hotel stops before approval. A December 27–30 stay covers the nights of December 27, 28 and 29. Approval updates the itinerary and never reserves a room. One undo restores the previous plan.
+
 Each saved itinerary has one shared Travelbot thread. New replies and decisions appear for the group after they save. The public example keeps each visitor’s edits and conversation separate until they save a copy.
 
 ## Live collaboration
@@ -83,7 +85,7 @@ Set `OPS_TOKEN` to the same random service secret on the API and web containers,
 
 - **Overview** counts validated planner, playback and search requests, including unsuccessful responses. The 95th percentile uses the nearest rank among completed requests. Pin coverage and measured routes use returned draft days. A draft request can produce one to three days.
 - **Request log** expands a trace by its random ID, also returned in `x-trace-id`. Times include reading the provider response. Overlapping steps share elapsed time. Each trace includes at most 64 steps, plus totals. A stream ending with an error still counts as a failure if HTTP returned 200. Rejected requests above the local rate limit are sampled up to 12 per web replica per minute. Invalid input rejected before tracking and traffic outside these endpoints are excluded.
-- **Evaluations** shows checks on actual responses separately from ten operator-run scenarios. Four test trip memory. They check recall after 30 exchanges, a corrected breakfast time, a rejected park and the current schedule overriding an old meeting time. Standard traces show counts for recent history, estimated tokens, turns summarized and whether the model received any saved facts.
+- **Evaluations** shows checks on actual responses separately from eleven operator-run scenarios. The hotel case verifies three nights in one proposal and the correct Mumbai branch. Four test trip memory. They check recall after 30 exchanges, a corrected breakfast time, a rejected park and the current schedule overriding an old meeting time. Standard traces show counts for recent history, estimated tokens, turns summarized and whether the model received any saved facts.
 
 ### Inspect a model call
 
@@ -95,7 +97,7 @@ Capture is off by default. A separate signed, HttpOnly cookie enables it for thi
 
 New operator-run evaluation cases also save excerpts for 24 hours, apart from bookings. Details are stored separately in `ops_details` and retrieved on demand with a viewer session. Expired details are inaccessible and the next telemetry write removes them. Older rows have no captured text. A malformed or missing journey can fail a check on a completed request. The checks cover specific properties and cannot tell whether a traveler enjoyed the plan.
 
-To evaluate a release, run the following from the matching checkout with the service token supplied through the environment. Use only the trusted Travel Pages deployment as the target. This makes ten billable planner requests using fictional data. Each request can call both Azure OpenAI and Maps. Authenticated synthetic requests have a separate 12-per-minute allowance per web replica and share the 120-per-hour ceiling. They bypass customer telemetry and never create or edit a trip.
+To evaluate a release, run the following from the matching checkout with the service token supplied through the environment. Use only the trusted Travel Pages deployment as the target. This makes eleven billable planner requests using fictional data. Each request can call both Azure OpenAI and Maps. Authenticated synthetic requests have a separate 12-per-minute allowance per web replica and share the 120-per-hour ceiling. They bypass customer telemetry and never create or edit a trip.
 
 ```sh
 node --test tools/eval-travelbot.test.mjs
@@ -243,7 +245,7 @@ Invalid input stays in the field. Text that is not JSON gets a line and column, 
 
 ## Optional planning services
 
-Timing checks run locally. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. Travelbot adds your message, recent conversation, review context and the selected stop, if any. Card notes, title, photos and the trip ID are excluded from the itinerary sent to the model. Anything you type into chat goes to the model and can be read by anyone with the trip link. **Estimate with AI** sends only two places and a travel mode.
+Timing checks run locally. **Run AI review** sends dates, stop names, addresses, times and travel details to Azure OpenAI. Travelbot adds stay names and addresses, overnight travel modes, your message, recent conversation, review context and the selected stop, if any. Card notes, title, photos and the trip ID are excluded from the itinerary sent to the model. Anything you type into chat goes to the model and can be read by anyone with the trip link. **Estimate with AI** sends only two places and a travel mode.
 
 Travelbot sends a booking attachment to Azure OpenAI only for that request with `store: false`. The browser renders a selected PDF page or image as a JPEG. The PDF stays on the device. The app keeps attachments out of PostgreSQL, the next request and the shared history. The model can only propose an addition or update for an attachment. The editor displays a validated proposal or a predefined clarification. Captions and proposed card details are shared with the trip.
 

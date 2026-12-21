@@ -116,9 +116,9 @@ it("retains Travelbot’s actual brief and chat instructions and all tool parame
     const signal = new AbortController().signal;
     await prepareBrief({ task: "brief", turns: [], today: "2027-04-01", message: "LA trip" }, signal, true);
     const chat = await streamChat({
-      task: "chat", days: [{ date: "2027-04-02", stops: [] }], message: ask.content,
+      task: "chat", days: [{ date: "2027-04-02", stops: [] }, { date: "2027-04-03", stops: [] }], message: ask.content,
       history: [], threadContext: { turns: [] },
-    }, signal, true, true);
+    }, signal, true, true, true, true);
     await chat.text();
     expect(requests).toHaveLength(2);
     const [brief, sent] = requests.map(request => JSON.parse(request));
@@ -127,7 +127,7 @@ it("retains Travelbot’s actual brief and chat instructions and all tool parame
     expect(briefView.instructions).toEqual(brief.instructions);
     expect(briefView.text.format.name).toBe("trip_brief");
     expect(chatView.instructions).toEqual(sent.instructions);
-    expect(chatView.tools).toHaveLength(10);
+    expect(chatView.tools).toHaveLength(11);
     for (const { name, parameters } of sent.tools) {
       expect(chatView.tools).toContainEqual(expect.objectContaining({
         name, parameters: expect.objectContaining({

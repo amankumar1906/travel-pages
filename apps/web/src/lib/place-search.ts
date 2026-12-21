@@ -1,6 +1,6 @@
 import { LIMITS } from "@itinerary/schema";
 import { z } from "zod";
-import { mapWaypoint, matchesUSLocation, requestMaps, usLocation, type USLocation } from "./azure-maps";
+import { mapWaypoint, matchesUSLocation, numericPostcode, requestMaps, usLocation, type USLocation } from "./azure-maps";
 import { kyotoPoint } from "./kyoto-routes";
 import type { PlacePoint, PlaceResult, PlaceResults } from "./places";
 
@@ -186,8 +186,9 @@ export async function resolvePlace(
   const match = await mapWaypoint(place, false, signal, street ? undefined : address, expected);
   if (signal.aborted) return null;
   if (match && !match.cityOnly) return { lon: match.point[0], lat: match.point[1] };
-  // At most three lookups. Numbered addresses already use all three and
-  // must never be relaxed to a city-only query.
+  // At most three lookups. A city-only query must never drop an explicit
+  // street or postal constraint. US retries separately validate ZIPs.
+  if (!expected && address && numericPostcode(address)) return null;
   const city = expected?.city ?? parts.at(-1);
   if (street || parts.length < 2 || !city || !/^\p{L}[\p{L}\p{M} .'-]+$/u.test(city)) return null;
   return cityLandmark(name, city, signal, expected);

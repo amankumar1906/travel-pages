@@ -42,6 +42,10 @@ const examples = {
   park_swap: [done({ change: proposal })],
   flight: [done({ change: arrival })],
   detour: [detour, done({ change: null })],
+  hotel_stay: [done({ change: {
+    ...arrival, kind: "stay", day: 0, toDay: 3, time: null, name: "Abode Bombay",
+    address: scenarios.hotel_stay.days[0].stops[0].address, pin: { source: "auto", lat: 18.92395, lon: 72.8325 },
+  } })],
   memory_recall: [delta("Pesca"), delta("tarian."), done({ change: null, memory })],
   memory_correction: [done({ change: breakfast })],
   memory_avoid: [done({ change: park })],
@@ -137,7 +141,7 @@ test("the board takes precedence over stale memory with no unrequested edit", ()
   assert.ok(grade("memory_board", [delta("13:30"), done({ change: proposal })]));
 });
 
-test("the same operations schema reads historical runs and all ten cases without raw memory", () => {
+test("the same operations schema reads historical runs and all current cases without raw memory", () => {
   const base = { id: "115a3d22-86b3-4348-90cf-2bab2ab92489", version: "0123456" };
   const cases = Object.keys(examples).map(scenario => ({ scenario, pass: true, result: "passed", durationMs: 200 }));
   assert.equal(opsRunSchema.safeParse({ ...base, cases: cases.slice(0, 6) }).success, true);
@@ -145,7 +149,7 @@ test("the same operations schema reads historical runs and all ten cases without
   assert.equal(opsRunSchema.safeParse({ ...base, cases: [{ ...cases[6], memory }] }).success, false);
 });
 
-test("ten independent requests and a single redacted report, including failed and unavailable checks", async t => {
+test("independent requests and a single redacted report, including failed and unavailable checks", async t => {
   const calls = [];
   const logs = t.mock.method(console, "log", () => {});
   const token = "synthetic-test-secret-key";
@@ -162,7 +166,7 @@ test("ten independent requests and a single redacted report, including failed an
     });
   });
   assert.equal(passed, false);
-  assert.equal(calls.length, 11);
+  assert.equal(calls.length, Object.keys(scenarios).length + 1);
   for (const [index, call] of calls.slice(0, -1).entries()) {
     assert.equal(call.url, base + "/api/plan");
     assert.equal(call.headers["X-Ops-Synthetic"], token);
@@ -177,7 +181,7 @@ test("ten independent requests and a single redacted report, including failed an
   assert.equal(report.version, "abc1234");
   assert.equal(report.cases[3].traceId, "4cb57cc4-6c8c-4f51-8609-0fd470457b82");
   assert.equal(report.cases.filter(item => item.traceId).length, 1);
-  assert.deepEqual(report.cases.map(c => c.result), ["unavailable", "mismatch", "unavailable", ...Array(7).fill("passed")]);
+  assert.deepEqual(report.cases.map(c => c.result), ["unavailable", "mismatch", "unavailable", ...Array(Object.keys(scenarios).length - 3).fill("passed")]);
   const logged = logs.mock.calls.map(call => call.arguments.join(" ")).join("\n");
   assert.doesNotMatch(logged + last.body, /synthetic-test-secret|sensitive|ZD42K9|Tongva Park|headings|preferences|pescatarian|threadContext/i);
 });
@@ -191,4 +195,13 @@ test("refuses unsafe origins, missing tokens and invalid revisions before any re
   await assert.rejects(run("https://example.org", "", "abc1234", fetcher));
   await assert.rejects(run("http://localhost:3000", "synthetic-test-secret-key", "test", fetcher));
   assert.equal(requests, 0);
+});
+
+
+test("rejects partial hotel coverage, generic stops, edited addresses and the wrong Mumbai branch", () => {
+  const { change } = examples.hotel_stay[0];
+  for (const patch of [{ kind: "add" }, { day: 1 }, { toDay: 2 }, { address: "Mumbai" }, { pin: undefined },
+    { pin: { source: "auto", lat: 19.101116, lon: 72.845479 } }]) {
+    assert.ok(grade("hotel_stay", [done({ change: { ...change, ...patch } })]));
+  }
 });

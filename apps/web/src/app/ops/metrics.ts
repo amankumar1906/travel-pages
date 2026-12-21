@@ -26,6 +26,7 @@ export const scenarios: Record<OpsRun["cases"][number]["scenario"], [string, str
   park_swap: ["Replace a beach with a park", "Tongva Park keeps the original time. Both neighboring journeys get measured."],
   flight: ["Read an overnight flight", "Use the local arrival date and time at Kansai. Leave the booking code out."],
   detour: ["Compare a detour", "Measure the direct route and the detour. Leave the itinerary unchanged."],
+  hotel_stay: ["Add a three-night hotel stay", "One proposal covers all three nights and pins the Colaba hotel in Mumbai."],
   memory_recall: ["Recall a dietary preference", "Keep the group’s diet in memory and recall it after 30 unrelated exchanges."],
   memory_correction: ["Use a corrected preference", "Propose the newer breakfast time, even when memory holds an earlier one."],
   memory_avoid: ["Respect a rejected stop", "Choose the alternative park without suggesting the one the group ruled out."],

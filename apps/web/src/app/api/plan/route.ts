@@ -34,7 +34,7 @@ function admit(request: Request) {
     evaluationCount = 0;
     clients.clear();
   }
-  // Keep the signed-in operator’s ten-case run separate from user traffic.
+  // Keep the signed-in operator’s evaluation run separate from user traffic.
   if (synthetic(request)) {
     if (evaluationCount >= 12 || hourly >= 120) return false;
     evaluationCount++;
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       // Older tabs only understand text, references and completed changes.
       if (data.data.task === "chat") return await streamChat(data.data, signal,
         request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",
-        request.headers.get("X-Travelbot-Journeys") === "1");
+        request.headers.get("X-Travelbot-Journeys") === "1", request.headers.get("X-Travelbot-Stays") === "1");
       return Response.json(traceOutput(await buildPlan(data.data, signal)), { headers: noStore });
     } catch (error) {
       if (error instanceof PlanningError) return fail(error.message, 422);

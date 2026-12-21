@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, Compass, ListChecks, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
 import { formatDay, LIMITS } from "@itinerary/schema";
 import { newKey, reduce, type Doc } from "@/lib/editor";
+import { proposalTouchesDay } from "@/lib/change-preview";
 import { previewMove, type Finding } from "@/lib/planner";
 import { MAX_PIN_LOOKUPS } from "@/lib/places";
 import type { Discussion } from "./useDiscussion";
@@ -354,7 +355,7 @@ function Advice({ doc, chat, item, ask, follow }: Props & { item: Finding; ask: 
   const end = Math.max(item.stop, item.to);
   const place = item.kind === "place";
   const change = chat.thread.pending?.change;
-  const affectsProposal = change && (change.day === item.day || change.toDay === item.day);
+  const affectsProposal = change && proposalTouchesDay(change, item.day);
   function accept() {
     let updated = next;
     let key = stop.key;

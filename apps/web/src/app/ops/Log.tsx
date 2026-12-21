@@ -28,7 +28,7 @@ function Trace({ row }: { row: Row }) {
       row.days > 0 && count(row.days, "day"),
       row.stops > 0 && row.pins + " of " + count(row.stops, "stop") + " pinned",
       row.legs > 0 && row.routed + " of " + count(row.legs, "journey") + " measured",
-      row.task === "draft" && count(row.repairs, "repair attempt"),
+      (row.task === "draft" || row.repairs > 0) && count(row.repairs, "repair attempt"),
       row.task === "draft" && count(row.adjusted, "day") + " adjusted",
       row.task === "draft" && count(row.conflicts, "conflict"),
       row.savedMinutes > 0 && count(row.savedMinutes, "minute") + " saved",

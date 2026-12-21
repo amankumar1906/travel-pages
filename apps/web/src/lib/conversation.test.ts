@@ -88,6 +88,19 @@ describe("per-trip review", () => {
     expect(pending.text).toContain("10:30");
   });
 
+  it("provides the saved lodging and overnight transit without sending private notes or stay pins", () => {
+    const board = fromTrip({ title: "Mumbai", days: [
+      { date: "2026-12-27", activities: [], overnight: { kind: "stay", address: "Colaba", name: "Abode Bombay",
+        arrival: "drive", pin: { lat: 18.92, lon: 72.83, source: "manual" } } },
+      { date: "2026-12-28", activities: [], overnight: { kind: "transit", mode: "train" } },
+      { date: "2026-12-29", activities: [{ name: "Lunch", notes: "Private" }] },
+    ] });
+    const input = chatInput(board, emptyThread(), "Extend the stay");
+    expect(input.days[0].overnight).toEqual({ kind: "stay", address: "Colaba", name: "Abode Bombay" });
+    expect(input.days[1].overnight).toEqual({ kind: "transit", mode: "train" });
+    expect(JSON.stringify(input)).not.toMatch(/Private|18.92|72.83/);
+  });
+
   it("retains the same chat history when the map has a pin for every stop", () => {
     const pin = { lat: 35.66, lon: 139.7, source: "manual" as const };
     const trip = (pinned: boolean) => fromTrip({ title: "Trip", days: [{

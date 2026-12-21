@@ -205,13 +205,17 @@ export function createLookups({ days }: ChatInput, signal: AbortSignal, send: Se
   // exact public fields here, even if another candidate was just checked.
   async function proposalReason(change: Change) {
     const current = days[change.day].stops[change.stop];
-    if (change.kind === "replace" || change.kind === "add" ||
+    if (change.kind === "stay" || change.kind === "replace" || change.kind === "add" ||
         (change.kind === "update" && (change.name !== null || change.address !== null))) {
       const name = change.name ?? current.name;
       const address = change.address ?? (change.kind === "update" ? current.address : undefined);
       const candidate = { name, address };
       const pin = await locate(candidate);
       if (!pin) return checkLocation;
+      if (change.kind === "stay") {
+        change.pin = { lat: pin.lat, lon: pin.lon, source: "auto" };
+        return "Approval updates your itinerary. It doesn’t reserve a room.";
+      }
       // The model cannot set a pin. Only verified, server-resolved public
       // locations can accompany a terminal proposal for a new place.
       if ((change.kind === "replace" || change.kind === "add") && pin.source === "auto") {

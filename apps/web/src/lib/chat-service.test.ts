@@ -812,3 +812,100 @@ it("streams a marked final answer through the opt-in route but never turns inter
   expect(await next()).toMatchObject({ type: "error" });
   expect((await reader.read()).done).toBe(true);
 });
+
+const abode = { name: "Abode Bombay", address: "Lansdowne House, M. B. Marg, Apollo Bunder, Colaba, Mumbai, Maharashtra 400001, India" };
+const mumbai: ChatInput = {
+  task: "chat", message: "add it for all days", history: [
+    { role: "user", text: "ok lets add Boutique hotel" },
+    { role: "assistant", text: "Add a stop · Name Abode Bombay · Address " + abode.address },
+  ],
+  days: [27, 28, 29, 30].map(n => ({ date: "2026-12-" + n, stops: n < 29 ? [abode] : [] })),
+};
+
+async function stayReply(payload = mumbai, viaRoute = false) {
+  const response = viaRoute
+    ? await POST(new Request("http://localhost/api/plan", {
+      method: "POST", headers: {
+        "Content-Type": "application/json", "X-Travelbot-Agent": "1", "X-Travelbot-Stays": "1",
+        "X-Travelbot-Journeys": "1", "x-forwarded-for": "192.0.2." + client,
+      }, body: JSON.stringify(payload),
+    }))
+    : await streamChat(payload, signal, true, true, true, true);
+  expect(response.status).toBe(200);
+  return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+}
+
+const entireStay = { ...abode, checkIn: null, checkOut: null };
+it("proposes the whole hotel stay for one approval and verifies one location across every night", async () => {
+  mock.mockResolvedValueOnce(ask("hotel", "set_stay", entireStay));
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  const result = await stayReply(mumbai, true);
+  expect(result.at(-1)).toMatchObject({ type: "done", change: {
+    kind: "stay", ...abode, day: 0, toDay: 3, stop: 0, pin: { ...proposedPoint, source: "auto" },
+  } });
+  expect(requestAt(0).tools.some((t: { name: string }) => t.name === "set_stay")).toBe(true);
+  expect(resolvePlace).toHaveBeenCalledOnce();
+  expect(routeTravel).not.toHaveBeenCalled();
+  expect(result.filter(e => e.type === "done")).toHaveLength(1);
+});
+
+it("respects explicit check-in and checkout dates and carries forward the public hotel details", async () => {
+  mock.mockResolvedValueOnce(ask("hotel", "set_stay", { name: abode.name, address: null, checkIn: "2026-12-28", checkOut: "2026-12-30" }));
+  vi.mocked(resolvePlace).mockResolvedValueOnce(null);
+  const result = await stayReply({ ...mumbai, message: "Stay here Dec 28 to 30", days: mumbai.days.map((d, i) =>
+    ({ ...d, stops: [], ...(i === 0 && { overnight: { kind: "stay" as const, ...abode } }) })) }, true);
+  expect(result.at(-1)).toMatchObject({ type: "done", change: { kind: "stay", ...abode, day: 1, toDay: 3 },
+    rationale: expect.stringContaining("verify") });
+  expect(JSON.parse(requestAt(0).input[0].content).days[0].overnight.name).toBe(abode.name);
+});
+
+it.each([
+  { checkIn: "2026-12-29", checkOut: "2026-12-28" },
+  { checkIn: "2026-12-27", checkOut: "2026-12-31" },
+  { checkIn: "2026-12-28", checkOut: null },
+  { checkIn: "2026-12-30", checkOut: "2026-12-30" },
+])("declines an invalid overnight range without touching Maps %o", async range => {
+  mock.mockResolvedValueOnce(ask("hotel", "set_stay", { ...abode, ...range }));
+  expect((await stayReply({ ...mumbai, message: "Add the hotel for these dates" })).at(-1)).toMatchObject({ type: "error" });
+  expect(resolvePlace).not.toHaveBeenCalled();
+});
+
+it("leaves occupied nights alone and explains when there is nothing to add", async () => {
+  mock.mockResolvedValueOnce(ask("hotel", "set_stay", entireStay));
+  const result = await stayReply({ ...mumbai, days: mumbai.days.map((d, i) => ({ ...d, stops: [],
+    ...(i < 3 && { overnight: { kind: "transit" as const, mode: "train" as const } }) })) });
+  expect(result.at(-1)).toEqual({ type: "done", change: null });
+  expect(result.some(e => e.type === "delta" && e.text.includes("overnight"))).toBe(true);
+  expect(resolvePlace).not.toHaveBeenCalled();
+});
+
+it("prevents a single activity in response to an all-days hotel request and gives the model one correction", async () => {
+  mock.mockResolvedValueOnce(ask("single", "add_stop", { ...fields, ...abode, day: 1 }))
+    .mockResolvedValueOnce(ask("hotel", "set_stay", entireStay));
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  const result = await stayReply();
+  expect(result.at(-1)).toMatchObject({ type: "done", change: { kind: "stay", day: 0, toDay: 3 } });
+  expect(requestAt(1).input.at(-1)).toMatchObject({ type: "function_call_output", call_id: "single" });
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it("recovers a missing public hotel area once without inventing a street address", async () => {
+  const hotel = { ...entireStay, address: null };
+  const empty = { ...mumbai, days: mumbai.days.map(d => ({ ...d, stops: [] })) };
+  mock.mockResolvedValueOnce(ask("missing", "set_stay", hotel))
+    .mockResolvedValueOnce(ask("area", "set_stay", { ...hotel, address: "Colaba, Mumbai" }));
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  const result = await stayReply(empty);
+  expect(result.at(-1)).toMatchObject({ type: "done", change: { kind: "stay", address: "Colaba, Mumbai" } });
+  expect(resolvePlace).toHaveBeenCalledOnce();
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it("limits a partial stay correction to one retry and never saves the incomplete edit", async () => {
+  const range = { ...abode, checkIn: "2026-12-27", checkOut: "2026-12-28" };
+  mock.mockResolvedValueOnce(ask("first", "set_stay", range)).mockResolvedValueOnce(ask("again", "set_stay", range));
+  const result = await stayReply();
+  expect(result.at(-1)).toMatchObject({ type: "error" });
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(resolvePlace).not.toHaveBeenCalled();
+});
