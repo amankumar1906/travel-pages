@@ -1,6 +1,7 @@
 import { env } from "node:process";
 import { z } from "zod";
 import { countDays, formatDay, type Pin, type Travel } from "@itinerary/schema";
+import { localityQuery } from "@itinerary/shared/locality";
 import { kyotoWalk } from "./kyoto-routes.ts";
 import { km, pinPoint, type Point } from "@itinerary/shared/play-trip";
 import { startMapCall } from "../ops/ops-trace.ts";
@@ -506,8 +507,19 @@ async function forecastAt(stop: Place, through: string, earliest: string, signal
   if (!point) {
     const results = await geocodeResults(queryFor(stop), signal);
     if (!results) return "unavailable";
-    const match = preciseMatch(results, "general");
-    if (!match?.location) return "location";
+    let match = preciseMatch(results, "general");
+    if (!match?.location) {
+      // An ambiguous street can still have a clear city. Use this coordinate
+      // for a city-labelled forecast only, never as a stop pin or route point.
+      const fallback = localityQuery(stop.address);
+      if (!fallback || signal.aborted) return "location";
+      const city = await geocodeResults(fallback.query, signal);
+      if (!city) return "unavailable";
+      match = preciseMatch(city, "general", usLocation(fallback.query.split(", ")));
+      const locality = city.candidates[0]?.properties.address?.locality;
+      if (!match?.location || match.type !== "PopulatedPlace" ||
+          !locality || normalized(locality) !== normalized(fallback.city)) return "location";
+    }
     point = { lat: match.lat, lon: match.lon, location: match.location };
   }
   // Unlike GeoJSON, the weather API expects latitude first.

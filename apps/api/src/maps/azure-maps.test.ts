@@ -273,6 +273,36 @@ describe("Azure Maps detours", () => {
 });
 
 describe("Azure Maps weather", () => {
+  it.each([
+    ["Mount Mary Road, Bandra West, Mumbai", "Mumbai"],
+    ["Apollo Bandar, Colaba, Mumbai, Maharashtra 400001, India", "Mumbai, Maharashtra, India"],
+  ])("uses a verified city forecast for an ambiguous address in %s", async (address, query) => {
+    const city = { locality: "Mumbai", countryRegion: { name: "India" } };
+    mock.mockResolvedValueOnce(Response.json({ features: [
+      point(72.81, { type: "Airport", address: city }), point(72.88, { type: "Neighborhood", address: city }),
+    ] })).mockResolvedValueOnce(Response.json({ features: [point(72.84, { type: "PopulatedPlace", address: city })] }))
+      .mockResolvedValueOnce(Response.json({ forecasts: [daily("2027-05-16")] }));
+    const days = [{ date: "2027-05-16", stops: [{ name: "Museum", address }] }];
+    const report = await tripWeather(days, signal);
+    expect(report.weather).toEqual([{ day: 0, location: "Mumbai, India", forecast: "Showers · 7–14°C" }]);
+    expect(new URL(String(mock.mock.calls[1][0])).searchParams.get("query")).toBe(query);
+    expect(new URL(String(mock.mock.calls[2][0])).searchParams.get("query")).toBe("41,72.84");
+  });
+
+  it("does not use a different city or a landmark as the fallback forecast", async () => {
+    for (const [type, locality] of [["PopulatedPlace", "Pune"], ["Airport", "Mumbai"]]) {
+      mock.mockResolvedValueOnce(Response.json({ features: [] })).mockResolvedValueOnce(Response.json({
+        features: [point(72.83, { type, address: { locality } })],
+      }));
+      const stops = [{ name: "Museum", address: "Bandra West, Mumbai" }];
+      const result = await tripWeather([{ date: "2027-05-16", stops }], signal);
+      expect(result.weather).toEqual([]);
+      expect(result.weatherNotice).toMatch(/pin|address/);
+      expect(mock).toHaveBeenCalledTimes(2);
+      mock.mockReset();
+    }
+  });
+
   it("can check the forecast at a saved pin without geocoding a free-form stop name", async () => {
     mock.mockResolvedValueOnce(Response.json({ forecasts: [daily("2027-05-16T07:00:00+01:00")] }));
     const stops = [{ name: "Beach", pin: { lon: -8, lat: 41, source: "manual" as const } }];
