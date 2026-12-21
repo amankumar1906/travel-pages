@@ -22,7 +22,7 @@ infra/azure/provision.sh
 
 It prints the subscription, region, names and sizes, and asks before creating anything. Set `AZURE_SUBSCRIPTION`, `AZURE_LOCATION`, `AZURE_GROUP` or `AZURE_PG_SKU` to change them. It ends by printing the site's URL.
 
-Running the script again rebuilds the image and reuses the current database connection secret. For a new deployment, configure the optional Azure Maps, Azure OpenAI and operations secrets on the Fastify app as described in the [project guide](../../README.md#configuration). No credentials are needed to build the site.
+Running the script again rebuilds the image and reuses the current database connection secret. For a new deployment, configure the optional Azure Maps, Azure OpenAI and operations secrets on the Fastify app as described in the [configuration guide](../../docs/development.md#configuration). No credentials are needed to build the site.
 
 ## Scaling
 
