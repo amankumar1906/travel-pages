@@ -1,4 +1,4 @@
-import { countDays, type OpsEvent } from "@itinerary/schema";
+import { countDays, webSourcesSchema, type OpsEvent } from "@itinerary/schema";
 import { DRAFT_BATCH_SIZE, type BriefResult, type DraftEvent, type DraftInput } from "@itinerary/shared/draft";
 import type { ChatEvent, ChatInput } from "@itinerary/shared/chat";
 import type { PlayTrip } from "@itinerary/shared/play-trip";
@@ -50,6 +50,12 @@ export function observeOutput(event: OpsEvent, input: unknown, output: unknown) 
     case "booking":
     case "chat": {
       const item = output as ChatEvent;
+      if (item.type === "sources") {
+        const sources = webSourcesSchema.safeParse(item.sources);
+        // Only one source list may accompany a reply. Keep counts, never the links.
+        event.webSources = sources.success && event.webSources === undefined ? sources.data.length : 0;
+        return;
+      }
       if (item.type !== "done" || !item.change) return;
       event.proposal = true;
       const { kind, day, stop, toDay, to, journeys, pin, time, notes } = item.change;
@@ -102,8 +108,16 @@ export function finishChecks(event: OpsEvent, input: unknown) {
     const booking = event.task === "booking";
     const memory = event.spans.find(s => s.kind === "memory");
     if (memory) grade(event, "memory", memory.ok);
-    // Compaction has its own one-call allowance outside the agent loop.
-    grade(event, "budget", event.modelCalls <= (booking ? 1 : memory ? 5 : 4) && event.tools <= (booking ? 0 : 3));
+    const web = event.spans.filter(s => s.kind === "web");
+    if (web.length || event.webSources !== undefined) {
+      event.webSources ??= 0;
+      grade(event, "sources", !booking && web.length === 1 && web[0].ok && event.webSources > 0);
+    }
+    // One web lookup consumes one agent tool slot and one dedicated Azure call.
+    // Compaction can use one more call, independently of the four agent rounds.
+    const calls = booking ? 1 : 4 + Number(!!memory) + Number(!!web.length);
+    grade(event, "budget", event.modelCalls <= calls && event.tools <= (booking ? 0 : 3) &&
+      web.length <= (booking ? 0 : 1));
   }
   if (event.task === "draft") {
     const draft = input as DraftInput;

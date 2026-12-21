@@ -269,6 +269,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       const turn = {
         question,
         ...(attachment && { booking: true }),
+        ...(reply.sources && { sources: reply.sources }),
         answer: reply.answer || "I checked this for you.",
         ...(selected && { focus: "Day " + (selected.day + 1) + " · " + selected.stop.name }),
       };
@@ -325,7 +326,10 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     const proposal = pending?.change;
     const affected = proposal && changes.some((changed, day) => changed && proposalTouchesDay(proposal, day));
     const updated = issue ? { ...retained, pending: affected ? null : pending }
-      : record(retained, { ...turn, ...(pending?.booking && { booking: true }), outcome: "applied" });
+      : record(retained, {
+        ...turn, ...(pending?.booking && { booking: true }),
+        ...(pending?.sources && { sources: pending.sources }), outcome: "applied",
+      });
     if (await save(updated, next, highlight)) {
       setUndo({ before: doc, thread: issue ? thread : { ...thread, pending: null },
         key: highlight, review: issue ? turn.answer : undefined });

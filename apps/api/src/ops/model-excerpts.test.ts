@@ -178,3 +178,48 @@ it("keeps the question and tool names on a dense trip after several lookups", ()
   expect(request.text.includes("lookup_4")).toBe(true);
   expect(Buffer.byteLength(request.text)).toBeLessThanOrEqual(45_000);
 });
+
+it("redacts searches and their replayed output even when their fields look harmless", () => {
+  const call = { type: "function_call", name: "search_web", call_id: "private-id",
+    arguments: JSON.stringify({ name: "Private place", query: "Private query" }) };
+  const tool = { type: "function_call_output", call_id: call.call_id,
+    output: JSON.stringify({ answer: "Private summary", publishers: ["example.com"] }) };
+  const request = modelRequest({ input: [call, tool] });
+  expect(JSON.parse(request.text).input).toEqual([
+    { type: call.type, name: "search_web", arguments: "[redacted]" },
+    { type: tool.type, output: "[redacted]" },
+  ]);
+  expect(modelResponse({ output: [call] }).text).not.toMatch(/private/i);
+  expect(modelResponse({ output_text: "Private fallback" }, true).text).not.toMatch(/private/i);
+});
+
+it("shows when Travelbot was required to request a web lookup", () => {
+  const choice = { type: "function", name: "search_web" };
+  const tools = [{ ...choice, parameters: { properties: { query: { type: "string" } } } }];
+  const request = modelRequest({ input: { query: "Private" }, tools, tool_choice: { ...choice, id: "Private" } });
+  expect(JSON.parse(request.text)).toMatchObject({ tools, tool_choice: choice });
+  expect(request.text).not.toContain("Private");
+});
+
+it("shows hosted search activity without retaining provider queries, action details or URLs", () => {
+  const request = modelRequest({
+    input: "Private rewritten query", tools: [{ type: "web_search" }], tool_choice: "required", max_tool_calls: 2,
+  });
+  expect(JSON.parse(request.text)).toMatchObject({
+    tools: [{ type: "web_search" }], tool_choice: "required", max_tool_calls: 2,
+  });
+  expect(request.text).not.toContain("Private");
+  const response = modelResponse({ status: "completed", output: [
+    { type: "web_search_call", status: "completed", id: "private-call",
+      action: { type: "search", query: "Private search", sources: [{ url: "https://private.example/path" }] } },
+    { type: "web_search_call", status: "completed", action: { type: "open_page", url: "https://private.example" } },
+    { type: "web_search_call", status: "private-status", action: { type: "private-action" } },
+    { type: "message", content: [{ type: "output_text", text: "Private web excerpt",
+      annotations: [{ type: "url_citation", url: "https://private.example", title: "Private title" }] }] },
+  ] });
+  expect(response.text).not.toMatch(/private|https|query|annotation/i);
+  expect(JSON.parse(response.text).output.slice(0, 2)).toEqual([
+    { type: "web_search_call", status: "completed", action: { type: "search" } },
+    { type: "web_search_call", status: "completed", action: { type: "open_page" } },
+  ]);
+});

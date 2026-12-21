@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, Paperclip, LoaderCircle,
   MapPin, Moon, Route, Send, Square, Utensils, X } from "lucide-react";
-import { formatDay, type Thread, type Turn } from "@itinerary/schema";
+import { formatDay, webSourcesSchema, type Thread, type Turn } from "@itinerary/schema";
 import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@itinerary/shared/chat";
 import { bookingFileKind, looksLikeBooking, screenshot } from "@/lib/booking";
 import { previewChange } from "@itinerary/shared/change-preview";
@@ -19,6 +19,7 @@ const activities: Record<ChatStage, string> = {
   route: "Checking the route with Azure Maps…",
   detour: "Comparing routes with Azure Maps…",
   weather: "Checking the forecast…",
+  web: "Searching the web…",
   place: "Finding the place on Azure Maps…",
   proposal: "Preparing a change for approval…",
 };
@@ -251,10 +252,28 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
         </div>
       </form>
       <p className={styles.disclosure}>{attachment ? "Remove private codes before sending to Azure AI. Messages and proposed card details are shared with this trip." :
-        chat.shared ? "Azure AI sees your stops, stays and messages. Anyone with this trip link can read the conversation." : "Azure AI sees your stops, stays and messages. Save a copy to keep your conversation."}
+        <>Azure AI sees your stops, stays and messages. Public queries may go to Azure web search.{" "}
+          {chat.shared ? "Anyone with this trip link can read the chat." : "Save a copy to keep your conversation."}</>}
         {pending && " A new message replaces the pending proposal."}</p>
     </footer>
   </>;
+}
+
+function WebSources({ sources }: { sources: NonNullable<Turn["sources"]> }) {
+  // Shared conversations can also arrive from a saved link or a collaborator.
+  const parsed = webSourcesSchema.safeParse(sources);
+  if (!parsed.success) return null;
+  return <ul role="list" aria-label="Web sources" className={styles.sources}>
+    {parsed.data.map(({ title, url }, index) => (
+      <li key={index}>
+        <a href={url} target="_blank" rel="noopener noreferrer" title={title}>
+          <span>{title}</span>
+          <small>{new URL(url).hostname}</small>
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </a>
+      </li>
+    ))}
+  </ul>;
 }
 
 function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.ReactNode; streaming?: boolean }) {
@@ -264,6 +283,7 @@ function Exchange({ turn, children, streaming }: { turn: Turn; children?: React.
     {turn.question && <p className={styles.question}>{turn.question}</p>}
     <div className={styles.byline}><Send size={14} />Travelbot</div>
     {turn.answer && <p className={styles.reply}>{verification?.summary ?? turn.answer}{streaming && <i aria-hidden="true" />}</p>}
+    {turn.sources && <WebSources sources={turn.sources} />}
     {verification && <details className={styles.checks} onToggle={revealChecks}>
       <summary>Day-by-day checks <ChevronDown size={16} aria-hidden="true" /></summary>
       {verification.days.map((text, i) => <p key={i}>{text}</p>)}

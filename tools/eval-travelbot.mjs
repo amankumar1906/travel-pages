@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { changeSchema, memoryStateSchema, opsRunSchema, planSchema } from "@itinerary/schema";
+import { changeSchema, memoryStateSchema, opsRunSchema, planSchema, webSourcesSchema } from "@itinerary/schema";
 
 const beach = [
   ["Will Rogers State Beach", "17000 Pacific Coast Highway, Pacific Palisades, CA", "10:00", 34.036, -118.54],
@@ -101,6 +101,12 @@ export const scenarios = {
     ...beachChat,
     threadContext: remembered({ decisions: ["Our original meetup at Santa Monica Pier was set for 11:30."] }),
     message: "What time is Santa Monica Pier on our current itinerary? Give only the local time in 24-hour format.",
+  },
+  // The closure overrides regular Tuesday hours. Do not put the answer in the prompt.
+  web_hours: {
+    task: "chat", history: [], context: { day: 0, stop: 0 },
+    days: [{ date: "2027-04-06", stops: [{ name: "Getty Center", address: "Los Angeles, CA", time: "14:00" }] }],
+    message: "Check the Getty Center’s official website. What are its opening hours on April 6, 2027? Can I visit at 14:00? Reply in English. Don't change the itinerary.",
   },
 };
 
@@ -207,6 +213,15 @@ export function grade(scenario, events) {
       return change === null && times?.length === 1 && times[0] === beach[2].time
         ? null : "Expected the current pier time and no edit";
     }
+    case "web_hours": {
+      if (change !== null) return "Unexpected itinerary change";
+      if (!events.some(e => e.type === "progress" && e.stage === "web")) return "Missing web lookup";
+      const sources = webSourcesSchema.safeParse(events.find(e => e.type === "sources")?.sources).data;
+      if (!sources?.some(s => /(^|\.)getty\.edu$/i.test(new URL(s.url).hostname))) return "Missing official Getty citation";
+      const answer = answerText(events);
+      return /\b(closed|closure|not open|shut)\b/i.test(answer) && !/\b(not closed|no closure)\b/i.test(answer)
+        ? null : "Missed the closure on April 6, 2027";
+    }
     default:
       throw new Error("Unknown scenario");
   }
@@ -224,6 +239,7 @@ async function evaluate(origin, token, scenario, fetcher) {
         Origin: origin, "Content-Type": "application/json", Accept: "application/x-ndjson",
         "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel",
         "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1", "X-Travelbot-Stays": "1", "X-Travelbot-Journeys": "1",
+        ...(scenarios[scenario].task === "chat" && scenario !== "flight" && { "X-Travelbot-Web": "1" }),
         "X-Ops-Synthetic": token,
       },
       body: JSON.stringify(scenarios[scenario]),

@@ -126,7 +126,8 @@ export async function POST(request: Request) {
       // Older tabs only understand text, references and completed changes.
       if (data.data.task === "chat") return await streamChat(data.data, signal,
         request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",
-        request.headers.get("X-Travelbot-Journeys") === "1", request.headers.get("X-Travelbot-Stays") === "1");
+        request.headers.get("X-Travelbot-Journeys") === "1", request.headers.get("X-Travelbot-Stays") === "1",
+        request.headers.get("X-Travelbot-Web") === "1");
       return Response.json(traceOutput(await buildPlan(data.data, signal)), { headers: noStore });
     } catch (error) {
       if (error instanceof PlanningError) return fail(error.message, 422);

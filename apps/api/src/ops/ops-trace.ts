@@ -4,7 +4,7 @@ import type { OpsDetails, OpsEvent } from "@itinerary/schema";
 import { observeOutput, finishChecks } from "./ops-checks.ts";
 import { afterResponse } from "./ops-sink.ts";
 import { captureUntil } from "./ops-access.ts";
-import { modelRequest, modelResponse } from "./model-excerpts.ts";
+import { hostedSearch, modelRequest, modelResponse } from "./model-excerpts.ts";
 
 type Kind = OpsEvent["spans"][number]["kind"];
 type Issue = OpsEvent["issue"];
@@ -175,11 +175,11 @@ export function startMapCall(path: string, signal: AbortSignal) {
     : path === "geocode" || path.startsWith("search/") ? "place" : "maps", signal);
 }
 
-export async function traceStep<T>(kind: "repair" | "verify" | "proposal" | "memory", work: () => Promise<T>) {
+export async function traceStep<T>(kind: "repair" | "verify" | "proposal" | "memory" | "web", work: () => Promise<T>) {
   const end = span(kind);
   try {
     const result = await work();
-    end((kind !== "repair" && kind !== "memory") || !!result);
+    end((kind !== "repair" && kind !== "memory" && kind !== "web") || !!result);
     return result;
   } catch (error) {
     end(false);
@@ -223,6 +223,7 @@ export async function traceModel(signal: AbortSignal, payload: { model: string }
   const finish = span("model", signal);
   const started = performance.now();
   const call = beginCapture(trace, payload);
+  const search = !!call && hostedSearch(payload);
   const read: ModelRead = {
     text: call ? "" : undefined,
     end(ok, status, result) {
@@ -239,7 +240,7 @@ export async function traceModel(signal: AbortSignal, payload: { model: string }
         // eligible. Provider errors, partial output and headers stay private.
         const reply = modelResponse(ok
           ? { ...result, output_text: result?.output_text ?? (read.text || undefined) }
-          : { status: call.status });
+          : { status: call.status }, search);
         call.response = reply.text;
         if (reply.truncated) call.truncated = true;
       } catch { call.response = '{"status":"unavailable"}'; }

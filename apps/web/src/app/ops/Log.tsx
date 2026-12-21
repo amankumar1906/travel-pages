@@ -7,7 +7,7 @@ import s from "./ops.module.css";
 
 const issue = { none: "", validation: "Invalid request", quota: "Rate limit", upstream: "Provider error",
   incomplete: "Interrupted response", timeout: "Timeout", cancelled: "Request cancelled", internal: "Internal error" };
-const spans = { model: "Azure AI", maps: "Azure Maps", weather: "Weather", route: "Routing",
+const spans = { model: "Azure AI", web: "Web search", maps: "Azure Maps", weather: "Weather", route: "Routing",
   place: "Location", memory: "Trip memory", repair: "Repair", verify: "Verification", proposal: "Proposal" };
 
 function Trace({ row }: { row: Row }) {
@@ -17,6 +17,7 @@ function Trace({ row }: { row: Row }) {
   const scale = Math.max(row.durationMs, 1, ...stages.map(span => span.startMs + span.durationMs));
   return <div className={s.trace}>
     <p className={s.note}>HTTP {row.status} · {count(row.modelCalls, "model call")} · {count(row.mapsCalls, "Maps call")} · {count(row.tools, "chat lookup")}
+      {row.webSources !== undefined && " · " + count(row.webSources, "web source")}
       {row.proposal && " · Edit proposed"}{row.issue !== "none" && " · " + issue[row.issue]}</p>
     {row.historyEntries !== undefined && <p className={s.note}>{[
       count(row.historyEntries, "history entry", "history entries"),

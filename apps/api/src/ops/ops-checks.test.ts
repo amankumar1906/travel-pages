@@ -63,3 +63,50 @@ it("grades the whole stay range and pin even on an empty day", () => {
     expect(e.evaluations).toEqual([{ check: "target", pass: ok }, { check: "grounding", pass: ok }]);
   }
 });
+
+describe("web evidence in Travelbot", () => {
+  const search = { kind: "web", startMs: 0, durationMs: 10, ok: true } as const;
+  const memory = { ...search, kind: "memory" } as const;
+  const source = { title: "Private destination", url: "https://www.getty.edu/visit/" };
+
+  it("counts verified source links without storing URLs or titles", () => {
+    const e = event("chat");
+    e.tools = 1;
+    e.spans.push(search);
+    observeOutput(e, {}, { type: "sources", sources: [source] });
+    finishChecks(e, {});
+    expect(e.webSources).toBe(1);
+    expect(e.evaluations).toContainEqual({ check: "sources", pass: true });
+    expect(JSON.stringify(e)).not.toMatch(/Private|getty|https:/);
+  });
+
+  it("flags missing, unsafe or unverified links even when the request succeeded", () => {
+    for (const [span, sources] of [
+      [search, undefined], [search, []], [search, [{ ...source, url: "javascript:alert(1)" }]],
+      [{ ...search, ok: false }, [source]], [undefined, [source]],
+    ] as const) {
+      const e = event("chat");
+      if (span) e.spans.push(span);
+      if (sources) observeOutput(e, {}, { type: "sources", sources });
+      finishChecks(e, {});
+      expect(e.evaluations).toContainEqual({ check: "sources", pass: false });
+    }
+    const ordinary = event("chat");
+    finishChecks(ordinary, {});
+    expect(ordinary.evaluations).not.toContainEqual(expect.objectContaining({ check: "sources" }));
+  });
+
+  it("allows one search call and one compaction outside four agent rounds, still at most three lookups", () => {
+    for (const [spans, modelCalls, tools, pass] of [
+      [[search], 5, 3, true], [[search, memory], 6, 3, true], [[search], 6, 3, false],
+      [[search, memory], 6, 4, false], [[search, search], 4, 3, false], [[], 5, 1, false],
+    ] as const) {
+      const e = event("chat");
+      e.modelCalls = modelCalls;
+      e.tools = tools;
+      e.spans.push(...spans);
+      finishChecks(e, {});
+      expect(e.evaluations).toContainEqual({ check: "budget", pass });
+    }
+  });
+});

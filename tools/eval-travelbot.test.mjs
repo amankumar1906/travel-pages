@@ -50,6 +50,11 @@ const examples = {
   memory_correction: [done({ change: breakfast })],
   memory_avoid: [done({ change: park })],
   memory_board: [delta("The pier is at 13:30."), done({ change: null })],
+  web_hours: [
+    { type: "progress", stage: "web" },
+    { type: "sources", sources: [{ title: "Plan your visit", url: "https://www.getty.edu/visit/" }] },
+    delta("The Getty Center will be closed that day."), done({ change: null }),
+  ],
 };
 
 test("recognises one passing response per scenario", () => {
@@ -204,4 +209,15 @@ test("rejects partial hotel coverage, generic stops, edited addresses and the wr
     { pin: { source: "auto", lat: 19.101116, lon: 72.845479 } }]) {
     assert.ok(grade("hotel_stay", [done({ change: { ...change, ...patch } })]));
   }
+});
+
+test("checking opening hours needs a search, the official citation, the closure and no edit", () => {
+  const [progress, citation, answer, end] = examples.web_hours;
+  const fake = { ...citation, sources: [{ title: "Getty", url: "https://getty.edu.example.com/" }] };
+  for (const events of [
+    [citation, answer, end], [progress, answer, end], [progress, fake, answer, end],
+    [progress, citation, delta("Open at 10 on Tuesdays."), end],
+    [progress, citation, delta("It is not closed."), end],
+    [progress, citation, answer, done({ change: proposal })],
+  ]) assert.ok(grade("web_hours", events));
 });

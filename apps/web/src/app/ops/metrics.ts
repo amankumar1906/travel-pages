@@ -15,7 +15,7 @@ export const checks: Record<Check, string> = {
   dates: "Heading count matches trip dates", outline: "Distinct day headings", coverage: "All planned stops have pins",
   connections: "Travel times between stops", order: "Start times in order, no flagged conflicts",
   completion: "All requested days returned", target: "Valid card position", grounding: "New venue has a pin",
-  memory: "Older turns summarized successfully",
+  memory: "Older turns summarized successfully", sources: "Web search returned source links",
   budget: "Within model and tool limits", booking: "Booking only adds or updates, without notes",
 };
 
@@ -27,6 +27,7 @@ export const scenarios: Record<OpsRun["cases"][number]["scenario"], [string, str
   flight: ["Read an overnight flight", "Use the local arrival date and time at Kansai. Leave the booking code out."],
   detour: ["Compare a detour", "Measure the direct route and the detour. Leave the itinerary unchanged."],
   hotel_stay: ["Add a three-night hotel stay", "One proposal covers all three nights and pins the Colaba hotel in Mumbai."],
+  web_hours: ["Check Getty Center hours", "Catch the closure on April 6, 2027 and cite Getty without changing the trip."],
   memory_recall: ["Recall a dietary preference", "Keep the group’s diet in memory and recall it after 30 unrelated exchanges."],
   memory_correction: ["Use a corrected preference", "Propose the newer breakfast time, even when memory holds an earlier one."],
   memory_avoid: ["Respect a rejected stop", "Choose the alternative park without suggesting the one the group ruled out."],

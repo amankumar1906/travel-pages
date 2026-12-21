@@ -70,7 +70,8 @@ function previewFields(call: ModelCall) {
     const { output } = JSON.parse(call.response);
     const question = Array.isArray(input) ? input.findLast(item =>
       item?.role === "user" && typeof item.content === "string")?.content : input?.message;
-    const tool = Array.isArray(output) && output.find(item => item?.type === "function_call")?.name;
+    const tool = Array.isArray(output) && (output.some(item => item?.type === "web_search_call")
+      ? "Web search" : output.find(item => item?.type === "function_call")?.name);
     return { question, tool };
   } catch { return {}; }
 }

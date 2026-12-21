@@ -86,8 +86,13 @@ export function chatInput(doc: Doc, thread: Thread, message: string, key?: strin
   // Only send unsummarized exchanges to our server. It packs whole turns
   // within the token budget before passing them to the model. The local
   // coverage offset stays in the versioned thread, never in global state.
+  // Source titles and links are for readers and can contain untrusted text.
   body.threadContext = {
-    turns: thread.turns.slice(thread.memory?.covered ?? 0),
+    turns: thread.turns.slice(thread.memory?.covered ?? 0).map(turn => {
+      const context = { ...turn };
+      delete context.sources;
+      return context;
+    }),
     ...(thread.memory && { memory: { summary: thread.memory.summary, covered: 0 } }),
   };
   return body;
@@ -97,10 +102,12 @@ export type Reference = Extract<ChatEvent, { type: "reference" }>;
 export const PROPOSAL_FALLBACK = "Here’s the proposed change.";
 
 export async function chatReply(input: ChatInput, signal: AbortSignal, progress: (text: string, stage?: ChatStage) => void) {
+  const web = !input.bookingText && !input.image;
   const response = await fetch("/api/plan", {
     method: "POST", headers: {
       "Content-Type": "application/json", "X-Travelbot-Progress": "1", "X-Travelbot-Agent": "1",
       "X-Travelbot-Journeys": "1", "X-Travelbot-Stays": "1",
+      ...(web && { "X-Travelbot-Web": "1" }),
     },
     body: JSON.stringify(input), signal,
   });
@@ -113,6 +120,7 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
   const incomplete = "The reply was interrupted. Please try again.";
   let buffer = "", answer = "";
   const references: Reference[] = [];
+  let sources: Turn["sources"];
   let memory: MemoryState | undefined;
   let change: Change | null | undefined;
   try {
@@ -139,6 +147,10 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
           if (references.length >= 4) throw new Error(incomplete);
           references.push(event);
         }
+        if (event.type === "sources") {
+          if (!web || sources) throw new Error(incomplete);
+          sources = event.sources;
+        }
         if (event.type === "done") {
           change = event.change;
           if (event.memory) {
@@ -157,5 +169,5 @@ export async function chatReply(input: ChatInput, signal: AbortSignal, progress:
     await reader.cancel().catch(() => {});
   }
   if (change === undefined || (!answer.trim() && !references.length && !change)) throw new Error(incomplete);
-  return { change, references, ...(memory && { memory }), answer: answer.trim().slice(0, 6000) };
+  return { change, references, ...(sources && { sources }), ...(memory && { memory }), answer: answer.trim().slice(0, 6000) };
 }

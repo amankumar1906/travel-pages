@@ -4,11 +4,11 @@ import { z } from "zod";
 // No URLs, payloads, exception messages, user IDs or itinerary IDs.
 const count = z.int().nonnegative();
 const evaluation = z.strictObject({
-  check: z.enum(["dates", "outline", "coverage", "order", "connections", "grounding", "target", "booking", "budget", "completion", "memory"]),
+  check: z.enum(["dates", "outline", "coverage", "order", "connections", "grounding", "target", "booking", "budget", "completion", "memory", "sources"]),
   pass: z.boolean(),
 });
 const span = z.strictObject({
-  kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal", "memory"]),
+  kind: z.enum(["model", "maps", "weather", "route", "place", "repair", "verify", "proposal", "memory", "web"]),
   call: z.int().positive().optional(),
   startMs: count,
   durationMs: count,
@@ -28,6 +28,7 @@ export const opsEventSchema = z.strictObject({
   historyEntries: count.optional(),
   foldedTurns: count.optional(),
   memoryUsed: z.boolean().optional(),
+  webSources: count.max(5).optional(),
   mapsCalls: count,
   tools: count,
   days: count,
@@ -46,7 +47,7 @@ export const opsEventSchema = z.strictObject({
 });
 
 const scenarios = z.enum([
-  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour", "hotel_stay",
+  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour", "hotel_stay", "web_hours",
   "memory_recall", "memory_correction", "memory_avoid", "memory_board",
 ]);
 const scenarioResult = z.strictObject({

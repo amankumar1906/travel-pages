@@ -210,6 +210,32 @@ function optIn() {
   return captureCookie(true, Date.now() + 60_000, true).header.split(";")[0];
 }
 
+it.each([true, false])("records the source check separately from HTTP success, citations = %s", async cited => {
+  const query = "Getty Center visiting hours";
+  const source = { type: "url_citation", url: "https://www.getty.edu/visit/", title: "Untrusted title" };
+  const lookup = { type: "function_call", name: "search_web", status: "completed",
+    call_id: "search-id", arguments: JSON.stringify({ query }) };
+  azure.mockResolvedValueOnce(sse(completed(lookup))).mockResolvedValueOnce(Response.json({
+    status: "completed", output: [
+      { type: "web_search_call", status: "completed", action: { type: "search", query } },
+      { type: "message", content: [{ type: "output_text", text: "External text", annotations: cited ? [source] : [] }] },
+    ],
+  }));
+  if (cited) azure.mockResolvedValueOnce(sse(delta("Here are the hours."), completed()));
+  const response = await post(chat, { cookie: optIn(), "x-travelbot-web": "1" });
+  const body = await response.text();
+  expect(body.includes(source.url)).toBe(cited);
+  await pending[0]();
+  expect(records[0]).toMatchObject({
+    status: 200, outcome: "ok", tools: 1, modelCalls: cited ? 3 : 2, mapsCalls: 0,
+    spans: expect.arrayContaining([expect.objectContaining({ kind: "web", ok: cited })]),
+    evaluations: expect.arrayContaining([{ check: "sources", pass: cited }, { check: "budget", pass: true }]),
+  });
+  expect(records[0].webSources).toBe(Number(cited));
+  expect(samples[0].calls[1].response).toContain("web_search_call");
+  expect(JSON.stringify([samples, records])).not.toMatch(/getty|untrusted title|external text|search-id/i);
+});
+
 it("pairs each tool request and final answer to its own indexed model span, never to the snapshot", async () => {
   const route = { type: "function_call", name: "calculate_route", call_id: "opaque-call", status: "completed",
     arguments: JSON.stringify({ fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "drive" }) };

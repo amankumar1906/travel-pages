@@ -127,6 +127,49 @@ describe("per-trip review", () => {
     expect(reply).toEqual({ answer: "That means doubling back.", references: [], change: null });
   });
 
+  it("saves web sources on the matching reply but strips them from follow-ups", async () => {
+    const sources = [{ title: "Getty Center hours", url: "https://www.getty.edu/visit/center/plan/hours.html" }];
+    const question = "Is the Getty open on Mondays?";
+    const answer = "The Getty Center is closed on Mondays.";
+    const progress = vi.fn();
+    const request = respond(
+      { type: "progress", stage: "web" },
+      { type: "sources", sources },
+      { type: "delta", text: answer },
+      { type: "done", change: null },
+    );
+    const reply = await chatReply({ ...input, message: question }, new AbortController().signal, progress);
+    expect(request).toHaveBeenCalledWith("/api/plan", expect.objectContaining({
+      headers: expect.objectContaining({ "X-Travelbot-Web": "1" }),
+    }));
+    expect(progress.mock.calls[0]).toEqual(["", "web"]);
+    expect(reply).toEqual({ answer, sources, references: [], change: null });
+    const turn = { question, answer, sources: reply.sources };
+    const thread = boundedThread({ ...emptyThread(), turns: [turn], pending: { ...turn, change } });
+    expect(thread.turns[0].sources).toEqual(sources);
+    expect(thread.pending?.sources).toEqual(sources);
+    const next = chatInput(doc, thread, "How about Tuesday?");
+    expect(next.threadContext?.turns).toEqual([{ question, answer }]);
+    expect(JSON.stringify(next)).not.toMatch(/"sources"|www.getty.edu|Getty Center hours/);
+    expect(thread.turns[0].sources).toEqual(sources);
+  });
+
+  it("rejects unsafe, repeated or attachment source events before offering a change", async () => {
+    const sources = [{ title: "Official hours", url: "https://www.getty.edu/" }];
+    const event = { type: "sources", sources };
+    const done = { type: "done", change };
+    const signal = new AbortController().signal;
+    respond({ type: "sources", sources: [{ title: "Bad", url: "javascript:alert(1)" }] }, done);
+    await expect(chatReply(input, signal, vi.fn())).rejects.toThrow("interrupted");
+    respond(event, event, done);
+    await expect(chatReply(input, signal, vi.fn())).rejects.toThrow("interrupted");
+    const request = respond(event, done);
+    await expect(chatReply({ ...input, bookingText: "Private" }, signal, vi.fn())).rejects.toThrow("interrupted");
+    expect(request).toHaveBeenCalledWith("/api/plan", expect.objectContaining({
+      headers: expect.not.objectContaining({ "X-Travelbot-Web": "1" }),
+    }));
+  });
+
   it("requests the agent and progress, keeping four ordered checks out of the saved proposal", async () => {
     const references = ["place", "route", "weather", "route"].map((source, i) =>
       ({ type: "reference", source, text: "Map detail " + i }));

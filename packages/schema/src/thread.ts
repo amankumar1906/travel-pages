@@ -44,11 +44,34 @@ const suggestionSchema = z.strictObject({
   name: z.string().max(LIMITS.name), address: z.string().max(LIMITS.address),
 });
 
+// Sources are shared by everyone with the itinerary link. Only render normal
+// public HTTPS links, never userinfo, IP hosts, local addresses or signed URLs.
+const credential = /(?:token|apikey|password|secret|credential|signature|sessionid|^key|^auth|^session|^sig|^code|^pnr)$/i;
+function publicLink(value: string) {
+  if (!/^https:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if (url.username || url.password || url.port || !z.regexes.domain.test(url.hostname) ||
+      /\.(localhost|local|localdomain|lan|home|internal|arpa|onion)$/.test(url.hostname)) return false;
+  for (const params of [url.searchParams, new URLSearchParams(url.hash.slice(1))]) {
+    for (const key of params.keys()) if (credential.test(key.replace(/[-_.]/g, ""))) return false;
+  }
+  return true;
+}
+
+export const webSourceSchema = z.strictObject({
+  title: z.string().trim().min(1).max(240),
+  url: z.string().max(2048).refine(publicLink),
+});
+export const webSourcesSchema = z.array(webSourceSchema).min(1).max(5);
+export type WebSource = z.infer<typeof webSourceSchema>;
+
 const exchange = z.strictObject({
   question: z.string().max(1600),
   answer: z.string().max(6000),
   focus: z.string().max(240).optional(),
   booking: z.boolean().optional(),
+  sources: webSourcesSchema.optional(),
 });
 
 // Memory travels with the versioned conversation. covered is the number of
@@ -62,10 +85,13 @@ export const memoryStateSchema = z.strictObject({
   summary: tripMemorySchema, covered: z.int().min(0).max(40),
 });
 export type MemoryState = z.infer<typeof memoryStateSchema>;
-const turns = z.array(exchange.extend({
+const turn = exchange.extend({
   outcome: z.enum(["applied", "undone"]).optional(),
-})).max(40);
-export const threadContextSchema = z.strictObject({ turns, memory: memoryStateSchema.optional() })
+});
+export const threadContextSchema = z.strictObject({
+  turns: z.array(turn.omit({ sources: true })).max(40),
+  memory: memoryStateSchema.optional(),
+})
   .refine(t => (t.memory?.covered ?? 0) <= t.turns.length);
 export type ThreadContext = z.infer<typeof threadContextSchema>;
 
@@ -77,7 +103,7 @@ export const threadSchema = z.strictObject({
   reviewed: z.boolean(),
   suggestions: z.array(suggestionSchema).max(4),
   dismissed: z.array(z.string().max(80)).max(256),
-  turns,
+  turns: z.array(turn).max(40),
   memory: memoryStateSchema.optional(),
   pending: exchange.extend({ change: changeSchema }).nullable(),
 }).refine(t => (t.memory?.covered ?? 0) <= t.turns.length);
