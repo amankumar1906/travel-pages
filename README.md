@@ -32,7 +32,7 @@ The map shifts from daylight to evening on the way to a stay, shows a crescent o
 
 - Solid blue follows a walking or driving path. When a mode is missing the player suggests walking for short distances or driving for longer ones. It leaves the saved mode alone. Paths can start or end at a nearby street entrance.
 - Dots indicate an illustrative connection, including flights, trains, transit and legs with no verified route. Missing locations keep their place in the stop sequence without a pin. If WebGL or map data is unavailable you can still step through the stops.
-- The web server handles Azure Maps geocoding, route geometry, map tiles and attribution using `AZURE_MAPS_KEY`. In central Kyoto a local pedestrian graph fills gaps in Azure coverage. It uses A* to find a short path along mapped streets and trails. [Data, license and limitations](apps/web/public/data/kyoto.txt) · [Rebuild the graph](tools/build-kyoto.py). This preview cannot verify opening hours, restrictions or closures.
+- Fastify handles Azure Maps geocoding, route geometry, map tiles and attribution using `AZURE_MAPS_KEY`. In central Kyoto a local pedestrian graph fills gaps in Azure coverage. It uses A* to find a short path along mapped streets and trails. [Data, license and limitations](packages/kyoto/kyoto.txt) · [Rebuild the graph](tools/build-kyoto.py). This preview cannot verify opening hours, restrictions or closures.
 - An elapsed-time timeline drives the camera and draws the route on a canvas using the current map projection. The marker follows cumulative distance so extra points on a bend do not change its speed. Pausing, changing days and restarting the tour reuse the same in-memory path. No timer fetches itinerary data.
 
 ## Plan with Travelbot
@@ -69,7 +69,7 @@ Each saved itinerary has one shared Travelbot thread. New replies and decisions 
 
 Open a saved link in two browser windows. Click the green online count beside **Trip checks** to open **Trip chat**, change your display name and message the group. The count includes your own connected session. Your browser remembers your name in local storage. Each saved message records the name you used when sending it. Move a pointer over a stop, open its editor and change the time. The other window sees your cursor and an editing outline. Title typing appears immediately. Changes inside a stop dialog stay private until **Save changes**. Guest names are self-chosen and unverified. Anyone with the URL can edit and read both conversations.
 
-1. The browser opens a same-origin WebSocket at `/live/:id` through Next.js. The private Fastify service checks the origin and trip, subscribes before reading the snapshot and sends the current revision and chat history. Each API instance shares one dedicated PostgreSQL `LISTEN` connection across rooms.
+1. The browser opens a same-origin WebSocket at `/live/:id` directly to Fastify. The server checks the origin and trip, subscribes before reading the snapshot and sends the current revision and chat history. Each API instance shares one dedicated PostgreSQL `LISTEN` connection across rooms.
 2. A save compares its starting revision with the current row. After the transaction commits, a PostgreSQL trigger publishes the trip ID and revision. Every API instance forwards the event only to that trip's sockets. The live subscription fetches a fresh snapshot only when behind. A reconnect retries a missed refresh even when the server revision is unchanged. Position markers from an older revision are hidden to avoid identifying the wrong stop after a move. An open edit, drag or unsaved change defers the refresh.
 3. If Alice moves lunch while Ben adds a museum, a stale write returns HTTP 409. The browser compares the starting trip, local edits and latest saved trip. It merges independent changes and retries against the new version. If both change lunch to different times, it asks which value to keep. Imported stops have no permanent IDs, so duplicate names or competing moves can also require a choice. A stale Travelbot proposal cannot auto-merge.
 4. Presence is transient. Switching tabs clears the cursor but keeps the editing badge while a stop dialog is open. Closing the dialog or disconnecting clears the badge. Pointer positions are fractions of a card or board, so they work across screen sizes. The browser and API combine rapid pointer movements before broadcasting via PostgreSQL notifications. Group chat uses its own table. Under a per-trip row lock, one transaction inserts a message, keeps the latest 50 and publishes the message. Group messages never enter Travelbot context or change the trip revision. The composer clears a message only when its saved echo returns. If confirmation is lost, the draft stays available. Check the chat before retrying because delivery may already have succeeded.
@@ -81,10 +81,10 @@ The current design targets small groups. Each API instance caps sockets at 256 o
 
 Open `/ops` directly and sign in with the viewer key. The trip and landing page have no link to it. The dashboard takes a snapshot on open, on a time-window change and when you press **Refresh**. The access cookie lasts eight hours and only applies to the operations API. Sign out after screen sharing.
 
-Set `OPS_TOKEN` to the same random service secret on the API and web containers, and set a **different** `OPS_VIEW_KEY` only on the web container. Use secrets of at least 24 characters, for example the output of `openssl rand -hex 24`. Keep both outside the repo and the keys out of URLs. Azure Container Apps can supply both through secret references. Without a service token the planner skips tracing. Without a viewer key the dashboard stays locked.
+Set `OPS_TOKEN` on Fastify and the evaluation CLI. Configure a separate `OPS_VIEW_KEY` on Fastify for dashboard access. Use secrets of at least 24 characters, for example the output of `openssl rand -hex 24`. Keep both outside the repo and the keys out of URLs. Azure Container Apps can supply both through secret references. Without a service token the planner skips tracing. Without a viewer key the dashboard stays locked.
 
 - **Overview** counts validated planner, playback and search requests, including unsuccessful responses. The 95th percentile uses the nearest rank among completed requests. Pin coverage and measured routes use returned draft days. A draft request can produce one to three days.
-- **Request log** expands a trace by its random ID, also returned in `x-trace-id`. Times include reading the provider response. Overlapping steps share elapsed time. Each trace includes at most 64 steps, plus totals. A stream ending with an error still counts as a failure if HTTP returned 200. Rejected requests above the local rate limit are sampled up to 12 per web replica per minute. Invalid input rejected before tracking and traffic outside these endpoints are excluded.
+- **Request log** expands a trace by its random ID, also returned in `x-trace-id`. Times include reading the provider response. Overlapping steps share elapsed time. Each trace includes at most 64 steps, plus totals. A stream ending with an error still counts as a failure if HTTP returned 200. Rejected requests above the local rate limit are sampled up to 12 per Fastify replica per minute. Invalid input rejected before tracking and traffic outside these endpoints are excluded.
 - **Evaluations** shows checks on actual responses separately from eleven operator-run scenarios. The hotel case verifies three nights in one proposal and the correct Mumbai branch. Four test trip memory. They check recall after 30 exchanges, a corrected breakfast time, a rejected park and the current schedule overriding an old meeting time. Standard traces show counts for recent history, estimated tokens, turns summarized and whether the model received any saved facts.
 
 ### Inspect a model call
@@ -97,7 +97,7 @@ Capture is off by default. A separate signed, HttpOnly cookie enables it for thi
 
 New operator-run evaluation cases also save excerpts for 24 hours, apart from bookings. Details are stored separately in `ops_details` and retrieved on demand with a viewer session. Expired details are inaccessible and the next telemetry write removes them. Older rows have no captured text. A malformed or missing journey can fail a check on a completed request. The checks cover specific properties and cannot tell whether a traveler enjoyed the plan.
 
-To evaluate a release, run the following from the matching checkout with the service token supplied through the environment. Use only the trusted Travel Pages deployment as the target. This makes eleven billable planner requests using fictional data. Each request can call both Azure OpenAI and Maps. Authenticated synthetic requests have a separate 12-per-minute allowance per web replica and share the 120-per-hour ceiling. They bypass customer telemetry and never create or edit a trip.
+To evaluate a release, run the following from the matching checkout with the service token supplied through the environment. Use only the trusted Travel Pages deployment as the target. This makes eleven billable planner requests using fictional data. Each request can call both Azure OpenAI and Maps. Authenticated synthetic requests have a separate 12-per-minute allowance per Fastify replica and share the 120-per-hour ceiling. They bypass customer telemetry and never create or edit a trip.
 
 ```sh
 node --test tools/eval-travelbot.test.mjs
@@ -106,24 +106,23 @@ node tools/eval-travelbot.mjs https://YOUR-TRAVEL-PAGES-HOST
 
 The runner records the commit, case names, verdicts, elapsed times and available trace IDs. A mismatch or unavailable result exits nonzero after the summary uploads. Inspect failures before retrying. **Evaluations** compares the selected run to the previous run. You can pass an explicit deployed Git short SHA after the host if your checkout differs.
 
-The web server sends a strictly validated event to the private API after each response finishes. Losing a telemetry write leaves the trip usable. The snapshot table `ops_samples` excludes prompts, answers, filenames, attachments, place names, pins, user IDs and trip IDs. PostgreSQL returns the latest 500 events within the selected window and up to 12 evaluation runs. Snapshot records age out after 14 days and are deleted on the next write.
+After a response finishes, Fastify writes a validated event directly to PostgreSQL. Losing a telemetry write leaves the trip usable. The snapshot table `ops_samples` excludes prompts, answers, filenames, attachments, place names, pins, user IDs and trip IDs. PostgreSQL returns the latest 500 events within the selected window and up to 12 evaluation runs. Snapshot records age out after 14 days and are deleted on the next write.
 
 ## Architecture
 
-```
-browser ──▶ web app (Next.js)  ──▶  API service (Fastify)  ──▶  PostgreSQL 16
-            apps/web, :3000         apps/api, :4000             one row containing
-            HTTP + WebSocket proxy  validation + live events    plan and thread
-                                                                plus chat rows
-                     └──────── packages/schema ────────┘
-                       one zod schema, used by both
-```
+One Fastify process serves the browser, API and WebSocket connections on port 3000. A trip link loads the React application. The browser requests the saved document at `/api/trips/:id` and joins `/live/:id` on the same host. Only Fastify talks to PostgreSQL, Azure OpenAI and Azure Maps.
 
-| Part | What it does |
+| Directory | Responsibilities |
 | --- | --- |
-| [apps/web](apps/web) | Next.js App Router frontend. Plans via a server-side Azure integration on explicit request. Forwards `/api/trips` to the API service, so the browser talks to one origin and the API can stay private. |
-| [apps/api](apps/api) | HTTP and WebSocket service. Validates every document, stores it in PostgreSQL, runs its own SQL migrations and exposes health checks. |
-| [packages/schema](packages/schema) | The trip type and the single schema that validates it, in the browser and on the server. |
+| [apps/api/src](apps/api/src) | Start in [server.ts](apps/api/src/server.ts). [app.ts](apps/api/src/app.ts) handles trips and health checks, [live.ts](apps/api/src/live.ts) handles collaboration, and [site.ts](apps/api/src/site.ts) serves the built UI. |
+| [apps/api/src/routes](apps/api/src/routes) | HTTP handlers for planning, location search, playback and map tiles. |
+| [apps/api/src/planning](apps/api/src/planning) | Travelbot, trip memory, generation, verification, repairs and reviews. |
+| [apps/api/src/maps](apps/api/src/maps) | Geocoding, forecasts, walking and driving times, route geometry and map verification. |
+| [apps/api/src/ops](apps/api/src/ops) | Dashboard authorization, traces, evaluation checks and storage. |
+| [apps/web/src](apps/web/src) | React screens, styles, browser interactions and HTTP clients. Vite builds static files into `apps/web/dist`. |
+| [packages/schema](packages/schema) | Shared Zod validation for saved trips, planning, conversations and telemetry. |
+| [packages/shared](packages/shared) | Browser-safe request and response types, editing rules and change previews. |
+| [packages/kyoto](packages/kyoto) | Walking network, place index and attribution for the example trip. |
 
 ## Setup
 
@@ -145,32 +144,33 @@ cp apps/api/.env.example apps/api/.env
 npm run dev
 ```
 
-Then open http://localhost:3000. `npm run dev` starts the API on port 4000 and the web app on port 3000. The API applies its migrations when it starts.
+Open http://localhost:3000. Fastify applies migrations at startup and restarts when backend files change. Vite watches the React code and rebuilds the assets on disk. Refresh the browser to pick up frontend changes.
 
 Without Docker, point `DATABASE_URL` in `apps/api/.env` at any PostgreSQL 16 database.
 
 ## Run in containers
 
-The database, the API and the web app each have an image. This builds and starts all three, with only the web app published, at http://localhost:3000:
+Run PostgreSQL and the Fastify image locally at http://localhost:3000.
 
 ```bash
 docker compose --profile app up --build
 ```
 
-[infra/azure](infra/azure/README.md) has a script that puts the same three parts on Azure: PostgreSQL Flexible Server, and the two apps on Container Apps.
+The [Azure deployment](infra/azure/README.md) uses PostgreSQL Flexible Server and one Container App.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the API service and the web app together |
+| `npm run dev` | Run Fastify and watch for browser asset changes |
 | `npm run db:up` / `npm run db:down` | Start or stop the local PostgreSQL container |
 | `npm run db:migrate` | Apply pending SQL migrations without starting the API |
-| `npm run build` | Create a production build of the web app |
+| `npm run build` | Build static browser assets |
+| `npm start` | Serve the built site, API and WebSockets with Fastify |
 | `npm run lint` | Run ESLint on the web app |
 | `npm run typecheck` | Type-check every package and the browser tests |
 | `npm test` | Run all three test suites below |
-| `npm run test:unit` | Unit tests for the schema, dates, editor model and autosave |
+| `npm run test:unit` | Unit tests for shared logic, browser code and Fastify services |
 | `npm run test:api` | API tests against a real PostgreSQL database |
 | `npm run test:e2e` | Browser tests against the real API and database, at a desktop and a phone size |
 
@@ -192,7 +192,7 @@ What the suites cover:
 
 | Suite | Where | What it proves |
 | --- | --- | --- |
-| Unit | `packages/schema/src`, `apps/web/src/lib` | The schema accepts the handoff example and points to each faulty field. Date handling, editor actions, autosave, three-way merging and interrupted or invalid AI output are tested in isolation. |
+| Unit | `packages/`, `apps/web/src`, `apps/api/src` | The schema accepts the handoff example and points to each faulty field. Date handling, editor actions, autosave, three-way merging and interrupted or invalid AI output are tested in isolation. |
 | API | `apps/api/test` | Create, load and replace against PostgreSQL. Concurrent approvals allow only one writer to save the plan and thread. Invalid input is rejected with field paths and stores nothing. Migrations apply once, even when started concurrently. A stopped database gives `503`. [live.test.ts](apps/api/test/live.test.ts) starts two API instances against one database and checks room isolation, presence, saved chat and version delivery. |
 | Browser | `e2e` | Desktop and phone layouts. [draft.spec.ts](e2e/draft.spec.ts) covers confirmation, watching a shared generation, pause and recovery. [live.spec.ts](e2e/live.spec.ts) covers two visitors editing, conflicting saves, chat and reconnects. [handoff.spec.ts](e2e/handoff.spec.ts) imports the example, moves lunch to 13:30, reopens the URL in a fresh browser, creates a second trip by hand, checks the two stay separate, and rejects invalid JSON. [chat.spec.ts](e2e/chat.spec.ts) checks shared previews, discard, approval, undo and stale writes across browsers. [restart.spec.ts](e2e/restart.spec.ts) kills the API mid-session, shows the save failure, then restarts both servers and finds every edit still there. |
 
@@ -202,10 +202,9 @@ What the suites cover:
 | --- | --- | --- | --- |
 | `DATABASE_URL` | API | none, required | PostgreSQL connection string |
 | `DATABASE_SSL` | API | `disable` | Set to `require` for managed databases such as Azure Database for PostgreSQL |
-| `HOST`, `PORT` | API | `127.0.0.1`, `4000` | Where the API listens |
+| `HOST`, `PORT` | API | `127.0.0.1`, `3000` | Where Fastify listens |
 | `MIGRATE_ON_START` | API | `true` | Apply pending migrations before listening |
 | `LOG_LEVEL` | API | `info` | Log verbosity |
-| `API_URL` | Web | `http://127.0.0.1:4000` | Where the web app forwards `/api/trips`. Read at run time. |
 
 ## API
 
@@ -218,7 +217,7 @@ What the suites cover:
 | `DELETE /api/trips/:id` | Send `X-Trip-Version` with no body. Deletes the matching version and its chats, then closes live sessions with code `4404`. Returns `204`, `409` for a stale version, or `404` if already gone. |
 | `POST /api/trips/:id/review` | Saves `{ expected, thread }` without changing the itinerary. |
 | `PUT /api/trips/:id/review` | Saves `{ expected, thread, trip }` in a single database update on a planning checkpoint, approval or undo. |
-| `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. API service only. |
+| `GET /healthz`, `GET /readyz` | Liveness, and readiness including a database check. |
 
 Use the last saved `updatedAt` as `expected`. If someone else has saved in the meantime, a versioned write returns `409` and changes nothing. Read the latest trip before retrying. The web app keeps up to 40 recent exchanges and drops the oldest to fit a 158 kB budget. The API enforces a 160 kB thread limit.
 
@@ -257,9 +256,9 @@ Travelbot streams progress and replies as newline-delimited JSON. The regular ch
 
 **Calculate route** asks Azure Maps for a walking or driving preview. Travelbot can check a forecast, locate a new place and compare a direct trip with a detour through a saved or proposed stop. Both routes use the same endpoints and travel mode and exclude time spent visiting. Raw tool responses and progress labels stay transient. The shared conversation keeps the answer or proposal. A verified pin can accompany an addition or replacement. The editor applies it only on approval. Generated days can save route summaries alongside their stops.
 
-During a review, Azure Maps checks a representative location per eligible day, up to five days. Forecasts use the destination’s local calendar date and appear separately from AI suggestions. Unresolved addresses, missing forecasts and unavailable services leave editing, imports and exports usable.
+Trip checks and Travelbot choose the [Azure Maps forecast window](https://learn.microsoft.com/en-us/rest/api/maps/weather/get-daily-forecast) that covers the requested dates, up to 45 days. The server prefers a pinned stop per day, reuses lookups for the same location and matches each result by its local date. The app shows available days even if others are outside the forecast window. It distinguishes dates outside coverage from missing locations and service failures.
 
-Set these server-only environment variables on the web process. The trip API and database need no new configuration.
+Configure these server-only variables on Fastify. For local development use `apps/api/.env`.
 
 | Variable | Value |
 | --- | --- |
@@ -268,4 +267,4 @@ Set these server-only environment variables on the web process. The trip API and
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI key, supplied as a Container Apps secret reference |
 | `AZURE_MAPS_KEY` | Azure Maps key, supplied as a Container Apps secret reference |
 
-The web endpoint `POST /api/plan` accepts only validated brief, draft, review, chat or estimate requests up to 28,000 bytes. A chat request may also include one attachment of up to 12,000 booking text characters or 1,000,000 characters for an inline JPEG data URL. Reviews and chat handle up to 100 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.
+The endpoint `POST /api/plan` accepts only validated brief, draft, review, chat or estimate requests up to 28,000 bytes. A chat request may also include one attachment of up to 12,000 booking text characters or 1,000,000 characters for an inline JPEG data URL. Reviews and chat handle up to 100 stops and 31 days. Each process limits planner calls to 8 per client per minute, 24 overall per minute and 120 per hour. Counts reset on restart. Replicas do not share these counters. Configure a shared gateway quota for a larger public launch. The automated browser tests mock planner requests. They need no Azure credentials.

@@ -1,5 +1,5 @@
 import { LIMITS, sameOvernight, samePin, type Activity, type Travel, type Trip } from "@itinerary/schema";
-import { sameTravelEndpoint } from "./editor";
+import { sameTravelEndpoint } from "@itinerary/shared/editor";
 
 function sameTravel(a?: Travel, b?: Travel) {
   return a?.mode === b?.mode && a?.minutes === b?.minutes && a?.km === b?.km && a?.source === b?.source;

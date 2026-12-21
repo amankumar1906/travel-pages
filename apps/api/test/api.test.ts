@@ -304,6 +304,8 @@ describe("DELETE /api/trips/:id", () => {
     expect(body.statusCode).toBe(400);
     const crossOrigin = await app.inject({ method: "DELETE", url, headers: { ...headers, origin: "https://other.example" } });
     expect(crossOrigin.statusCode).toBe(403);
+    const crossSite = await app.inject({ method: "DELETE", url, headers: { ...headers, "sec-fetch-site": "cross-site" } });
+    expect(crossSite.statusCode).toBe(403);
     expect((await app.inject({ method: "GET", url })).json()).toEqual(stored);
   });
 

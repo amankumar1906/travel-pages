@@ -1,5 +1,5 @@
 import { Clock3, MapPin, Moon, StickyNote, Sun, Sunrise, Sunset } from "lucide-react";
-import type { Stop } from "@/lib/editor";
+import type { Stop } from "@itinerary/shared/editor";
 import styles from "./editor.module.css";
 
 const normalize = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

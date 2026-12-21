@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StoredTrip, Thread, Trip } from "@itinerary/schema";
 import { withoutProposals } from "@/lib/conversation";

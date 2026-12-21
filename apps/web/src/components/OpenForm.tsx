@@ -1,10 +1,7 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { parseTripJson, TRIP_FORMAT, type TripIssue } from "@itinerary/schema";
 import { ApiError, createTrip } from "@/lib/api";
-import { useHydrated } from "@/lib/useHydrated";
 import styles from "./forms.module.css";
 
 const PLACEHOLDER = `{"title":"Lisbon","days":[{"date":"2027-05-15","activities":[{"name":"Lunch","time":"13:00"}]}]}`;
@@ -35,20 +32,18 @@ async function copyText(text: string): Promise<boolean> {
   field.style.opacity = "0";
   document.body.append(field);
   field.select();
-  let copied = false;
   try {
-    copied = document.execCommand("copy");
+    return document.execCommand("copy");
   } catch {
-    copied = false;
+    return false;
+  } finally {
+    field.remove();
   }
-  field.remove();
-  return copied;
 }
 
 export function OpenForm({ onCreated }: { onCreated: () => void }) {
   const uid = useId();
-  const hydrated = useHydrated();
-  const router = useRouter();
+  const navigate = useNavigate();
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
   const [pending, setPending] = useState(false);
@@ -102,7 +97,7 @@ export function OpenForm({ onCreated }: { onCreated: () => void }) {
       // This page stays mounted while hidden, so leave a clean form behind.
       setText("");
       onCreated();
-      router.push(`/i/${stored.id}`);
+      navigate(`/i/${stored.id}`);
     } catch (caught) {
       // The server runs the same schema, so its findings read the same way.
       if (caught instanceof ApiError && caught.issues.length) reject(caught.issues);
@@ -131,7 +126,6 @@ export function OpenForm({ onCreated }: { onCreated: () => void }) {
             <button
               type="button"
               className="btn btn-quiet btn-small"
-              disabled={!hydrated}
               onClick={handleCopy}
             >
               {copyState === "copied" ? "Copied" : "Copy prompt"}
@@ -203,7 +197,7 @@ export function OpenForm({ onCreated }: { onCreated: () => void }) {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!hydrated || pending}
+            disabled={pending}
           >
             {pending ? "Opening…" : "Open itinerary"}
           </button>

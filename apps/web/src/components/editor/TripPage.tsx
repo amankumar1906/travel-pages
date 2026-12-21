@@ -1,6 +1,4 @@
-"use client";
-
-import Link from "next/link";
+import { Link } from "react-router";
 import { Link2, Check } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { StoredTrip } from "@itinerary/schema";
@@ -136,7 +134,7 @@ function SavedEditor({ stored, onMissing }: { stored: StoredTrip; onMissing: () 
 }
 
 /** Loads the trip at `/i/[id]`, then hands it to the editor with autosave. */
-export function TripPage({ id }: { id: string }) {
+export default function TripPage({ id }: { id: string }) {
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const onMissing = useCallback(() => setLoad({ status: "deleted" }), []);
@@ -174,7 +172,7 @@ export function TripPage({ id }: { id: string }) {
         <h1 className={styles.messageTitle}>{deleted ? "Itinerary deleted" : "No itinerary at this link"}</h1>
         <p className={styles.messageText}>
           {deleted ? "This trip and its chats were removed for everyone. You can " : "Check the link for a typo, or "}
-          <Link href="/">create or open an itinerary</Link>.
+          <Link to="/">create or open an itinerary</Link>.
         </p>
       </EditorFrame>
     );

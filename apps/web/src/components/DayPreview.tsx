@@ -1,11 +1,8 @@
-"use client";
-
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import Link from "next/link";
-import Image from "next/image";
+import { Link } from "react-router";
 import { formatDay } from "@itinerary/schema";
-import { kyoto } from "@/lib/kyoto";
+import { kyoto } from "@itinerary/shared/kyoto";
 import temple from "@/assets/kiyomizu.webp";
 import river from "@/assets/river.webp";
 import street from "@/assets/street.webp";
@@ -20,7 +17,7 @@ export function DayPreview() {
   return (
     <div className={styles.page}>
       <div className={styles.cover}>
-        <Image key={selected} src={covers[selected]} alt="" fill sizes="(max-width: 800px) 92vw, 480px"/>
+        <img key={selected} className="fill-image" src={covers[selected]} alt="" loading="lazy" />
         <h3>Kyoto, Japan</h3>
       </div>
       <div className={styles.days} role="group" aria-label="Preview a day">
@@ -37,7 +34,7 @@ export function DayPreview() {
           ))}
         </div>
       </div>
-      <Link href={"/example#day-" + (selected + 1)}>
+      <Link to={"/example#day-" + (selected + 1)}>
         View {formatDay(day.date)} in the itinerary <ArrowUpRight size={17}/>
       </Link>
     </div>

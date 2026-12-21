@@ -1,6 +1,6 @@
 import { countDays, type Thread } from "@itinerary/schema";
-import type { Doc, Stop } from "./editor";
-import { km, pinPoint } from "./play-trip";
+import type { Doc, Stop } from "@itinerary/shared/editor";
+import { km, pinPoint } from "@itinerary/shared/play-trip";
 
 export type Connection = { id: string; day: number; text: string } & (
   | { kind: "overnight" }

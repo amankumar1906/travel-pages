@@ -1,9 +1,9 @@
 # dependencies
 node_modules/
 
-# next.js
+# build output
+dist/
 .next/
-out/
 next-env.d.ts
 
 # typescript
@@ -35,6 +35,3 @@ coverage/
 .DS_Store
 npm-debug.log*
 .vercel
-
-# Public ODbL extracts for Play trip
-!apps/web/public/data/

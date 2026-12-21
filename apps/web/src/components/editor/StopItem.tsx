@@ -1,9 +1,7 @@
-"use client";
-
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, Clock3, Ellipsis, GripVertical, Info, MessageCircle, Utensils } from "lucide-react";
-import type { Stop, StopFields } from "@/lib/editor";
+import type { Stop, StopFields } from "@itinerary/shared/editor";
 import { StopDialog } from "./StopDialog";
 import { StopSummary } from "./StopSummary";
 import styles from "./editor.module.css";

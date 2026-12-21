@@ -1,16 +1,14 @@
-"use client";
-
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { Copy } from "lucide-react";
 import type { Thread } from "@itinerary/schema";
 import { createTrip, saveReview } from "@/lib/api";
-import { kyoto } from "@/lib/kyoto";
+import { kyoto } from "@itinerary/shared/kyoto";
 import { TripEditor } from "@/components/editor/TripEditor";
 import styles from "@/components/editor/editor.module.css";
 
-export function KyotoExample() {
-  const router = useRouter();
+export default function KyotoExample() {
+  const navigate = useNavigate();
   const [thread, setThread] = useState<Thread>();
   const [trip, setTrip] = useState(kyoto);
   const [busy, startTransition] = useTransition();
@@ -24,7 +22,7 @@ export function KyotoExample() {
         if (thread && (thread.reviewed || thread.pending || thread.turns.length || thread.dismissed.length)) {
           await saveReview(saved.id, saved.updatedAt, thread);
         }
-        router.push("/i/" + saved.id);
+        navigate("/i/" + saved.id);
       } catch {
         setError(true);
       }

@@ -57,7 +57,7 @@ type BriefRequest = { message: string; turns: { question: string; answer: string
 type ChatRequest = { message: string; history: { role: string; text: string }[] };
 
 // Only the model endpoint is intercepted. Creation, each checkpoint, reload and
-// the follow-up conversation all use the real web proxy, API and database.
+// the follow-up conversation all use the real Fastify server and database.
 async function start(page: Page, respond: (route: Route, from: number) => Promise<void>, {
   clarify = false, brief = plan, beforeBuild,
 }: { clarify?: boolean; brief?: typeof plan; beforeBuild?: (dialog: Locator) => Promise<void> } = {}) {

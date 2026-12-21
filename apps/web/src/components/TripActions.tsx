@@ -1,9 +1,6 @@
-"use client";
-
 import { ArrowLeft, ArrowRight, FolderOpen, NotebookPen, Plus, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useHydrated } from "@/lib/useHydrated";
 import { CreateForm } from "./CreateForm";
 import { OpenForm } from "./OpenForm";
 import { PlanTrip } from "./PlanTrip";
@@ -33,7 +30,6 @@ function CreationChoices({ select }: { select: (screen: Screen) => void }) {
 }
 
 function Launcher({ create }: { create: boolean }) {
-  const hydrated = useHydrated();
   const dialog = useRef<HTMLDialogElement>(null);
   const [screen, setScreen] = useState<Screen>("choose");
   const [building, setBuilding] = useState(false);
@@ -59,7 +55,6 @@ function Launcher({ create }: { create: boolean }) {
         type="button"
         aria-haspopup="dialog"
         className={create ? "btn btn-primary" : "btn btn-quiet"}
-        disabled={!hydrated}
         onClick={() => {
           dialog.current?.showModal();
           dialog.current?.querySelector<HTMLElement>('[data-choice="plan"], textarea[name="json"]')?.focus();
@@ -68,7 +63,7 @@ function Launcher({ create }: { create: boolean }) {
         {create ? <Plus size={19} /> : <FolderOpen size={19} />}
         {label}
       </button>
-      {hydrated && createPortal(
+      {createPortal(
         <dialog
           className={styles.dialog}
           data-screen={create ? screen : undefined}

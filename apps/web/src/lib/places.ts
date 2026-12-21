@@ -1,7 +1,8 @@
 import { pinSchema, type Pin } from "@itinerary/schema";
 import { z } from "zod";
 
-export const MAX_PIN_LOOKUPS = 12;
+import { MAX_PIN_LOOKUPS } from "@itinerary/shared/places";
+export * from "@itinerary/shared/places";
 
 export async function findMissingPins(places: { name: string; address?: string }[], signal: AbortSignal): Promise<(Pin | null)[]> {
   if (!places.length) return [];
@@ -16,16 +17,3 @@ export async function findMissingPins(places: { name: string; address?: string }
   if (!result || !result.success) throw new Error("Couldn’t check those places. Try again or pin them manually.");
   return result.data.pins;
 }
-
-export type PlacePoint = { lat: number; lon: number };
-
-export interface PlaceResult extends PlacePoint {
-  name: string;
-  address: string;
-}
-
-export type PlaceResults = {
-  results: PlaceResult[];
-  /** A viewport hint only. A neighbourhood or city centre is never a confirmed pin. */
-  center?: PlacePoint;
-};

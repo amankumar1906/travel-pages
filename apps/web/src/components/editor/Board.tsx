@@ -1,12 +1,10 @@
-"use client";
-
 import {
   createContext, useCallback, useEffect, useRef, useState,
   type KeyboardEvent, type PointerEvent, type ReactNode,
 } from "react";
 import { LIMITS } from "@itinerary/schema";
 import { Columns3, Minus, Plus, Scan, ZoomIn } from "lucide-react";
-import type { DayDoc, Stop } from "@/lib/editor";
+import type { DayDoc, Stop } from "@itinerary/shared/editor";
 import { DayNav, useDayNavigation } from "./DayNav";
 import { ZoomHint } from "./ZoomHint";
 import { StopSummary } from "./StopSummary";

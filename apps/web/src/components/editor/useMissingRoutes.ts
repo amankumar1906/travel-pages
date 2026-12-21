@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { travelSchema, type Travel } from "@itinerary/schema";
-import type { Doc, Stop } from "@/lib/editor";
-import { km, pinPoint, roadMode } from "@/lib/play-trip";
+import type { Doc, Stop } from "@itinerary/shared/editor";
+import { km, pinPoint, roadMode } from "@itinerary/shared/play-trip";
 import { estimateTravel } from "@/lib/planner";
 
 // A previously approved Travelbot edit may have removed both adjacent times.

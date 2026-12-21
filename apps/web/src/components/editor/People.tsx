@@ -1,5 +1,3 @@
-"use client";
-
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Check, Link2, LoaderCircle, MessagesSquare, Pencil, X } from "lucide-react";

@@ -1,6 +1,4 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { useId, useRef, useState } from "react";
 import {
   buildTrip,
@@ -11,7 +9,6 @@ import {
   pluralDays,
 } from "@itinerary/schema";
 import { ApiError, createTrip } from "@/lib/api";
-import { useHydrated } from "@/lib/useHydrated";
 import styles from "./forms.module.css";
 
 type Field = "title" | "start" | "end";
@@ -37,8 +34,7 @@ function validate(title: string, start: string, end: string): Errors {
 
 export function CreateForm({ onCreated }: { onCreated: () => void }) {
   const uid = useId();
-  const hydrated = useHydrated();
-  const router = useRouter();
+  const navigate = useNavigate();
   const [title, setTitle] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -87,7 +83,7 @@ export function CreateForm({ onCreated }: { onCreated: () => void }) {
       setStart("");
       setEnd("");
       onCreated();
-      router.push(`/i/${stored.id}`);
+      navigate(`/i/${stored.id}`);
     } catch (error) {
       setFailure(error instanceof ApiError ? error.message : "Something went wrong.");
     } finally {
@@ -195,7 +191,7 @@ export function CreateForm({ onCreated }: { onCreated: () => void }) {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!hydrated || pending}
+            disabled={pending}
           >
             {pending ? "Creating…" : "Create itinerary"}
           </button>

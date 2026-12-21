@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, KeyRound, LogOut, RefreshCw } from "lucide-react";
 import type { OpsSnapshot } from "@itinerary/schema";
@@ -85,7 +83,7 @@ async function snapshot(hours: Hours, signal: AbortSignal): Promise<OpsSnapshot 
   return result.json();
 }
 
-export function Operations() {
+export default function Operations() {
   const [data, setData] = useState<OpsSnapshot>();
   const [busy, setBusy] = useState(true);
   const [auth, setAuth] = useState(false);

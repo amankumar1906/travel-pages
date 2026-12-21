@@ -1,13 +1,11 @@
-"use client";
-
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight, Bike, Bus, CarFront, Footprints, Moon, Pause, Plane, Route,
   ChevronLeft, ChevronRight, Ship, TrainFront, X,
 } from "lucide-react";
 import { formatDay } from "@itinerary/schema";
-import type { Doc } from "@/lib/editor";
-import type { PlayRequest, PlayTrip as MappedTrip } from "@/lib/play-trip";
+import type { Doc } from "@itinerary/shared/editor";
+import type { PlayRequest, PlayTrip as MappedTrip } from "@itinerary/shared/play-trip";
 import { buildFilm, clamp, frameAt, smooth, type Film, type Place } from "@/lib/trip-film";
 import type { startMap } from "@/lib/trip-map";
 import { showAddress } from "./StopSummary";
@@ -82,7 +80,7 @@ export default function PlayTrip({ doc, cover, bounds, onExit }: Props) {
     <dialog aria-label="Play trip" data-form="" ref={dialog} className={styles.player}
       onCancel={event => { event.preventDefault(); onExit(); }}>
       <div className={styles.backdrop}>
-        <CoverPhoto cover={cover} eager sizes="100vw" />
+        <CoverPhoto cover={cover} eager />
       </div>
       {ready ? <Playback {...ready} doc={doc} reduced={reduced} onExit={onExit} /> :
         <div className={styles.intro} role="status">

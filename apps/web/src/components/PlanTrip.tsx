@@ -1,6 +1,4 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { ArrowRight, ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatDay, formatRange, pluralDays } from "@itinerary/schema";
@@ -31,7 +29,7 @@ function Summary({ plan }: { plan: Plan }) {
     <div className={styles.summary}>
       <div className={styles.details}>
         {plan.cover !== "plain" && (
-          <div className={styles.photo}><CoverPhoto cover={plan.cover} sizes="74px" /></div>
+          <div className={styles.photo}><CoverPhoto cover={plan.cover} /></div>
         )}
         <div>
           <h3>{plan.title}</h3>
@@ -55,7 +53,7 @@ function Summary({ plan }: { plan: Plan }) {
 }
 
 export function PlanTrip({ building, setBuilding, onCreated }: Props) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [turns, setTurns] = useState<BriefInput["turns"]>([]);
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -120,7 +118,7 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
     try {
       const id = await startDraft(plan, turns);
       onCreated();
-      router.push("/i/" + id);
+      navigate("/i/" + id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn’t save your plan. Please try again.");
     } finally {

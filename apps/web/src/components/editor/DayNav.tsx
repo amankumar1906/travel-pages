@@ -1,8 +1,6 @@
-"use client";
-
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { DayDoc } from "@/lib/editor";
+import type { DayDoc } from "@itinerary/shared/editor";
 import { formatDay } from "@itinerary/schema";
 import styles from "./editor.module.css";
 

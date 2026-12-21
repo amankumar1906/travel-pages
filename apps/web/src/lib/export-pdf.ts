@@ -36,7 +36,7 @@ async function coverImage(pdf: PDFDocument, trip: Trip, bannerHeight: number, ti
   const cover = trip.cover ?? trip.days.find(day => day.cover)?.cover ?? "alpine";
   if (cover === "plain" || !isDayCover(cover)) return;
   const photo = new Image();
-  photo.src = cover.startsWith("data:") ? cover : photos[cover as keyof typeof photos].src;
+  photo.src = cover.startsWith("data:") ? cover : photos[cover as keyof typeof photos];
   try {
     await photo.decode();
   } catch {

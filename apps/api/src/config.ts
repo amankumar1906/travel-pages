@@ -7,7 +7,7 @@ const flag = z
 const schema = z.object({
   /** Interface to listen on. Use 0.0.0.0 inside a container. */
   HOST: z.string().min(1).default("127.0.0.1"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z
     .string({ error: "is required, for example postgres://user:password@localhost:5432/itinerary" })
     .regex(/^postgres(ql)?:\/\//, "must start with postgres://"),

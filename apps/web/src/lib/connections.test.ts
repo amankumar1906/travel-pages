@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromTrip, toTrip } from "./editor";
+import { fromTrip, toTrip } from "@itinerary/shared/editor";
 import { boundedThread, emptyThread } from "./conversation";
 import { connections, dismissConnection } from "./connections";
 

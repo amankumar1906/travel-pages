@@ -1,4 +1,3 @@
-import Image from "next/image";
 import alpine from "@/assets/alpine.webp";
 import coast from "@/assets/coast.webp";
 import desert from "@/assets/desert.webp";
@@ -28,16 +27,15 @@ export const names: Record<keyof typeof photos, string> = {
   lantern: "Lanterns", street: "Old town", garden: "Garden", evening: "Evening",
 };
 
-export function CoverPhoto({ cover, sizes, eager }: { cover: string; sizes: string; eager?: boolean }) {
+export function CoverPhoto({ cover, eager }: { cover: string; eager?: boolean }) {
   if (cover === "plain") return null;
   const image = photos[cover as keyof typeof photos];
   return (
-    <Image
+    <img
       src={image ?? cover}
-      fill
+      className="fill-image"
       alt=""
       loading={eager ? "eager" : "lazy"}
-      sizes={sizes}
       style={{ objectFit: "cover", objectPosition: cover === "alpine" ? "50% 22%" : cover === "kiyomizu" ? "50% 47%" : "50% 48%" }}
     />
   );

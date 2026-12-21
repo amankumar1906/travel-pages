@@ -9,12 +9,11 @@
 #
 # What it makes:
 #   - Azure Database for PostgreSQL Flexible Server (PostgreSQL 16, Burstable)
-#   - Azure Container Registry, with both images built in the cloud
-#   - Azure Container Apps: the API (internal only) and the web app (public HTTPS)
+#   - Azure Container Registry, with one image built in the cloud
+#   - Azure Container Apps: Fastify serving the UI, API and WebSockets over HTTPS
 #
-# Running it again rebuilds the images, rolls both apps to them and rotates
-# the database password. The password is generated here, handed straight to
-# Azure as a Container Apps secret, and never printed or written to disk.
+# The first deployment stores the database connection in a Container Apps
+# secret. Subsequent deployments keep that secret and optional AI settings.
 #
 # Settings, all optional:
 #   AZURE_SUBSCRIPTION  subscription id (default: the one `az` is set to)
@@ -40,7 +39,6 @@ PG_SERVER="itinerary-docs-${SUFFIX}-pg"
 REGISTRY="itinerarydocs${SUFFIX}"
 ENVIRONMENT="itinerary-docs"
 PULL_IDENTITY="itinerary-docs-pull"
-API_APP="itinerary-api"
 WEB_APP="itinerary-web"
 PG_ADMIN="itinerary"
 PG_DATABASE="itinerary"
@@ -55,8 +53,8 @@ Subscription    $ACCOUNT_NAME ($SUBSCRIPTION)
 Resource group  $GROUP in $LOCATION
 Database        $PG_SERVER: PostgreSQL 16, Burstable $PG_SKU, 32 GiB, 7-day backups
 Registry        $REGISTRY (Basic)
-Apps            $API_APP (internal), $WEB_APP (public HTTPS), one copy of each always on
-Images          tag $IMAGE_TAG, built from this checkout
+App             $WEB_APP (public HTTPS, one warm replica)
+Image           tag $IMAGE_TAG, built from this checkout
 SUMMARY
 
 if [[ "${1:-}" != "--yes" ]]; then
@@ -78,13 +76,11 @@ echo "==> Resource group"
 az group create --name "$GROUP" --location "$LOCATION" --tags "${TAGS[@]}" --output none
 
 echo "==> Database"
-# Letters and digits only, so the password needs no escaping inside a URL.
-PG_PASSWORD="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)"
-# A server that already exists gets its new password in the API step, right
-# before the API is handed it.
-PG_EXISTED=true
+PG_PASSWORD=""
+# Existing installations keep their credentials. During migration, read the
+# previous internal app's connection string if the public app has none yet.
 if ! az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" --output none 2>/dev/null; then
-  PG_EXISTED=false
+  PG_PASSWORD="$(openssl rand -hex 24)"
   # 0.0.0.0 admits connections from inside Azure only. TLS is always required.
   az postgres flexible-server create --resource-group "$GROUP" --name "$PG_SERVER" \
     --location "$LOCATION" --version 16 --tier Burstable --sku-name "$PG_SKU" \
@@ -101,19 +97,29 @@ az postgres flexible-server db show --resource-group "$GROUP" --server-name "$PG
     --name "$PG_DATABASE" --output none
 PG_HOST="$(az postgres flexible-server show --resource-group "$GROUP" --name "$PG_SERVER" \
   --query fullyQualifiedDomainName --output tsv)"
-DATABASE_URL="postgres://${PG_ADMIN}:${PG_PASSWORD}@${PG_HOST}:5432/${PG_DATABASE}"
+if [[ -n "${PG_PASSWORD:-}" ]]; then
+  DATABASE_URL="postgres://${PG_ADMIN}:${PG_PASSWORD}@${PG_HOST}:5432/${PG_DATABASE}"
+else
+  for existing in "$WEB_APP" itinerary-api; do
+    DATABASE_URL="$(az containerapp secret show -g "$GROUP" -n "$existing" \
+      --secret-name database-url --query value -o tsv --only-show-errors 2>/dev/null || true)"
+    [[ -n "$DATABASE_URL" ]] && break
+  done
+  if [[ -z "$DATABASE_URL" ]]; then
+    echo "Existing database found. Its database-url secret is unavailable. No credentials were changed." >&2
+    exit 1
+  fi
+fi
 
-echo "==> Registry and images"
+echo "==> Registry and image"
 az acr show --resource-group "$GROUP" --name "$REGISTRY" --output none 2>/dev/null ||
   az acr create --resource-group "$GROUP" --name "$REGISTRY" --location "$LOCATION" \
     --sku Basic --admin-enabled false --tags "${TAGS[@]}" --output none
 REGISTRY_SERVER="${REGISTRY}.azurecr.io"
-az acr build --registry "$REGISTRY" --image "itinerary-api:${IMAGE_TAG}" \
-  --file apps/api/Dockerfile . --output none
 az acr build --registry "$REGISTRY" --image "itinerary-web:${IMAGE_TAG}" \
-  --file apps/web/Dockerfile . --output none
+  --file Dockerfile . --output none
 
-echo "==> Identity the apps pull images with"
+echo "==> Registry pull identity"
 NEW_IDENTITY=false
 if ! az identity show --resource-group "$GROUP" --name "$PULL_IDENTITY" --output none 2>/dev/null; then
   az identity create --resource-group "$GROUP" --name "$PULL_IDENTITY" --location "$LOCATION" \
@@ -133,60 +139,24 @@ az containerapp env show --resource-group "$GROUP" --name "$ENVIRONMENT" --outpu
   az containerapp env create --resource-group "$GROUP" --name "$ENVIRONMENT" \
     --location "$LOCATION" --tags "${TAGS[@]}" --output none
 
-# One copy of each app stays running. From zero, the first request waited
-# about 25 seconds per app, longer than the web app waits for the API.
-# deploy NAME IMAGE INGRESS PORT ENV...
-deploy() {
-  local name="$1" image="$2" ingress="$3" port="$4"
-  shift 4
-  if az containerapp show --resource-group "$GROUP" --name "$name" --output none 2>/dev/null; then
-    # A new revision every time, so the app restarts and reads a changed
-    # secret even when the image tag is the same as before.
-    az containerapp update --resource-group "$GROUP" --name "$name" \
-      --image "$image" --set-env-vars "$@" --revision-suffix "r$(date +%s)" \
-      --min-replicas 1 --max-replicas 2 --output none
-  else
-    az containerapp create --resource-group "$GROUP" --name "$name" \
-      --environment "$ENVIRONMENT" --image "$image" \
-      --user-assigned "$IDENTITY_ID" \
-      --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
-      --ingress "$ingress" --target-port "$port" \
-      --cpu 0.25 --memory 0.5Gi --min-replicas 1 --max-replicas 2 \
-      --env-vars "$@" --tags "${TAGS[@]}" --output none
-  fi
-}
-
-echo "==> API"
-# Not any earlier: between the password change and the new secret the API
-# cannot open database connections, and the image builds take minutes.
-if [[ "$PG_EXISTED" == true ]]; then
-  az postgres flexible-server update --resource-group "$GROUP" --name "$PG_SERVER" \
-    --admin-password "$PG_PASSWORD" --output none
-fi
-if az containerapp show --resource-group "$GROUP" --name "$API_APP" --output none 2>/dev/null; then
-  az containerapp secret set --resource-group "$GROUP" --name "$API_APP" \
+echo "==> Fastify"
+image="${REGISTRY_SERVER}/itinerary-web:${IMAGE_TAG}"
+settings=(DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=3000)
+if az containerapp show -g "$GROUP" -n "$WEB_APP" --output none 2>/dev/null; then
+  az containerapp secret set -g "$GROUP" -n "$WEB_APP" \
     --secrets "database-url=${DATABASE_URL}" --output none
-  deploy "$API_APP" "${REGISTRY_SERVER}/itinerary-api:${IMAGE_TAG}" internal 4000 \
-    DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=4000
+  az containerapp update -g "$GROUP" -n "$WEB_APP" --image "$image" \
+    --set-env-vars "${settings[@]}" --remove-env-vars API_URL \
+    --cpu 0.5 --memory 1Gi --min-replicas 1 --max-replicas 2 --output none
 else
-  az containerapp create --resource-group "$GROUP" --name "$API_APP" \
-    --environment "$ENVIRONMENT" --image "${REGISTRY_SERVER}/itinerary-api:${IMAGE_TAG}" \
-    --user-assigned "$IDENTITY_ID" \
+  az containerapp create -g "$GROUP" -n "$WEB_APP" \
+    --environment "$ENVIRONMENT" --image "$image" --user-assigned "$IDENTITY_ID" \
     --registry-server "$REGISTRY_SERVER" --registry-identity "$IDENTITY_ID" \
-    --ingress internal --target-port 4000 \
-    --cpu 0.25 --memory 0.5Gi --min-replicas 1 --max-replicas 2 \
-    --secrets "database-url=${DATABASE_URL}" \
-    --env-vars DATABASE_URL=secretref:database-url DATABASE_SSL=require HOST=0.0.0.0 PORT=4000 \
+    --ingress external --target-port 3000 \
+    --cpu 0.5 --memory 1Gi --min-replicas 1 --max-replicas 2 \
+    --secrets "database-url=${DATABASE_URL}" --env-vars "${settings[@]}" \
     --tags "${TAGS[@]}" --output none
 fi
-
-echo "==> Web"
-# The API's address inside the environment. HTTPS on purpose: plain HTTP is
-# answered with a redirect, and a redirected POST or PUT loses its body.
-API_HOST="$(az containerapp show --resource-group "$GROUP" --name "$API_APP" \
-  --query properties.configuration.ingress.fqdn --output tsv)"
-deploy "$WEB_APP" "${REGISTRY_SERVER}/itinerary-web:${IMAGE_TAG}" external 3000 \
-  "API_URL=https://${API_HOST}"
 
 WEB_HOST="$(az containerapp show --resource-group "$GROUP" --name "$WEB_APP" \
   --query properties.configuration.ingress.fqdn --output tsv)"

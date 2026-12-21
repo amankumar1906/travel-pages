@@ -1,8 +1,6 @@
-"use client";
-
 import { useContext, useId } from "react";
 import { formatDay } from "@itinerary/schema";
-import type { DayDoc, Stop, StopFields } from "@/lib/editor";
+import type { DayDoc, Stop, StopFields } from "@itinerary/shared/editor";
 import { DragContext } from "./Board";
 import { AddStop } from "./AddStop";
 import { DayStops } from "./LocationField";

@@ -8,14 +8,19 @@
     "start": "node src/server.ts",
     "migrate": "node --env-file-if-exists=.env src/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run --config vitest.unit.config.ts"
   },
   "dependencies": {
     "@itinerary/schema": "*",
     "fastify": "^5",
     "pg": "^8",
     "ws": "^8.23.4",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@itinerary/shared": "*",
+    "gpt-tokenizer": "4.1.2",
+    "@fastify/static": "^9.0.0",
+    "@fastify/compress": "^9.0.0"
   },
   "devDependencies": {
     "@types/node": "^22",

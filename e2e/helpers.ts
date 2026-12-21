@@ -50,13 +50,7 @@ export async function importTrip(page: Page, json: string) {
   await editorReady(page);
 }
 
-/**
- * Wait until the editor has replaced the landing page.
- *
- * The landing page stays in the DOM, hidden, after navigating away. A locator
- * that resolved to one of its fields before the switch would keep waiting on
- * that hidden field, so nothing should touch the editor until a day is shown.
- */
+/** Wait for the trip route and the first day to render. */
 export async function editorReady(page: Page) {
   await page.waitForURL(/\/i\/[0-9a-f-]{36}$/);
   await expect(day(page, 1)).toBeVisible();
@@ -69,7 +63,6 @@ export function saveStatus(page: Page): Locator {
 
 /** The band that appears under the top bar while a save is failing. */
 export function saveFailure(page: Page): Locator {
-  // Next.js keeps its own route announcer in the page as a second alert.
   return page.getByRole("alert").filter({ hasText: "Changes are not saved." });
 }
 

@@ -68,7 +68,7 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
   const app = Fastify({
     logger,
     bodyLimit: MAX_BODY_BYTES,
-    // The web app forwards the id it was given, so one request can be traced across both.
+    // Keep a caller-supplied correlation ID for logs and the response.
     requestIdHeader: "x-request-id",
   });
 
@@ -76,7 +76,7 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
   app.removeContentTypeParser("text/plain");
 
   app.addHook("onSend", async (request, reply) => {
-    reply.header("cache-control", "no-store");
+    if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
     reply.header("x-request-id", request.id);
   });
 
@@ -156,8 +156,8 @@ export function buildApp({ store, logger = false }: AppOptions): FastifyInstance
   app.delete<{ Params: { id: string } }>("/api/trips/:id", async (request, reply) => {
     const { id } = request.params;
     if (!isTripId(id)) return reply.code(404).send(NOT_FOUND);
-    // The internal web proxy omits Origin. Check it on direct browser requests.
-    if (request.headers["sec-fetch-site"] === "cross-site" ||
+    const site = request.headers["sec-fetch-site"];
+    if ((site && site !== "same-origin") ||
         (request.headers.origin !== undefined && !sameOrigin(request.raw))) {
       return reply.code(403).send({ error: "bad_request", message: "Delete this itinerary from Travel Pages." });
     }

@@ -1,10 +1,8 @@
-"use client";
-
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Trash2, X } from "lucide-react";
 import { LIMITS, normalizeTime, samePin, type Pin } from "@itinerary/schema";
-import type { Stop, StopFields } from "@/lib/editor";
+import type { Stop, StopFields } from "@itinerary/shared/editor";
 import { LocationField } from "./LocationField";
 import styles from "./stop-dialog.module.css";
 

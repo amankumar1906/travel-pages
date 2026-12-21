@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Cursor, Peer, RoomMessage } from "@itinerary/schema";
 

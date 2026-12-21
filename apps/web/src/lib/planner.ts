@@ -1,5 +1,5 @@
 import type { Travel, TravelMode, Suggestion } from "@itinerary/schema";
-import { reduce, type Doc, type Stop } from "./editor";
+import { reduce, type Doc, type Stop } from "@itinerary/shared/editor";
 
 export type { Suggestion } from "@itinerary/schema";
 export type Finding = Suggestion & { local?: boolean };
@@ -85,7 +85,7 @@ export async function estimateTravel(from: Stop, to: Stop, mode: TravelMode, sig
 }
 
 export type Forecast = { day: number; location: string; forecast: string };
-export type Review = { suggestions: Suggestion[]; weather: Forecast[] };
+export type Review = { suggestions: Suggestion[]; weather: Forecast[]; weatherNotice?: string };
 
 export async function reviewTrip(doc: Doc, signal: AbortSignal): Promise<Review> {
   const days = doc.days.map(({ date, stops }) => ({

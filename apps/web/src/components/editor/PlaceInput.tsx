@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useId, useRef, useState } from "react";
 import { LocateFixed, MapPin, Search } from "lucide-react";
 import { LIMITS } from "@itinerary/schema";

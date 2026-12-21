@@ -1,8 +1,6 @@
-"use client";
-
 import { useState } from "react";
 import { Download, LoaderCircle, X } from "lucide-react";
-import { type Doc, toTrip } from "@/lib/editor";
+import { type Doc, toTrip } from "@itinerary/shared/editor";
 import styles from "./export-pdf.module.css";
 
 type Props = {

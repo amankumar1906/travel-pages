@@ -1,7 +1,5 @@
-"use client";
-
 import { useEffect, useRef, useState } from "react";
-import type { StopFields } from "@/lib/editor";
+import type { StopFields } from "@itinerary/shared/editor";
 import { StopDialog } from "./StopDialog";
 import { Plus } from "./icons";
 import styles from "./editor.module.css";

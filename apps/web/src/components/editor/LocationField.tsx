@@ -1,9 +1,7 @@
-"use client";
-
 import { createContext, useContext, useId, useState, type RefObject } from "react";
 import { MapPin, MapPinCheck, X } from "lucide-react";
 import type { Pin } from "@itinerary/schema";
-import type { Stop } from "@/lib/editor";
+import type { Stop } from "@itinerary/shared/editor";
 import type { PlacePoint } from "@/lib/places";
 import { PlaceInput, type Area } from "./PlaceInput";
 import { PinDialog } from "./PinDialog";

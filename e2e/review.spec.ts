@@ -90,6 +90,33 @@ test("previews one AI change, protects notes, shows a forecast, clears stale adv
   expect(bodies).toHaveLength(1);
 });
 
+test("shows forecasts on their trip dates and keeps a separate notice for uncovered days", async ({ page }) => {
+  const days = Array.from({ length: 7 }, (_, i) => ({ date: "2026-12-" + (21 + i), activities: [{ name: "Hotel" }] }));
+  const weather = days.slice(0, 6).map((_, day) => ({ day, location: "Mumbai", forecast: "Light rain · 24–28°C" }));
+  await page.route("**/api/plan", route => route.fulfill({ json: {
+    suggestions: [], weather, weatherNotice: "Add a pin for Sun 27 Dec.",
+  } }));
+  await importTrip(page, JSON.stringify({ title: "Mumbai", days }));
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Trip checks", exact: true });
+  await dialog.getByRole("button", { name: "Run AI review" }).click();
+  await expect(dialog.getByText("Day 1 · Mon 21 Dec · Mumbai")).toBeVisible();
+  await expect(dialog.getByText("Add a pin for Sun 27 Dec.")).toBeVisible();
+  await dialog.getByText("Show 3 more days").click();
+  await expect(dialog.getByText("Day 6 · Sat 26 Dec · Mumbai")).toBeVisible();
+});
+
+test("explains a distant trip without suggesting the location is wrong", async ({ page }) => {
+  const weatherNotice = "Forecasts reach up to 45 days ahead. For Fri 2 Apr, check again around Wed 17 Feb.";
+  await page.route("**/api/plan", route => route.fulfill({ json: { suggestions: [], weather: [], weatherNotice } }));
+  await importTrip(page, trip);
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Trip checks", exact: true });
+  await dialog.getByRole("button", { name: "Run AI review" }).click();
+  await expect(dialog.getByText(weatherNotice)).toBeVisible();
+  await expect(dialog.getByText(/recognizable location|next five days/i)).toHaveCount(0);
+});
+
 test("a failed review leaves editing available", async ({ page }) => {
   await page.route("**/api/plan", route => route.fulfill({ status: 429, json: { error: "Try later." } }));
   await importTrip(page, trip);

@@ -1,6 +1,6 @@
 import { addProtocol, LngLat, Map as MapLibre } from "maplibre-gl";
 import { attachAttribution, tripMapStyle } from "./trip-map-style";
-import type { Point } from "./play-trip";
+import type { Point } from "@itinerary/shared/play-trip";
 import { tileQueue, upcomingTiles } from "./trip-tiles";
 import { cameraAt } from "./trip-camera";
 import { clamp, illumination, longitudeNear, smooth, type Film, type FilmFrame, type Place } from "./trip-film";

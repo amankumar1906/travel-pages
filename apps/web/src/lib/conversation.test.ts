@@ -1,7 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { chatInput, chatReply, discardFinding, activeFindings, emptyThread, boundedThread } from "./conversation";
-import { fromTrip } from "./editor";
-import { planContext } from "./context-budget";
+import { fromTrip } from "@itinerary/shared/editor";
 
 const doc = fromTrip({ title: "private title", cover: "plain", days: [
   { date: "2027-03-03", activities: [
@@ -77,10 +76,11 @@ describe("per-trip review", () => {
       turns: [{ question: "Where first?", answer: "Gallery" }],
       pending: { question: "Move the gallery", answer: "a".repeat(6000), change },
     };
-    const packed = planContext(chatInput(doc, thread, "What changed?"));
-    const pending = packed.recent.at(-1)!;
-    expect(packed.recent.map(line => line.text).slice(0, -1)).toEqual([
-      "Original trip brief · Visit gardens", "Where first?", "Gallery", "Move the gallery",
+    const packed = chatInput(doc, thread, "What changed?");
+    expect(packed.threadContext?.turns).toEqual(thread.turns);
+    const pending = packed.history.at(-1)!;
+    expect(packed.history.map(line => line.text).slice(0, -1)).toEqual([
+      "Original trip brief · Visit gardens", "Move the gallery",
     ]);
     expect(pending.role).toBe("assistant");
     expect(pending.text.length).toBeLessThanOrEqual(2400);

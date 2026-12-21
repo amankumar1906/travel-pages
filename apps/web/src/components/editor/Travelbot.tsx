@@ -1,14 +1,12 @@
-"use client";
-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowUpRight, CalendarClock, Check, ChevronDown, FileText, Paperclip, LoaderCircle,
   MapPin, Moon, Route, Send, Square, Utensils, X } from "lucide-react";
 import { formatDay, type Thread, type Turn } from "@itinerary/schema";
-import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@/lib/chat";
+import { MAX_BOOKING_TEXT_CHARS, type ChatStage } from "@itinerary/shared/chat";
 import { bookingFileKind, looksLikeBooking, screenshot } from "@/lib/booking";
-import { previewChange } from "@/lib/change-preview";
+import { previewChange } from "@itinerary/shared/change-preview";
 import { PROPOSAL_FALLBACK, type Reference } from "@/lib/conversation";
-import { type Doc } from "@/lib/editor";
+import { type Doc } from "@itinerary/shared/editor";
 import type { Discussion } from "./useDiscussion";
 import { directions, travelDuration } from "./TravelLeg";
 import { TicketPreview } from "./TicketPreview";

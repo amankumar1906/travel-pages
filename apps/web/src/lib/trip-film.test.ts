@@ -1,7 +1,7 @@
 import { cameraAt } from "./trip-camera";
 import { describe, expect, it } from "vitest";
-import { fromTrip } from "./editor";
-import type { PlayTrip, Point } from "./play-trip";
+import { fromTrip } from "@itinerary/shared/editor";
+import type { PlayTrip, Point } from "@itinerary/shared/play-trip";
 import { buildFilm, frameAt, illumination } from "./trip-film";
 
 const doc = fromTrip({ title: "Beach walk", days: [

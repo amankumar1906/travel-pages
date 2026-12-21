@@ -156,8 +156,8 @@ test.describe("persistence", () => {
   });
 });
 
-test.describe("trips API through the web app", () => {
-  const trip = { title: "Via proxy", days: [{ date: "2027-05-15", activities: [{ name: "Walk" }] }] };
+test.describe("trips API", () => {
+  const trip = { title: "Weekend", days: [{ date: "2027-05-15", activities: [{ name: "Walk" }] }] };
 
   test("creates, loads and replaces a trip", async ({ request }) => {
     const created = await request.post("/api/trips", { data: trip });
@@ -171,7 +171,7 @@ test.describe("trips API through the web app", () => {
     expect(snapshot.trip).toEqual(trip);
     expect(loaded.headers()["cache-control"]).toBe("no-store");
 
-    const edited = { ...trip, title: "Via proxy, edited" };
+    const edited = { ...trip, title: "Weekend, edited" };
     const unversioned = await request.put(`/api/trips/${id}`, { data: edited });
     expect(unversioned.status()).toBe(428);
     const headers = { "X-Trip-Version": snapshot.updatedAt };

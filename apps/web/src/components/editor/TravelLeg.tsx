@@ -1,5 +1,3 @@
-"use client";
-
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -7,7 +5,7 @@ import {
   Route, Ship, Sparkles, TrainFront, Trash2, X, type LucideIcon,
 } from "lucide-react";
 import { TRAVEL_MODES, travelSchema, type Travel, type TravelMode } from "@itinerary/schema";
-import type { Stop } from "@/lib/editor";
+import type { Stop } from "@itinerary/shared/editor";
 import { estimateTravel } from "@/lib/planner";
 import modal from "./stop-dialog.module.css";
 import styles from "./travel.module.css";

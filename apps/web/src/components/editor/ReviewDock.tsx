@@ -1,12 +1,10 @@
-"use client";
-
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudSun, Compass, ListChecks, LoaderCircle, MapPin, Moon, RotateCw, Route, X } from "lucide-react";
 import { formatDay, LIMITS } from "@itinerary/schema";
-import { newKey, reduce, type Doc } from "@/lib/editor";
-import { proposalTouchesDay } from "@/lib/change-preview";
-import { previewMove, type Finding } from "@/lib/planner";
+import { newKey, reduce, type Doc } from "@itinerary/shared/editor";
+import { proposalTouchesDay } from "@itinerary/shared/change-preview";
+import { previewMove, type Finding, type Forecast } from "@/lib/planner";
 import { MAX_PIN_LOOKUPS } from "@/lib/places";
 import type { Discussion } from "./useDiscussion";
 import { BotMark, Travelbot } from "./Travelbot";
@@ -114,6 +112,23 @@ function Drawer({ doc, chat, mode }: Props & { mode: "review" | "chat" }) {
   );
 }
 
+function Weather({ doc, days, notice }: { doc: Doc; days: Forecast[]; notice?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const expandable = days.length > 5;
+  const visible = expandable && !expanded ? days.slice(0, 3) : days;
+  return <section className={styles.forecast}>
+    <h3><CloudSun size={18} /> Weather</h3>
+    {visible.map(({ day, location, forecast }) => (
+      <p key={day}><strong>Day {day + 1} · {formatDay(doc.days[day].date)} · {location}</strong><br />{forecast}</p>
+    ))}
+    {expandable && <button type="button" className={styles.link} aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "Show fewer days" : "Show " + (days.length - 3) + " more days"}</button>}
+    {notice && <p>{notice}</p>}
+    {!notice && !days.length && <p>The forecast is unavailable right now. Try again later.</p>}
+    {days.length > 0 && <small>Microsoft Azure Maps · AccuWeather</small>}
+  </section>;
+}
+
 function Review({ doc, chat, children }: Props & { children: React.ReactNode }) {
   const body = useRef<HTMLDivElement>(null);
   const { selected, thread, extras, locked, findings, reviewUndo } = chat;
@@ -138,15 +153,7 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
       {!selected && chat.gaps.length > 0 && <Connections chat={chat} />}
       {!selected && doc.days.some(day => day.stops.length > 1) && <DailyTravel days={doc.days} />}
       {thread.reviewed && !selected && extras.weather && (
-        <section className={styles.forecast}>
-          <h3><CloudSun size={18} /> Weather</h3>
-          {extras.weather.length ? <>
-            {extras.weather.map(({ day, location, forecast }) => (
-              <p key={day}><strong>Day {day + 1} · {location}</strong><br />{forecast}</p>
-            ))}
-            <small>Microsoft Azure Maps · AccuWeather</small>
-          </> : <p>No matching forecast. Forecasts cover the next five days and need a recognizable location.</p>}
-        </section>
+        <Weather doc={doc} {...extras.weather} />
       )}
     </div>
     <footer>

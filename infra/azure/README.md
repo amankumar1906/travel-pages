@@ -1,15 +1,12 @@
 # Azure
 
-`provision.sh` puts the same three parts that run locally onto Azure, in a resource group of their own:
+`provision.sh` puts the application and database onto Azure, in a resource group of their own:
 
 | Part | Azure service | Notes |
 | --- | --- | --- |
 | Database | Azure Database for PostgreSQL Flexible Server | PostgreSQL 16, Burstable `Standard_B2ats_v2`, 32 GiB, 7-day backups, TLS required |
-| API | Azure Container Apps | Internal ingress only. Reads `DATABASE_URL` from a Container Apps secret. |
-| Web | Azure Container Apps | Public HTTPS. Reaches the API at its internal address inside the environment. |
-| Images | Azure Container Registry (Basic) | Built in the cloud from this checkout. The apps pull with a managed identity, so no registry password exists. |
-
-**Status: ran against Azure on 2026-12-18.** The live site served the page, then created, changed and reloaded a trip.
+| Fastify | Azure Container Apps | One HTTPS origin for the React bundle, HTTP routes and WebSockets. The database URL comes from a Container Apps secret. |
+| Image | Azure Container Registry (Basic) | The root Dockerfile builds the UI and copies it into one Fastify image. A managed identity pulls the image. |
 
 ## Run it
 
@@ -25,11 +22,11 @@ infra/azure/provision.sh
 
 It prints the subscription, region, names and sizes, and asks before creating anything. Set `AZURE_SUBSCRIPTION`, `AZURE_LOCATION`, `AZURE_GROUP` or `AZURE_PG_SKU` to change them. It ends by printing the site's URL.
 
-Running it again rebuilds both images, rolls the apps to them and rotates the database password.
+Running the script again rebuilds the image and reuses the current database connection secret. For a new deployment, configure the optional Azure Maps, Azure OpenAI and operations secrets on the Fastify app as described in the [project guide](../../README.md#configuration). No credentials are needed to build the site.
 
-## Cost
+## Scaling
 
-The database server, the registry and one always-on copy of each app are the fixed monthly charges. Check current prices for the region before running. The apps do not scale to zero because waking one took about 25 seconds when measured on 2026-12-18, and the web app only waits 15 seconds for the API.
+One replica stays warm. Azure can start a second copy of the same Fastify image under load. The replicas share PostgreSQL for persistent storage and live notifications.
 
 ## Remove it
 

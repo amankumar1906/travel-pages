@@ -10,7 +10,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently --names api,web --prefix-colors cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev": "npm run build && concurrently -k --names server,assets --prefix-colors cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "npm run dev --workspace @itinerary/api",
     "dev:web": "npm run dev --workspace @itinerary/web",
     "db:up": "docker compose up --detach --wait db",
@@ -20,9 +20,10 @@
     "lint": "npm run lint --workspace @itinerary/web",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc --project e2e/tsconfig.json",
     "test": "npm run test:unit && npm run test:api && npm run test:e2e",
-    "test:unit": "npm run test --workspace @itinerary/schema --workspace @itinerary/web",
+    "test:unit": "npm run test -w @itinerary/schema -w @itinerary/shared -w @itinerary/web && npm run test:unit -w @itinerary/api",
     "test:api": "npm run test --workspace @itinerary/api",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "start": "npm run start -w @itinerary/api"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

@@ -1,8 +1,8 @@
 import { threadSchema, type MemoryState, type Thread, type Turn } from "@itinerary/schema";
-import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "./chat";
-import { findStop, type Doc } from "./editor";
+import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "@itinerary/shared/chat";
+import { findStop, type Doc } from "@itinerary/shared/editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
-import { pinBytes, TOOL_LIMITS } from "./trip-tool-limits";
+import { pinBytes, TOOL_LIMITS } from "@itinerary/shared/trip-tool-limits";
 
 export function emptyThread(): Thread {
   return { reviewed: false, turns: [], pending: null, suggestions: [], dismissed: [] };

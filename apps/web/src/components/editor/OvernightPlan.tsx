@@ -4,7 +4,7 @@ import { BedDouble, ChevronDown, Moon, Pencil, Plus, Route, Trash2, X } from "lu
 import {
   countDays, formatDay, LIMITS, sameOvernight, TRAVEL_MODES, type Overnight, type TravelMode,
 } from "@itinerary/schema";
-import type { DayDoc } from "@/lib/editor";
+import type { DayDoc } from "@itinerary/shared/editor";
 import { LocationField } from "./LocationField";
 import modal from "./stop-dialog.module.css";
 import styles from "./overnight.module.css";

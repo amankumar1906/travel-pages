@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
 SOURCE = "https://ovp.dresel.systems/api-as/interpreter"
-OUT = Path("apps/web/public/data")
+OUT = Path("packages/kyoto")
 LICENSE = "© OpenStreetMap contributors · https://www.openstreetmap.org/copyright · ODbL 1.0"
 GRAPH = """[out:xml][timeout:150][bbox:34.959,135.654,35.045,135.803];
 way["highway"~"^(footway|path|pedestrian|steps|residential|living_street|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|service|unclassified|cycleway|track|road)$"]["oneway:foot"!~"^(yes|1|true|-1)$"]["area"!="yes"]["access"!~"^(no|private|military|customers)$"]["foot"!~"^(no|private)$"];

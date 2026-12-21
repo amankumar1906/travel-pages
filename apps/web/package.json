@@ -2,12 +2,12 @@
   "name": "@itinerary/web",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit",
+    "dev": "vite build --watch --emptyOutDir=false",
+    "build": "vite build",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -15,23 +15,26 @@
     "@fontsource/caveat": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",
     "@itinerary/schema": "*",
-    "gpt-tokenizer": "4.1.2",
     "lucide-react": "^1.94.0",
     "maplibre-gl": "^5.24.2",
-    "next": "16.5.3",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "zod": "^4.6.7"
+    "react-router": "^7.18.8",
+    "zod": "^4.6.7",
+    "@itinerary/shared": "*"
   },
   "devDependencies": {
+    "@eslint/js": "^10",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
-    "eslint-config-next": "16.5.3",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "^5",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }

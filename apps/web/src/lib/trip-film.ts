@@ -1,6 +1,6 @@
 import type { TravelMode } from "@itinerary/schema";
-import type { Doc, Stop } from "./editor";
-import type { PlayTrip, Point } from "./play-trip";
+import type { Doc, Stop } from "@itinerary/shared/editor";
+import type { PlayTrip, Point } from "@itinerary/shared/play-trip";
 
 type Leg = {
   points: Point[];

@@ -1,4 +1,4 @@
-import type { Point } from "./play-trip";
+import type { Point } from "@itinerary/shared/play-trip";
 
 /** A two-by-two patch at city and district scale. Keep a lower-resolution
  * view available as the camera crosses streets faster than the network. */

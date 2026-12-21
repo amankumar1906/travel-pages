@@ -1,6 +1,4 @@
-"use client";
-
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   formatDay,
   formatRange,
@@ -21,9 +19,8 @@ import {
   type Stop,
   type StopFields,
   toTrip,
-} from "@/lib/editor";
+} from "@itinerary/shared/editor";
 import { CalendarDays, Image as ImageIcon, Play } from "lucide-react";
-import dynamic from "next/dynamic";
 import { ExportPdf } from "./ExportPdf";
 import { TravelLeg } from "./TravelLeg";
 import { useMissingRoutes } from "./useMissingRoutes";
@@ -42,7 +39,7 @@ import { EditorFrame } from "./EditorFrame";
 import { Close } from "./icons";
 import styles from "./editor.module.css";
 
-const PlayTrip = dynamic(() => import("./PlayTrip"), { ssr: false });
+const PlayTrip = lazy(() => import("./PlayTrip"));
 
 type Props = {
   initialTrip: Trip;
@@ -217,7 +214,7 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
       </div>
     } notice={notice} busy={busy || discussion.task === "save" || discussion.task === "refresh"}>
       <header className={styles.cover} data-live="cover" data-cover={cover.startsWith("data:") ? "upload" : cover}>
-        <CoverPhoto cover={cover} eager sizes="(max-width: 1500px) 93vw, 1400px" />
+        <CoverPhoto cover={cover} eager />
         <div className={styles.coverActions}>
           {doc.days.some(day => day.stops.length > 0) && (
             <button type="button" aria-haspopup="dialog" className={styles.launchTrip}
@@ -311,7 +308,7 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
         ))}
       </Board>
       <ConversationDock doc={doc} chat={discussion} busy={busy} />
-      {playback && <PlayTrip {...playback} cover={cover} onExit={key => {
+      {playback && <Suspense fallback={null}><PlayTrip {...playback} cover={cover} onExit={key => {
         setPlayback(undefined);
         if (key && findStop(doc, key)) {
           setHighlight(key);
@@ -319,7 +316,7 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
         } else if (key?.startsWith("overnight-")) {
           setHighlight(key);
         }
-      }} />}
+      }} /></Suspense>}
       {picking && (
         <CoverPicker
           selected={cover}

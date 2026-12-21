@@ -1,4 +1,4 @@
-import { MAX_CHAT_IMAGE_CHARS } from "./chat";
+import { MAX_CHAT_IMAGE_CHARS } from "@itinerary/shared/chat";
 
 // Keep a short question editable. Route pasted confirmations and long
 // sequences of travel details through the one-turn attachment channel.
@@ -78,9 +78,9 @@ export async function ticketPage(file: File, number: number, signal: AbortSignal
     return { image: jpeg(canvas), total: documentPdf.numPages };
   } catch (cause) {
     if (cause instanceof pdf.PasswordException) {
-      throw new Error("This PDF is password protected. Attach a screenshot of the flight details instead.");
+      throw new Error("This PDF is password protected. Attach a screenshot of the flight details instead.", { cause });
     }
-    throw new Error("Couldn’t open this PDF. Try a screenshot or paste the flight details.");
+    throw new Error("Couldn’t open this PDF. Try a screenshot or paste the flight details.", { cause });
   } finally {
     signal.removeEventListener("abort", cancel);
     if (!signal.aborted) await loading.destroy();

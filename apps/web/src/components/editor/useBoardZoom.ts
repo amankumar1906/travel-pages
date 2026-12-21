@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 const stops = [.1, .15, .2, .25, .33, .4, .5, .6, .75, .9, 1, 1.15, 1.3, 1.5, 1.75, 2];

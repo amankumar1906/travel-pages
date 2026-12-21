@@ -1,15 +1,13 @@
-"use client";
-
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { StoredTrip, Thread, TripMemory, Turn } from "@itinerary/schema";
 import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
-import { findStop, fromTrip, toTrip, type Doc } from "@/lib/editor";
-import { type Finding, type Forecast, reviewTrip } from "@/lib/planner";
+import { findStop, fromTrip, toTrip, type Doc } from "@itinerary/shared/editor";
+import { type Finding, type Review, reviewTrip } from "@/lib/planner";
 import { findMissingPins, MAX_PIN_LOOKUPS } from "@/lib/places";
 import { connections, dismissConnection, type Connection } from "@/lib/connections";
-import { previewChange, proposalTouchesDay } from "@/lib/change-preview";
-import type { ChatStage } from "@/lib/chat";
+import { previewChange, proposalTouchesDay } from "@itinerary/shared/change-preview";
+import type { ChatStage } from "@itinerary/shared/chat";
 import {
   activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
   record, withoutProposals, type Reference,
@@ -21,7 +19,7 @@ type Mode = "review" | "chat";
 export type Attachment = { image: string } | { bookingText: string };
 type Session = { mode: Mode; key?: string };
 type Extras = {
-  weather?: Forecast[];
+  weather?: { days: Review["weather"]; notice?: string };
   // Newest first so trimming the oldest saved turns cannot shift their checks.
   recentChecks?: Reference[][];
   proposalChecks?: Reference[];
@@ -189,7 +187,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
       if (request.signal.aborted) return;
       const ok = await save({ ...thread, reviewed: true, suggestions: result.suggestions });
       if (ok) {
-        setExtras(current => ({ ...current, weather: result.weather }));
+        setExtras(current => ({ ...current, weather: { days: result.weather, notice: result.weatherNotice } }));
         setPanel(current => current && { mode: "review" });
         setUndo(null);
       }

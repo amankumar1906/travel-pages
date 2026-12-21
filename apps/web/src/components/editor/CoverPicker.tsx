@@ -1,5 +1,3 @@
-"use client";
-
 import { useLayoutEffect, useRef, useState } from "react";
 import { Check, Upload, X } from "lucide-react";
 import { isDayCover, LIMITS } from "@itinerary/schema";
@@ -88,7 +86,7 @@ export function CoverPicker({ selected, onClose, onSelect }: Props) {
           {Object.entries(names).map(([id, label]) => (
             <button key={id} aria-label={label} title={label} aria-pressed={selected === id}
               onClick={() => onSelect(id)} disabled={working}>
-              <CoverPhoto cover={id} sizes="140px" />
+              <CoverPhoto cover={id} />
               {selected === id && <Check size={22} strokeWidth={3} />}
             </button>
           ))}

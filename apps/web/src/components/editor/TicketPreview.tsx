@@ -1,6 +1,3 @@
-"use client";
-
-import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -49,7 +46,7 @@ export function TicketPreview({ file, onClose }: Props) {
       <h2 id="ticket-title">Choose a ticket page</h2>
       <p>When you send, Azure AI gets an image of this page. Hide private codes first.</p>
       <div className={styles.preview}>
-        {result ? <Image fill unoptimized loading="eager" src={result.image} alt={"Ticket page " + page} />
+        {result ? <img className="fill-image" src={result.image} alt={"Ticket page " + page} />
           : error ? <p role="alert" className="error">{error}</p> : <p role="status">Preparing page {page}…</p>}
       </div>
       {result && result.total > 1 && <div className={styles.pager}>

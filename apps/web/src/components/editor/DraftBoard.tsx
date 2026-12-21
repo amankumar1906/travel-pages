@@ -1,11 +1,9 @@
-"use client";
-
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, Pause, Play } from "lucide-react";
 import { formatDay, formatRange, pluralDays, type StoredTrip } from "@itinerary/schema";
 import { batchInput, checkpoint, DRAFT_BATCH_SIZE, draftBatch, takeStart, type DraftProgress } from "@/lib/draft";
 import { ApiError, loadTrip, saveReview } from "@/lib/api";
-import { fromTrip } from "@/lib/editor";
+import { fromTrip } from "@itinerary/shared/editor";
 import { Board } from "./Board";
 import { CoverPhoto } from "./CoverPhoto";
 import { EditorFrame } from "./EditorFrame";
@@ -136,7 +134,7 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
     : "Planning " + range + " of " + days.length;
   return <EditorFrame status={<span className={progress.indicator}><BotMark /> Travelbot</span>}>
     <header className={styles.cover} data-cover={trip.cover}>
-      <CoverPhoto cover={trip.cover!} eager sizes="(max-width: 1500px) 93vw, 1400px" />
+      <CoverPhoto cover={trip.cover!} eager />
       {paused && (
         <div className={styles.coverActions}>
           <TripMenu id={stored.id} version={snapshot.updatedAt} title={trip.title} onMissing={onMissing}

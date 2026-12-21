@@ -1,4 +1,4 @@
-import type { Point } from "./play-trip";
+import type { Point } from "@itinerary/shared/play-trip";
 import { between, clamp, frameAt, longitudeNear, mix, smooth, type Film, type FilmFrame, type Place } from "./trip-film";
 
 type Shot = { center: Point; zoom: number; bearing: number; pitch: number };
