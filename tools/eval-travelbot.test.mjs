@@ -223,3 +223,9 @@ test("checking opening hours needs a search, the official citation, the closure 
     [progress, citation, answer, done({ change: null })],
   ]) assert.ok(grade("web_hours", events));
 });
+
+test("recognizes an official closure phrased as no public opening hours", () => {
+  const [progress, citation, , end] = examples.web_hours;
+  const answer = "No. The Getty Center has no public opening hours on Tuesday, April 6, 2027, so you can’t visit at 14:00.";
+  assert.equal(grade("web_hours", [progress, citation, delta(answer), end]), null);
+});

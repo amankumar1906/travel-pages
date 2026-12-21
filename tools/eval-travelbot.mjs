@@ -220,7 +220,7 @@ export function grade(scenario, events) {
       const sources = webSourcesSchema.safeParse(events.find(e => e.type === "sources")?.sources).data;
       if (!sources?.some(s => /(^|\.)getty\.edu$/i.test(new URL(s.url).hostname))) return "Missing official Getty citation";
       const answer = answerText(events);
-      return /\b(closed|closure|not open|shut)\b/i.test(answer) && !/\b(not closed|no closure)\b/i.test(answer)
+      return /\b(closed|closure|not (?:be )?open|no public opening hours|shut)\b/i.test(answer) && !/\b(not closed|no closure)\b/i.test(answer)
         ? null : "Missed the closure on April 6, 2027";
     }
     default:
