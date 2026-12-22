@@ -208,3 +208,35 @@ it("never finishes a day cancelled inside a repair", async () => {
   fetchMock.mockImplementationOnce(async () => { active.abort(); throw new Error("cancelled"); });
   await expect(check(raw, active.signal)).rejects.toMatchObject({ name: "AbortError" });
 });
+
+it("requests concrete backups when two optional stops miss and keeps one verified backup beside a booking", async () => {
+  withMiss(1.26);
+  const result = await check(walkDay);
+  expect(result.activities).toMatchObject([
+    { name: "Lunch", time: "12:30", pin: { source: "auto" } },
+    { ...backup, pin: { source: "auto" }, travel: { source: "route" } },
+  ]);
+  expect(result.reason).toContain("Garden");
+  expect(result.reason).toContain(backup.name);
+  expect(result.checks?.conflicts).toBe(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  const item = request.text.format.schema.properties.changes.items;
+  expect(item.properties.backup.type).toBe("object");
+  expect(item.required).toContain("backup");
+});
+
+it("only keeps a partial repair when the remaining stops still have measured journeys", async () => {
+  withMiss(1.26);
+  route.mockResolvedValue(null);
+  await expect(check(walkDay)).rejects.toThrow(/confirm the map pin/);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("does not drop the remaining stop if it was a must-see", async () => {
+  withMiss(1.26);
+  await expect(check({ ...raw, activities: [activity, museum, { ...walkDay.activities[2], required: true }] }))
+    .rejects.toThrow(/confirm the map pin/);
+  const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  expect(request.text.format.schema.properties.changes.items.properties.backup.anyOf).toContainEqual({ type: "null" });
+});
