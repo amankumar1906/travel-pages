@@ -7,6 +7,7 @@ import { proposalTouchesDay } from "@itinerary/shared/change-preview";
 import { previewMove, type Finding, type Forecast } from "@/lib/planner";
 import { MAX_PIN_LOOKUPS } from "@/lib/places";
 import type { Discussion } from "./useDiscussion";
+import { CaptureNotice } from "./CaptureNotice";
 import { BotMark, Travelbot } from "./Travelbot";
 import { travelDuration, TravelTime } from "./TravelLeg";
 import styles from "./tools.module.css";
@@ -163,7 +164,10 @@ function Review({ doc, chat, children }: Props & { children: React.ReactNode }) 
         <button type="button" className={styles.link} disabled={locked} onClick={() => void chat.revert()}>Undo</button>
       </div>}
       {count > 0 && <>
-        {!thread.reviewed && <p>Azure OpenAI checks your stops, times, addresses and travel details. Azure Maps checks the forecast. Notes and photos stay out.</p>}
+        <p className={styles.disclosure}>
+          {!thread.reviewed && "Azure OpenAI checks your stops, times, addresses and travel details. Azure Maps checks the forecast. Notes and photos stay out."}
+          <CaptureNotice />
+        </p>
         <button type="button" className={thread.reviewed ? "btn btn-quiet" : "btn btn-primary"} disabled={locked}
           onClick={() => { top(); chat.unfocus(); void chat.review(); }}>
           {reviewing ? <><LoaderCircle className={styles.spin} size={16} /> Reviewing trip…</>

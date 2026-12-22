@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { OpsDetails, OpsEvent } from "@itinerary/schema";
 import { observeOutput, finishChecks } from "./ops-checks.ts";
 import { afterResponse } from "./ops-sink.ts";
-import { captureUntil } from "./ops-access.ts";
+import { captureEnabled } from "./ops-access.ts";
 import { standaloneSearch, modelRequest, modelResponse, withWebAnswer } from "./model-excerpts.ts";
 
 type Kind = OpsEvent["spans"][number]["kind"];
@@ -66,7 +66,7 @@ export async function traceRequest(request: Request, task: OpsEvent["task"], inp
     spans: [], evaluations: [],
   };
   const trace: Trace = { event, input, start: performance.now() };
-  if (eligible && (evaluation || captureUntil(request.headers.get("cookie") ?? undefined))) {
+  if (eligible && (evaluation || captureEnabled(request.headers.get("cookie") ?? undefined))) {
     trace.details = { id: event.id, source: evaluation ? "evaluation" : "operator", calls: [] };
   }
   const signal = request.signal;

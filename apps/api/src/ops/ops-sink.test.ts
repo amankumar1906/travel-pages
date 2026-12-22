@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 // Exercise the actual HTTP adapter and the database boundary, with a model
 // stream that stays open until the browser has received its first update.
-async function openStream() {
+async function openStream(cookie = "") {
   let model!: ReadableStreamDefaultController<Uint8Array>;
   const provider = vi.fn<typeof fetch>(() => Promise.resolve(new Response(
     new ReadableStream<Uint8Array>({ start(controller) { model = controller; } }),
@@ -33,7 +33,7 @@ async function openStream() {
   app.register(planningRoutes);
   const origin = await app.listen({ host: "127.0.0.1", port: 0 });
   const response = await send(origin + "/api/plan", {
-    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    method: "POST", headers: { cookie, "Content-Type": "application/json", Accept: "application/x-ndjson" },
     body: JSON.stringify(ask),
   });
   const reader = response.body!.getReader();
@@ -46,7 +46,8 @@ async function openStream() {
 it("records one trace after delivery, and a slow write only waits at shutdown", async () => {
   const { app, reader, id, model, query } = await openStream();
   let finish!: () => void;
-  query.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  const write = new Promise<void>(resolve => { finish = resolve; });
+  query.mockReturnValue(write);
   const delta = JSON.stringify({ plan: null, answer: "Which dates?" });
   const events = [
     { type: "response.output_text.delta", delta },
@@ -61,11 +62,16 @@ it("records one trace after delivery, and a slow write only waits at shutdown", 
     text += new TextDecoder().decode(value);
   }
   expect(text).toContain("Which dates?");
-  expect(query).toHaveBeenCalledOnce();
+  expect(query).toHaveBeenCalledTimes(2);
   const [kind, stored, payload] = query.mock.calls[0][1];
   expect({ kind, stored }).toEqual({ kind: "event", stored: id });
   expect(JSON.parse(payload)).toMatchObject({ task: "brief", modelCalls: 1, outcome: "ok" });
   expect(payload).not.toMatch(/Which dates|private/i);
+  const [detailsId, details] = query.mock.calls[1][1];
+  expect(detailsId).toBe(id);
+  expect(JSON.parse(details).calls).toMatchObject([{
+    request: expect.stringContaining(ask.message), response: expect.stringContaining("Which dates?"),
+  }]);
   let closed = false;
   const shutdown = app.close().then(() => { closed = true; });
   await new Promise(resolve => setImmediate(resolve));
@@ -74,8 +80,8 @@ it("records one trace after delivery, and a slow write only waits at shutdown", 
   await shutdown;
 });
 
-it("cancels the model call when the client disconnects and still records its trace", async () => {
-  const { app, reader, query, provider } = await openStream();
+it("cancels the model call when a client opts out and disconnects, retaining only the trace", async () => {
+  const { app, reader, query, provider } = await openStream("tp-capture=off");
   await reader.cancel();
   await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
   expect(provider.mock.calls[0][1]?.signal?.aborted).toBe(true);

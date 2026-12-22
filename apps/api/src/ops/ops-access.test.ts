@@ -62,32 +62,55 @@ it("fails closed when unconfigured and rejects arbitrary fields", async () => {
   expect(query).not.toHaveBeenCalled();
 });
 
-it("requires explicit authenticated capture, scoped to this browser and bounded by the viewer session", async () => {
-  const cookie = firstCookie((await login()).headers["set-cookie"]);
-  const write = (cookie: string, enabled: boolean, origin = "https://test.invalid") =>
-    app.inject({ url: url + "/capture", method: "POST", headers: { ...headers, cookie, origin }, payload: { enabled } });
-  const readCapture = (cookie: string) => read(cookie, "/capture");
-  expect(String((await logout(cookie)).headers["set-cookie"])).toContain("tp-capture=");
-  expect((await write("", true)).statusCode).toBe(401);
-  expect((await write(cookie, true, "https://unrelated.invalid")).statusCode).toBe(403);
-  expect((await readCapture(cookie)).json()).toEqual({ until: null });
-  const enabled = await write(cookie, true);
-  expect(enabled.statusCode).toBe(200);
-  const until = Date.now() + 15 * 60_000;
-  expect(enabled.json()).toEqual({ until });
-  expect(String(enabled.headers["set-cookie"])).toMatch(/HttpOnly/i);
-  expect(String(enabled.headers["set-cookie"])).toMatch(/SameSite=strict/i);
-  const ticket = firstCookie(enabled.headers["set-cookie"]);
-  expect(ticket).not.toContain(viewer);
-  expect((await readCapture(ticket)).statusCode).toBe(401);
-  expect((await readCapture(ticket.replace("tp-capture=", "tp-ops="))).statusCode).toBe(401);
-  expect((await readCapture(cookie + "; " + ticket)).json()).toEqual({ until });
-  expect((await readCapture(cookie + "; " + ticket + "x")).json()).toEqual({ until: null });
-  expect(String((await write(cookie + "; " + ticket, false)).headers["set-cookie"])).toContain("Max-Age=0");
-  vi.advanceTimersByTime(15 * 60_000);
-  expect((await readCapture(cookie + "; " + ticket)).json()).toEqual({ until: null });
-  vi.advanceTimersByTime(7 * 3600_000 + 44 * 60_000);
-  expect((await write(cookie, true)).json()).toEqual({ until: Date.now() + 60_000 });
+const preference = "/api/plan/capture";
+const getPreference = (cookie = "") => app.inject({ url: preference, headers: { ...headers, cookie } });
+const write = (url: string, cookie: string, enabled: boolean, origin = "https://test.invalid") =>
+  app.inject({ url, method: "POST", headers: { ...headers, cookie, origin }, payload: { enabled } });
+
+it("captures from the first anonymous call independently of dashboard access or elapsed time", async () => {
+  const first = await getPreference();
+  expect(first.statusCode).toBe(200);
+  expect(first.json()).toEqual({ enabled: true, available: true });
+  expect(first.headers["cache-control"]).toContain("no-store");
+  expect(first.headers["set-cookie"]).toBeUndefined();
+  const session = await login();
+  expect(String(session.headers["set-cookie"])).not.toContain("tp-capture");
+  const cookie = firstCookie(session.headers["set-cookie"]);
+  expect((await read(cookie, "/capture")).json()).toEqual(first.json());
+  vi.advanceTimersByTime(48 * 3600_000);
+  expect((await read(cookie, "/capture")).statusCode).toBe(401);
+  expect((await getPreference()).json()).toEqual(first.json());
+  expect(query).not.toHaveBeenCalled();
+});
+
+it("keeps a browser opt-out across sign-ins and sign-outs without granting access to logs", async () => {
+  const off = await write(preference, "", false);
+  expect(off.statusCode).toBe(200);
+  expect(off.json()).toEqual({ enabled: false, available: true });
+  const set = off.headers["set-cookie"]!;
+  expect(String(set)).toMatch(/Path=\/api;.*HttpOnly.*SameSite=Strict.*Secure/i);
+  const cookie = firstCookie(set);
+  expect((await read(cookie)).statusCode).toBe(401);
+  expect((await read(cookie, "/capture")).statusCode).toBe(401);
+  expect((await write(url + "/capture", cookie, true)).statusCode).toBe(401);
+  expect((await read(cookie, "/details/1f36af8f-7b21-4807-859f-354560ad7958")).statusCode).toBe(401);
+  const signed = firstCookie((await login()).headers["set-cookie"]) + "; " + cookie;
+  expect((await read(signed, "/capture")).json()).toEqual(off.json());
+  expect(String((await logout(signed)).headers["set-cookie"])).not.toContain("tp-capture");
+  vi.advanceTimersByTime(3600_000);
+  expect((await getPreference(cookie)).json()).toEqual(off.json());
+  expect((await getPreference()).json().enabled).toBe(true);
+  const on = await write(url + "/capture", signed, true);
+  expect(on.json()).toEqual({ enabled: true, available: true });
+  expect(String(on.headers["set-cookie"])).toContain("Max-Age=0");
+  expect(query).not.toHaveBeenCalled();
+});
+
+it("rejects cross-origin and malformed preferences", async () => {
+  expect((await write(preference, "", true, "https://unrelated.invalid")).statusCode).toBe(403);
+  const invalid = await app.inject({ url: preference, method: "POST", headers, payload: { enabled: "yes" } });
+  expect(invalid.statusCode).toBe(400);
+  expect(invalid.headers["set-cookie"]).toBeUndefined();
 });
 
 it("returns only authenticated, valid details and hides storage failures", async () => {

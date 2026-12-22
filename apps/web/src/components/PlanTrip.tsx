@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatDay, formatRange, pluralDays } from "@itinerary/schema";
 import { getBrief, startDraft, type BriefInput, type BriefProgress, type Plan } from "@/lib/draft";
+import { CaptureNotice } from "./editor/CaptureNotice";
 import { CoverPhoto } from "./editor/CoverPhoto";
 import { BotMark } from "./TravelbotArt";
 import styles from "./planning.module.css";
@@ -187,7 +188,7 @@ export function PlanTrip({ building, setBuilding, onCreated }: Props) {
             ? <button key="stop" type="button" onClick={cancel} aria-label="Stop reply"><Square size={14} fill="currentColor" /></button>
             : <button type="submit" aria-label="Send message" disabled={!message.trim() || building}><ArrowUp size={20} /></button>}
         </form>
-        <p id="planning-privacy" className={styles.note}>Leave out private details. Azure AI and anyone with the trip link can read your messages.</p>
+        <p id="planning-privacy" className={styles.note}>Leave out private details. Azure AI and anyone with the trip link can read your messages.<CaptureNotice /></p>
       </div>
     </section>
   );

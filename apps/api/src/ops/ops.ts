@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { opsRunSchema } from "@itinerary/schema";
 import type { Pool } from "../db.ts";
-import { authorized, captureCookie, captureUntil, sessionCookies, viewerUntil } from "./ops-access.ts";
+import { authorized, captureCookie, captureEnabled, sessionCookie, viewerUntil } from "./ops-access.ts";
 import { attachOpsSink } from "./ops-sink.ts";
 import { readDetails, recordRun, snapshot } from "./ops-store.ts";
 import { sameOrigin } from "../origin.ts";
@@ -33,10 +33,10 @@ export function attachOps(app: FastifyInstance, pool: Pool, token: string | unde
 
     ops.post("/api/ops", async (request, reply) => {
       if (!authorized(request.headers.authorization, process.env.OPS_VIEW_KEY)) return reply.code(401).send();
-      return reply.header("Set-Cookie", sessionCookies(true, secure(request))).code(204).send();
+      return reply.header("Set-Cookie", sessionCookie(true, secure(request))).code(204).send();
     });
     ops.delete("/api/ops", async (request, reply) =>
-      reply.header("Set-Cookie", sessionCookies(false, secure(request))).code(204).send());
+      reply.header("Set-Cookie", sessionCookie(false, secure(request))).code(204).send());
 
     ops.get("/api/ops", { onRequest: requireViewer }, async (request, reply) => {
       const query = windowQuery.safeParse(request.query);
@@ -46,17 +46,20 @@ export function attachOps(app: FastifyInstance, pool: Pool, token: string | unde
       } catch { return reply.code(503).send(); }
     });
 
-    ops.get("/api/ops/capture", { onRequest: requireViewer }, async request => ({
-      until: captureUntil(request.headers.cookie),
-    }));
-    ops.post("/api/ops/capture", { bodyLimit: 128, onRequest: requireViewer }, async (request, reply) => {
-      const expires = viewerUntil(request.headers.cookie);
-      if (!expires) return reply.code(401).send();
+    const preference = (enabled: boolean) => ({ enabled: !!token && enabled, available: !!token });
+    const readPreference = async (request: FastifyRequest) => preference(captureEnabled(request.headers.cookie));
+    const writePreference = async (request: FastifyRequest, reply: FastifyReply) => {
       const change = captureChange.safeParse(request.body);
       if (!change.success) return reply.code(400).send();
-      const { until, header } = captureCookie(change.data.enabled, expires, secure(request));
-      return reply.header("Set-Cookie", header).send({ until });
-    });
+      const { enabled } = change.data;
+      return reply.header("Set-Cookie", captureCookie(enabled, secure(request))).send(preference(enabled));
+    };
+
+    // The planner can change only its own browser preference, even before sign-in.
+    ops.get("/api/plan/capture", readPreference);
+    ops.post("/api/plan/capture", { bodyLimit: 128 }, writePreference);
+    ops.get("/api/ops/capture", { onRequest: requireViewer }, readPreference);
+    ops.post("/api/ops/capture", { bodyLimit: 128, onRequest: requireViewer }, writePreference);
 
     ops.get<{ Params: { id: string } }>("/api/ops/details/:id", { onRequest: requireViewer }, async (request, reply) => {
       const { id } = request.params;

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { opsDetailsSchema, opsEventSchema, type OpsDetails, type OpsEvent } from "@itinerary/schema";
 import { POST } from "../routes/plan.ts";
-import { captureCookie } from "./ops-access.ts";
 import { requestAzure } from "../planning/plan-service.ts";
 import { modelJson, startMapCall, traceOutput, traceRequest, traceStep } from "./ops-trace.ts";
 
@@ -204,12 +203,6 @@ it("keeps recent context, skips the checkpoint and records a failed memory check
     foldedTurns: 0, evaluations: expect.arrayContaining([{ check: "memory", pass: false }]) });
 });
 
-function optIn() {
-  const key = "demo-access-test-never-include";
-  vi.stubEnv("OPS_VIEW_KEY", key);
-  return captureCookie(true, Date.now() + 60_000, true).header.split(";")[0];
-}
-
 it.each([true, false])("records the source check separately from HTTP success, citations = %s", async cited => {
   const query = "Getty Center visiting hours";
   const source = { type: "url_citation", url: "https://www.getty.edu/visit/", title: "Untrusted title" };
@@ -223,7 +216,7 @@ it.each([true, false])("records the source check separately from HTTP success, c
     completed(result, { ...result, id: "second-action", action: { type: "open_page", url: source.url } },
       { type: "message", content: [{ type: "output_text", text: answer, annotations: cited ? [source] : [] }] }),
   ));
-  const response = await post(chat, { cookie: optIn(), "x-travelbot-web": "1" });
+  const response = await post(chat, { "x-travelbot-web": "1" });
   const body = await response.text();
   expect(body.includes(source.url)).toBe(cited);
   await pending[0]();
@@ -245,7 +238,7 @@ it.each([true, false])("records the source check separately from HTTP success, c
 it("marks a skipped required lookup as a failed source check and suppresses its unverified text", async () => {
   azure.mockResolvedValueOnce(sse(delta("Unverified guess"), completed()));
   const response = await post({ ...chat, message: "What are the opening hours?" },
-    { cookie: optIn(), "x-travelbot-web": "1" });
+    { "x-travelbot-web": "1" });
   expect(await response.text()).not.toContain("Unverified guess");
   await pending[0]();
   expect(records[0]).toMatchObject({
@@ -254,7 +247,7 @@ it("marks a skipped required lookup as a failed source check and suppresses its 
   expect(samples[0].calls[0].response).not.toContain("Unverified guess");
 });
 
-it("pairs each tool request and final answer to its own indexed model span, never to the snapshot", async () => {
+it("captures tool and answer calls on the first signed-out chat while keeping text out of the snapshot", async () => {
   const route = { type: "function_call", name: "calculate_route", call_id: "opaque-call", status: "completed",
     arguments: JSON.stringify({ fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "drive" }) };
   azure.mockResolvedValueOnce(sse(completed(route)))
@@ -262,7 +255,7 @@ it("pairs each tool request and final answer to its own indexed model span, neve
     .mockResolvedValueOnce(sse(delta("We could"), delta(" walk."), { type: "response.completed",
       response: { status: "completed", model: "example-123", output: [],
         usage: { input_tokens: 445, output_tokens: 82, input_tokens_details: { cached_tokens: 123 } } } }));
-  const response = await post(chat, { cookie: optIn(), "x-travelbot-web": "1" });
+  const response = await post(chat, { "x-travelbot-web": "1" });
   expect(await response.text()).toContain("walk");
   await pending[0]();
   expect(samples).toHaveLength(1);
@@ -288,12 +281,11 @@ it("reports the final model count in authenticated evaluation chat only", async 
   }
 });
 
-it("keeps every booking and ordinary or forged request out of the detail store", async () => {
-  const cookie = optIn();
+it("keeps bookings and opted-out requests out of the detail store", async () => {
   for (const [body, headers] of [
-    [{ ...chat, bookingText: "PNR demo-ticket" }, { cookie }],
-    [{ ...chat, image: "data:image/jpeg;base64,/9j//9k=" }, { cookie }],
-    [chat, { cookie: cookie + "x" }], [chat, {}],
+    [{ ...chat, bookingText: "PNR demo-ticket" }, {}],
+    [{ ...chat, image: "data:image/jpeg;base64,/9j//9k=" }, {}],
+    [chat, { cookie: "tp-capture=off" }], [chat, { cookie: "other=1; tp-capture=off; more=1" }],
   ] as [object, Record<string,string>][]) {
     azure.mockResolvedValueOnce(sse(delta("Sample answer"), completed()));
     await (await post(body, headers)).text();
@@ -318,7 +310,7 @@ it("keeps evaluation payloads accessible by trace ID but separate from productio
 });
 
 it("preserves start order for concurrent calls and hides error bodies when a retry fails", async () => {
-  const request = new Request("https://test.invalid/api/plan", { headers: { cookie: optIn() } });
+  const request = new Request("https://test.invalid/api/plan");
   const reply = (text: string) => Response.json({ status: "completed", output_text: text });
   azure.mockResolvedValueOnce(reply("First day")).mockResolvedValueOnce(reply("Second day"))
     .mockResolvedValueOnce(new Response("secret provider details", { status: 429 }));

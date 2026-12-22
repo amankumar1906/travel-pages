@@ -1,4 +1,4 @@
-// Only for signed operator captures and controlled evaluations. This is an
+// For eligible model calls and controlled evaluations. This is an
 // allowlisted view of provider data, never a dump of the HTTP request.
 type Fields = Record<string, unknown>;
 const object = (data: unknown): data is Fields => !!data && typeof data === "object" && !Array.isArray(data);

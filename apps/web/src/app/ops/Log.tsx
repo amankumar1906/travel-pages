@@ -60,7 +60,7 @@ function Trace({ row }: { row: Row }) {
       {call !== undefined && <ModelCalls traceId={row.id} index={call} />}
       {!captured && row.modelCalls > 0 && <p className={s.note}>
         {row.task === "booking" ? "Booking requests and responses stay private." :
-          "No model text saved. Turn on Capture my calls in Request log for future sample trips."}
+          "No model text was saved for this request. Capture applies only to new requests."}
       </p>}
       {stages.length === 64 && <p className={s.note}>Showing up to 64 steps.</p>}
     </div>}

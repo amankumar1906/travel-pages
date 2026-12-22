@@ -72,7 +72,7 @@ function Dashboard({ data }: { data: OpsSnapshot }) {
     </>}
     {tab === "Evaluations" && <Evaluations data={data} inspect={check => open("Request log", check)} />}
     {tab === "Request log" && <Log events={data.events} check={rule} clear={() => setRule(undefined)} />}
-    <footer className={s.foot}>Times are local. Requests record timings and checks by default. Model text is limited to evaluations and opted-in captures. Attachments are excluded.</footer>
+    <footer className={s.foot}>Times are local. Only evaluations and browsers with capture enabled save model text. Booking requests are excluded.</footer>
   </>;
 }
 
@@ -153,7 +153,7 @@ export default function Operations() {
     }}>
       <KeyRound size={26} aria-hidden />
       <h1>Operations</h1>
-      <p>Use your private access key to inspect requests and Travelbot evaluations.</p>
+      <p>Eligible AI calls are captured by default, even when this dashboard is closed. Use sample trips only. You can turn capture off for this browser in the request log.</p>
       <label className="field"><span className="label">Access key</span>
         <input className="input" type="password" name="key" autoComplete="current-password" required /></label>
       {error && <p role="alert" className="error">{error}</p>}

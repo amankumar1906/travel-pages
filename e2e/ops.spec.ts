@@ -47,12 +47,27 @@ test("operations is unlinked and protected, with read-only sessions, traces and 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.getByText("Mismatch", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Request log" }).click();
+  const capture = page.getByRole("switch", { name: "Capture my calls" });
+  await expect(capture).toBeChecked();
+  await expect(capture).toHaveAccessibleDescription(/On in this browser.*turn it off.*sample trips.*24 hours/i);
+  await capture.click();
+  await expect(capture).not.toBeChecked();
+  await page.reload();
+  await page.getByRole("button", { name: "Request log" }).click();
+  await expect(capture).toBeEnabled();
+  await expect(capture).not.toBeChecked();
+  await capture.click();
+  await expect(capture).toBeChecked();
+  await page.reload();
+  await page.getByRole("button", { name: "Request log" }).click();
+  await expect(capture).toBeChecked();
   await page.getByLabel("Request type").selectOption("brief");
   await page.getByRole("button", { name: /Trip outline/ }).first().click();
   await expect(page.getByText(/HTTP \d+/)).toBeVisible();
   await page.getByLabel("Request window").selectOption("1");
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(capture).toBeChecked();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByLabel("Access key")).toBeVisible();
   expect((await page.request.get("/api/ops")).status()).toBe(401);
@@ -84,7 +99,7 @@ test("model inspection loads only the selected trace, matches call numbers and k
   const changes: boolean[] = [];
   await page.route("**/api/ops/capture", route => {
     if (route.request().method() === "POST") changes.push(route.request().postDataJSON().enabled);
-    return route.fulfill({ json: { until: changes.at(-1) ? Date.now() + 900_000 : null } });
+    return route.fulfill({ json: { available: true, enabled: changes.at(-1) ?? true } });
   });
   const requests: string[] = [];
   await page.route("**/api/ops/details/*", route => {
@@ -101,16 +116,16 @@ test("model inspection loads only the selected trace, matches call numbers and k
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
   await button("Request log").click();
   const capture = page.getByRole("switch", { name: "Capture my calls" });
-  await expect(capture).toBeEnabled();
+  await expect(capture).toBeChecked();
+  await button(/Day planning/).click();
+  await expect(button(/Azure AI call/)).toHaveCount(0);
+  await expect(page.getByText(/Capture applies only to new requests/)).toBeVisible();
+  await expect(page.getByText(/Turn on Capture my calls/)).toHaveCount(0);
+  await capture.click();
   await expect(capture).not.toBeChecked();
   await capture.click();
   await expect(capture).toBeChecked();
-  await capture.click();
-  await expect(capture).not.toBeChecked();
-  expect(changes).toEqual([true, false]);
-
-  await button(/Day planning/).click();
-  await expect(button(/Azure AI call/)).toHaveCount(0);
+  expect(changes).toEqual([false, true]);
   await button(/Travelbot/).click();
   const second = button(/Azure AI call 2/);
   await expect(second).toBeVisible();

@@ -1,60 +1,31 @@
 import { useEffect, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { OpsDetails } from "@itinerary/schema";
-import { count, elapsed, time } from "./metrics";
+import { count, elapsed } from "./metrics";
+import { useCapturePreference } from "@/lib/useCapturePreference";
 import s from "./ops.module.css";
 
 export function CaptureSwitch() {
-  const [until, setUntil] = useState<number | null>(null);
-  const [pending, setPending] = useState(true);
-  const [error, setError] = useState("");
   const hint = useId();
-
-  async function capture(signal?: AbortSignal, enabled?: boolean) {
-    try {
-      const response = await fetch("/api/ops/capture", {
-        signal, cache: "no-store", redirect: "error",
-        ...(enabled !== undefined && {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
-        }),
-      });
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!signal?.aborted) setUntil(data.until);
-    } catch {
-      if (!signal?.aborted) setError("Couldn’t confirm capture status. Reopen the request log or sign in again.");
-    } finally {
-      if (!signal?.aborted) setPending(false);
-    }
-  }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    queueMicrotask(() => { if (!controller.signal.aborted) void capture(controller.signal); });
-    return () => controller.abort();
-  }, []);
-  useEffect(() => {
-    if (!until) return;
-    const timer = setTimeout(() => setUntil(null), until - Date.now());
-    return () => clearTimeout(timer);
-  }, [until]);
-
+  const { state, saving, refresh } = useCapturePreference("/api/ops/capture");
+  const pending = state === "loading" || saving;
+  const active = state === "on";
+  const error = state === "error";
+  if (state === "unavailable") return <p className={s.note}>Model capture is unavailable on this server.</p>;
   return <div className={s.capture}>
     <label>
-      <input type="checkbox" role="switch" aria-describedby={hint} checked={!!until}
-        disabled={pending || !!error} onChange={e => {
-          setPending(true);
-          void capture(undefined, e.target.checked);
-        }} />
+      <input type="checkbox" role="switch" aria-describedby={hint} checked={active}
+        disabled={pending || error} onChange={e => void refresh(e.target.checked)} />
       Capture my calls
     </label>
     <div>
       <p className={s.note} id={hint}>
-        {until ? <strong>On until {time(new Date(until).toISOString())}. </strong> : "Capture this browser’s next 15 minutes of AI calls. "}
+        {!error && (pending ? "Checking capture status… " : active
+          ? <><strong>On in this browser.</strong> Capture stays on until you turn it off. </>
+          : "Off in this browser. Turn on to capture new AI calls. ")}
         Use sample trips only. Ops viewers can read redacted requests and responses for 24 hours.
-        {until && " Refresh after a new request to inspect it."}
       </p>
-      {error && <p className={s.warning} role="alert">{error}</p>}
+      {error && <p className={s.warning} role="alert">Couldn’t confirm capture status. Reopen the request log or sign in again.</p>}
     </div>
   </div>;
 }

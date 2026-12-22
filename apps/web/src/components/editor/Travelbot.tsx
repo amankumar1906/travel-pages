@@ -10,6 +10,7 @@ import { type Doc } from "@itinerary/shared/editor";
 import type { Discussion } from "./useDiscussion";
 import { directions, travelDuration } from "./TravelLeg";
 import { TicketPreview } from "./TicketPreview";
+import { CaptureNotice } from "./CaptureNotice";
 import { AirMail, BotMark as PaperPlane } from "../TravelbotArt";
 import styles from "./tools.module.css";
 
@@ -251,10 +252,12 @@ export function Travelbot({ doc, chat, children }: Props & { children: React.Rea
             : <button type="submit" className={styles.send} disabled={locked || reading || (!chat.draft.trim() && !attachment)} aria-label="Send message"><ArrowUp size={19} /></button>}
         </div>
       </form>
-      <p className={styles.disclosure}>{attachment ? "Remove private codes before sending to Azure AI. Messages and proposed card details are shared with this trip." :
+      <p className={styles.disclosure}>{attachment ? "Remove private codes before sending to Azure AI. Messages and proposed card details are shared with this trip. Booking uploads are excluded from AI logs." :
         <>Azure AI sees your stops, stays and messages. Public queries may go to Azure web search.{" "}
           {chat.shared ? "Anyone with this trip link can read the chat." : "Save a copy to keep your conversation."}</>}
-        {pending && " A new message replaces the pending proposal."}</p>
+        {pending && " A new message replaces the pending proposal."}
+        <CaptureNotice />
+      </p>
     </footer>
   </>;
 }
