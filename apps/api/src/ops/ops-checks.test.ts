@@ -106,6 +106,19 @@ describe("web evidence in Travelbot", () => {
     expect(ordinary.evaluations).not.toContainEqual(expect.objectContaining({ check: "sources" }));
   });
 
+  it("counts the search and Maps handoff toward the tool limits without grading a citation", () => {
+    for (const [modelCalls, tools, pass] of [[4, 4, true], [4, 5, false], [5, 4, false]] as const) {
+      const e = event("chat");
+      e.modelCalls = modelCalls;
+      e.tools = tools;
+      e.spans.push(search);
+      e.webOutcome = "continued";
+      finishChecks(e, {});
+      expect(e.webSources).toBe(0);
+      expect(e.evaluations).toEqual([{ check: "budget", pass }]);
+    }
+  });
+
   it("counts native web within four agent rounds, in addition to three custom lookups", () => {
     for (const [spans, modelCalls, tools, pass] of [
       [[search], 1, 1, true], [[search], 4, 4, true], [[search, memory], 5, 4, true],

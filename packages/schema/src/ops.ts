@@ -29,7 +29,7 @@ export const opsEventSchema = z.strictObject({
   foldedTurns: count.optional(),
   memoryUsed: z.boolean().optional(),
   webSources: count.max(5).optional(),
-  webOutcome: z.enum(["cited", "uncited", "failed", "skipped", "empty", "placeholder", "invalid"]).optional(),
+  webOutcome: z.enum(["cited", "uncited", "continued", "failed", "skipped", "empty", "placeholder", "invalid"]).optional(),
   mapsCalls: count,
   tools: count,
   days: count,

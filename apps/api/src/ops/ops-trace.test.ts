@@ -277,6 +277,29 @@ it.each(["failed", "invalid", "empty", "placeholder"] as const)("records a %s we
   expect(JSON.stringify([records, samples])).not.toContain(rejected);
 });
 
+it("tracks a completed search followed by a place lookup without treating it as a web answer", async () => {
+  const request = new Request("https://test.invalid/api/plan");
+  azure.mockResolvedValueOnce(Response.json({ status: "completed", output: [
+    { type: "web_search_call", status: "completed", action: { type: "search", query: "Private query" } },
+    { type: "function_call", name: "locate_place", arguments: "{}", call_id: "private-call" },
+  ] }));
+  await traceRequest(request, "chat", chat, async () => {
+    const response = await requestAzure({ input: "Suggest a nearby stop" }, request.signal);
+    const finish = startWebLookup();
+    await modelJson(response);
+    finish("continued", "Unpublished answer");
+    return Response.json({});
+  });
+  await pending[0]();
+  expect(records[0]).toMatchObject({
+    webOutcome: "continued", webSources: 0,
+    spans: [{ kind: "model", ok: true }, { kind: "web", ok: true }],
+    evaluations: [{ check: "budget", pass: true }],
+  });
+  expect(samples[0].calls[0].response).toContain("locate_place");
+  expect(JSON.stringify([records, samples])).not.toMatch(/Private query|private-call|Unpublished answer/);
+});
+
 it("captures tool and answer calls on the first signed-out chat while keeping text out of the snapshot", async () => {
   const route = { type: "function_call", name: "calculate_route", call_id: "opaque-call", status: "completed",
     arguments: JSON.stringify({ fromDay: 0, fromStop: 0, toDay: 0, toStop: 1, mode: "drive" }) };

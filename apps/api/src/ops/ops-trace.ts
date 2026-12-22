@@ -190,7 +190,7 @@ export function startWebLookup() {
   return (outcome: NonNullable<OpsEvent["webOutcome"]>, answer?: string) => {
     // A completed lookup can still fail the independent citation check.
     const answered = outcome === "cited" || outcome === "uncited";
-    end(answered || outcome === "empty" || outcome === "placeholder");
+    end(answered || outcome === "continued" || outcome === "empty" || outcome === "placeholder");
     if (!trace || trace.closed) return;
     trace.event.webOutcome = outcome;
     if (!call || call.status !== "completed") return;

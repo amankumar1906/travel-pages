@@ -13,6 +13,7 @@ const spans = { model: "Azure AI", web: "Web search", maps: "Azure Maps", weathe
 const webOutcomes: Record<NonNullable<OpsEvent["webOutcome"]>, string> = {
   cited: "Web search completed with valid citations",
   uncited: "Search completed. Some or all of the reply lacked citations.",
+  continued: "Search completed. Travelbot requested a Maps lookup before answering.",
   failed: "Web search failed",
   skipped: "The model skipped a required web search",
   empty: "Search completed without a usable answer",
@@ -44,9 +45,10 @@ function Trace({ row }: { row: Row }) {
       row.task === "draft" && count(row.conflicts, "conflict"),
       row.savedMinutes > 0 && count(row.savedMinutes, "minute") + " saved",
     ].filter(Boolean).join(" · ")}</p>}
+    {row.webOutcome === "continued" && <p className={s.note}>{webOutcomes.continued}</p>}
     {row.evaluations.map(g => <div key={g.check} className={s.grade}>
       <span className={g.pass ? s.good : s.bad}>{g.pass ? "Pass" : "Fail"}</span>{" "}
-      {g.check === "sources" && row.webOutcome ? webOutcomes[row.webOutcome] : checks[g.check]}</div>)}
+      {g.check === "sources" && row.webOutcome && row.webOutcome !== "continued" ? webOutcomes[row.webOutcome] : checks[g.check]}</div>)}
     {!!stages.length && <div className={s.timeline}>
       <h3>Request timeline</h3>
       <p className={s.note}>Overlapping bars ran at the same time. Model timing includes reading the response.

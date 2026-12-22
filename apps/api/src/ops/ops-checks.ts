@@ -109,7 +109,10 @@ export function finishChecks(event: OpsEvent, input: unknown) {
     const memory = event.spans.find(s => s.kind === "memory");
     if (memory) grade(event, "memory", memory.ok);
     const web = event.spans.filter(s => s.kind === "web");
-    if (web.length || event.webSources !== undefined) {
+    // A search may request a Maps lookup before offering any claim to cite.
+    if (event.webOutcome === "continued" && event.webSources === undefined) {
+      event.webSources = 0;
+    } else if (web.length || event.webSources !== undefined) {
       event.webSources ??= 0;
       const cited = event.webOutcome === undefined || event.webOutcome === "cited";
       grade(event, "sources", !booking && web.length === 1 && web[0].ok && cited && event.webSources > 0);

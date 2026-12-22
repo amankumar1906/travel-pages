@@ -925,3 +925,55 @@ it("limits a partial stay correction to one retry and never saves the incomplete
   expect(mock).toHaveBeenCalledTimes(2);
   expect(resolvePlace).not.toHaveBeenCalled();
 });
+
+it.each([
+  "Give me alternative", "Yes something closeby I can go to", "?",
+  "Suggest a replacement for Tongva Park I have already done that",
+])(
+  "continues from web search to a place lookup before answering '%s'", async message => {
+    const nearby = { name: "Palisades Park", address: "Ocean Avenue, Santa Monica, CA" };
+    const search = { type: "web_search_call", status: "completed", action: { type: "search", query: "search term" } };
+    const preamble = { type: "message", phase: "commentary",
+      content: [{ type: "output_text", text: "Just a tool preamble", annotations: [] }] };
+    const suggestion = "Try Palisades Park, along Ocean Avenue near Santa Monica Pier.";
+    vi.mocked(resolvePlace).mockResolvedValueOnce({ lat: 34.014, lon: -118.498 });
+    mock.mockResolvedValueOnce(step(complete(...(message === "?" ? [preamble] : []), search, action("map-1", "locate_place", nearby))))
+      .mockResolvedValueOnce(step(delta(suggestion), complete()));
+    const response = await streamChat({
+      task: "chat", message, days: [{ date: "2026-12-29", stops: [{ name: "Santa Monica Pier" }, { name: "Tongva Park" }] }],
+      history: [{ role: "assistant", text: "Would you like a nearby backup?" }],
+    }, signal, true, true, true, true, true);
+    const events = (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+    expect(events.find(e => e.type === "delta")?.text).toEqual(suggestion);
+    expect(events.at(-1)).toEqual({ type: "done", change: null });
+    expect(resolvePlace).toHaveBeenCalledTimes(1);
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(requestAt(1).input.at(-1)).toMatchObject({ type: "function_call_output", call_id: "map-1" });
+    expect(requestAt(1).tools).not.toContainEqual({ type: "web_search" });
+    expect(requestAt(1).tools).not.toContainEqual(expect.objectContaining({ name: "replace_stop" }));
+    expect(JSON.stringify(requestAt(1).input)).not.toMatch(/search term|Just a tool preamble/);
+    expect(events.filter(e => e.type === "progress").map(e => e.stage)).toEqual(["web", "place"]);
+  },
+);
+
+it("keeps a search without a cited answer read-only even if the next model step asks for an edit", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  mock.mockResolvedValueOnce(step(complete({ type: "web_search_call", status: "completed" },
+    action("check", "locate_place", candidate))))
+    .mockResolvedValueOnce(ask("edit", "replace_stop", swap));
+  const response = await streamChat(checkedTrip, signal, true, true, true, true, true);
+  const events = (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(events.some(e => e.type === "progress" && e.stage === "proposal")).toBe(false);
+});
+
+it("never routes a failed web search into a place lookup", async () => {
+  mock.mockResolvedValueOnce(step(complete({ type: "web_search_call", status: "failed" },
+    action("check", "locate_place", candidate))));
+  const response = await streamChat(checkedTrip, signal, true, true, true, true, true);
+  const events = (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(resolvePlace).not.toHaveBeenCalled();
+  expect(mock).toHaveBeenCalledOnce();
+});
