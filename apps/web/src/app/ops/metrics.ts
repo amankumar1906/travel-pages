@@ -15,7 +15,7 @@ export const checks: Record<Check, string> = {
   dates: "Heading count matches trip dates", outline: "Distinct day headings", coverage: "All planned stops have pins",
   connections: "Travel times between stops", order: "Start times in order, no flagged conflicts",
   completion: "All requested days returned", target: "Valid card position", grounding: "New venue has a pin",
-  memory: "Older turns summarized successfully", sources: "Web search returned source links",
+  memory: "Older turns summarized successfully", sources: "Web citation check",
   budget: "Within model and tool limits", booking: "Booking only adds or updates, without notes",
 };
 

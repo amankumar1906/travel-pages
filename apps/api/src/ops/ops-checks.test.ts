@@ -80,6 +80,16 @@ describe("web evidence in Travelbot", () => {
     expect(JSON.stringify(e)).not.toMatch(/Private|getty|https:/);
   });
 
+  it("keeps the citation check open on a partially cited multi-part answer", () => {
+    const e = event("chat");
+    e.spans.push(search);
+    e.webOutcome = "uncited";
+    observeOutput(e, {}, { type: "sources", sources: [source] });
+    finishChecks(e, {});
+    expect(e.webSources).toBe(1);
+    expect(e.evaluations).toContainEqual({ check: "sources", pass: false });
+  });
+
   it("flags missing, unsafe or unverified links even when the request succeeded", () => {
     for (const [span, sources] of [
       [search, undefined], [search, []], [search, [{ ...source, url: "javascript:alert(1)" }]],

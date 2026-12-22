@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatEventSchema } from "@itinerary/shared/chat";
-import { requiresWeb } from "./web-search.ts";
+import { requiresWeb, webAnswer } from "./web-search.ts";
 import { POST } from "../routes/plan.ts";
 
 const provider = vi.fn<typeof fetch>();
@@ -98,13 +98,11 @@ it("does not stream a guess if the model skips a required search for current hou
   expect(events.at(-1)).toEqual({ type: "done", change: null });
 });
 
-it.each(["failed", "no web call", "no citation", "unsafe link", "unverified", "over budget"])(
-  "never publishes uncited answers or unverified streaming text (%s)", async cause => {
+it.each(["failed", "no web call", "unverified", "over budget"])(
+  "rejects incomplete searches and provider placeholders (%s)", async cause => {
     const data = structuredClone(result);
     if (cause === "failed") data.output[0].status = "failed";
     if (cause === "no web call") data.output.shift();
-    if (cause === "no citation") data.output[1].content![0].annotations = [];
-    if (cause === "unsafe link") data.output[1].content![0].annotations[0].url = "javascript:alert(1)";
     if (cause === "unverified") data.output[1].content![0].text = "UNVERIFIED";
     if (cause === "over budget") data.output.unshift(data.output[0], data.output[0]);
     provider.mockResolvedValueOnce(searched(data));
@@ -254,4 +252,78 @@ it("uses the selected visit for an indirect question without inventing a time", 
   expect(reply).toContain("Getty Center");
   expect(reply).toContain("Tue 6 Apr");
   expect(reply).not.toMatch(/\d\d:\d\d/);
+});
+
+const possibleClosure = "Venice canals seem to be closed on that day";
+const tentative = "I didn’t find a closure notice for December 29. That doesn’t guarantee the paths will be open. I’d keep the 10:00 walk for now.";
+
+it("lets the model explain a negative search result instead of requiring a placeholder", async () => {
+  provider.mockResolvedValueOnce(step("", result.output[0],
+    { type: "message", phase: "final_answer", content: [{ type: "output_text", text: tentative }] }));
+  const events = await chat(possibleClosure);
+  expect(payload(0).tool_choice).toEqual({ type: "web_search" });
+  expect(payload(0).instructions).not.toContain("return only UNVERIFIED");
+  expect(events).toEqual([{ type: "progress", stage: "web" }, { type: "delta", text: tentative },
+    { type: "done", change: null }]);
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+it.each(["missing", "unsafe"])("keeps completed advice with a caveat and no edit when citations are %s", async reason => {
+  const [lookup, message] = structuredClone(result.output);
+  if (reason === "missing") message.content![0].annotations = [];
+  else message.content![0].annotations[0].url = "javascript:alert(1)";
+  const change = { type: "function_call", status: "completed", name: "remove_stop", call_id: "call-1",
+    arguments: JSON.stringify({ day: 0, stop: 0 }) };
+  provider.mockResolvedValueOnce(step("Unverified draft", lookup, message, change));
+  const events = await chat();
+  expect(events.map(e => e.type)).toEqual(["progress", "delta", "done"]);
+  const shown = events.find(e => e.type === "delta")?.text;
+  expect(shown).toContain(finding);
+  expect(shown).toMatch(/couldn’t verify|couldn’t confirm/);
+  expect(shown).not.toMatch(/Unverified draft|javascript|alert/);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+});
+
+it("keeps the useful parts of a multi-part reply and shows only valid links", async () => {
+  const [lookup, message] = structuredClone(result.output);
+  message.content!.push({ type: "output_text", text: "Leave time for lunch.", annotations: [] });
+  provider.mockResolvedValueOnce(step("", lookup, message));
+  const events = await chat();
+  expect(events).toContainEqual({ type: "sources", sources: [citation] });
+  const shown = events.find(e => e.type === "delta")?.text;
+  expect(shown).toContain(finding);
+  expect(shown).toContain("Leave time for lunch.");
+});
+
+it("caps the displayed references instead of discarding a well-sourced answer", async () => {
+  const data = structuredClone(result);
+  const part = data.output[1].content![0];
+  part.annotations = Array.from({length: 6}, (_, i) => ({type: "url_citation", title: "Visit", url: citation.url + "?n=" + i}));
+  provider.mockResolvedValueOnce(searched(data));
+  const events = await chat();
+  expect(events.find(e => e.type === "sources")?.sources).toHaveLength(5);
+  expect(events).toContainEqual({ type: "delta", text: finding });
+});
+
+it("does not show provider commentary in place of a final answer", async () => {
+  provider.mockResolvedValueOnce(step("", { ...result.output[1], phase: "commentary" }, result.output[0]));
+  const events = await chat();
+  expect(JSON.stringify(events)).not.toContain(finding);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+});
+
+
+it("distinguishes the original placeholder from a failed search", () => {
+  const message = { type: "message", phase: "final_answer", content: [
+    { type: "output_text", text: "UNVERIFIED", annotations: [] },
+  ] };
+  expect(webAnswer([result.output[0], message])).toEqual({ outcome: "placeholder" });
+  expect(webAnswer([{ type: "web_search_call", status: "failed" }, message])).toEqual({ outcome: "failed" });
+});
+
+it("uses the public host for a missing title without weakening URL validation", async () => {
+  const [lookup, message] = structuredClone(result.output);
+  message.content![0].annotations[0].title = "";
+  provider.mockResolvedValueOnce(step("", lookup, message));
+  expect(await chat()).toContainEqual({ type: "sources", sources: [{ ...citation, title: "www.getty.edu" }] });
 });

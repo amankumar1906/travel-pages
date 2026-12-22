@@ -111,7 +111,8 @@ export function finishChecks(event: OpsEvent, input: unknown) {
     const web = event.spans.filter(s => s.kind === "web");
     if (web.length || event.webSources !== undefined) {
       event.webSources ??= 0;
-      grade(event, "sources", !booking && web.length === 1 && web[0].ok && event.webSources > 0);
+      const cited = event.webOutcome === undefined || event.webOutcome === "cited";
+      grade(event, "sources", !booking && web.length === 1 && web[0].ok && cited && event.webSources > 0);
     }
     // A native web lookup runs inside one of the four chat rounds. Only
     // memory compaction can add a model call outside the agent loop.

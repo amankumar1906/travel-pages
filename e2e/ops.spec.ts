@@ -163,3 +163,29 @@ test("model inspection loads only the selected trace, matches call numbers and k
   await expect(page.getByText(/expired/i)).toBeVisible();
   expect(requests.at(-1)).toBe(expired);
 });
+
+test("a completed search with missing citations is distinct from a failed web tool", async ({ page }) => {
+  const now = new Date().toISOString();
+  const event = (webOutcome: string) => ({
+    id: randomUUID(), at: now, task: "chat", outcome: "ok", status: 200, durationMs: 2500,
+    modelCalls: 1, mapsCalls: 0, tools: 1, days: 0, stops: 0, pins: 0, legs: 0, routed: 0, repairs: 0,
+    adjusted: 0, conflicts: 0, savedMinutes: 0, proposal: false, issue: "none", webSources: 0, webOutcome,
+    evaluations: [{ check: "sources", pass: false }],
+    spans: [{ kind: "model", startMs: 0, durationMs: 2400, ok: true },
+      { kind: "web", startMs: 300, durationMs: 1800, ok: webOutcome !== "failed" }],
+  });
+  await page.route("**/api/ops?hours=*", route => route.fulfill({ json: {
+    asOf: now, hours: 24, truncated: false, runs: [], events: ["uncited", "placeholder", "failed"].map(event),
+  } }));
+  await page.goto("/ops");
+  await page.getByRole("button", { name: "Request log" }).click();
+  const entries = page.getByRole("button", { name: /Travelbot/ });
+  await entries.nth(0).click();
+  await expect(page.getByText(/Some or all of the reply lacked citations/)).toBeVisible();
+  await expect(page.getByText("Web search · Failed")).toHaveCount(0);
+  await entries.nth(1).click();
+  await expect(page.getByText(/The model returned only UNVERIFIED/)).toBeVisible();
+  await entries.nth(2).click();
+  await expect(page.getByText("Web search · Failed")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

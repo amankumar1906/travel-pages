@@ -187,11 +187,15 @@ export function startWebLookup() {
   const end = span("web");
   const trace = traces.getStore();
   const call = trace?.details?.calls.at(-1);
-  return (ok: boolean, answer?: string) => {
-    end(ok);
-    if (trace?.closed || !call || call.status !== "completed") return;
+  return (outcome: NonNullable<OpsEvent["webOutcome"]>, answer?: string) => {
+    // A completed lookup can still fail the independent citation check.
+    const answered = outcome === "cited" || outcome === "uncited";
+    end(answered || outcome === "empty" || outcome === "placeholder");
+    if (!trace || trace.closed) return;
+    trace.event.webOutcome = outcome;
+    if (!call || call.status !== "completed") return;
     try {
-      const reply = withWebAnswer(call.response, ok ? answer : undefined);
+      const reply = withWebAnswer(call.response, answered ? answer : undefined);
       call.response = reply.text;
       if (reply.truncated) call.truncated = true;
     } catch { call.response = '{"status":"unavailable"}'; }

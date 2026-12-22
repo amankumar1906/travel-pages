@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { opsDetailsSchema, opsEventSchema, type OpsDetails, type OpsEvent } from "@itinerary/schema";
 import { POST } from "../routes/plan.ts";
 import { requestAzure } from "../planning/plan-service.ts";
-import { modelJson, startMapCall, traceOutput, traceRequest, traceStep } from "./ops-trace.ts";
+import { modelJson, startMapCall, startWebLookup, traceOutput, traceRequest, traceStep } from "./ops-trace.ts";
 
 const pending: Array<() => Promise<void>> = [];
 const records: OpsEvent[] = [];
@@ -222,7 +222,8 @@ it.each([true, false])("records the source check separately from HTTP success, c
   await pending[0]();
   expect(records[0]).toMatchObject({
     status: 200, outcome: "ok", tools: 1, modelCalls: 1, mapsCalls: 0,
-    spans: [{ kind: "model", ok: true }, { kind: "web", ok: cited }],
+    webOutcome: cited ? "cited" : "uncited",
+    spans: [{ kind: "model", ok: true }, { kind: "web", ok: true }],
     evaluations: expect.arrayContaining([{ check: "sources", pass: cited }, { check: "budget", pass: true }]),
   });
   expect(records[0].webSources).toBe(Number(cited));
@@ -231,7 +232,12 @@ it.each([true, false])("records the source check separately from HTTP success, c
   expect(first.request).toContain(chat.message);
   expect(first.response).toContain("web_search_call");
   expect(first.response).toContain("open_page");
-  expect(first.response.includes(answer)).toBe(cited);
+  const shown = body.trim().split("\n").map(line => JSON.parse(line))
+    .filter(item => item.type === "delta").map(item => item.text).join("");
+  expect(shown).toContain(answer);
+  if (!cited) expect(shown).not.toBe(answer);
+  expect(JSON.parse(first.response).answer).toBe(shown);
+  expect(JSON.stringify(records)).not.toContain(answer);
   expect(JSON.stringify([samples, records])).not.toMatch(/getty|untrusted title|external text|search-id/i);
 });
 
@@ -242,9 +248,33 @@ it("marks a skipped required lookup as a failed source check and suppresses its 
   expect(await response.text()).not.toContain("Unverified guess");
   await pending[0]();
   expect(records[0]).toMatchObject({
-    status: 200, modelCalls: 1, webSources: 0, evaluations: expect.arrayContaining([{ check: "sources", pass: false }]),
+    status: 200, modelCalls: 1, webSources: 0, webOutcome: "skipped",
+    evaluations: expect.arrayContaining([{ check: "sources", pass: false }]),
   });
   expect(samples[0].calls[0].response).not.toContain("Unverified guess");
+});
+
+it.each(["failed", "invalid", "empty", "placeholder"] as const)("records a %s web outcome without storing rejected text", async outcome => {
+  const request = new Request("https://test.invalid/api/plan");
+  const rejected = "Rejected provider answer";
+  azure.mockResolvedValueOnce(Response.json({ status: "completed", output: [
+    { type: "web_search_call", status: outcome === "failed" ? "failed" : "completed" },
+    { type: "message", content: [{ type: "output_text", text: rejected }] },
+  ] }));
+  await traceRequest(request, "chat", chat, async () => {
+    const response = await requestAzure({ input: "Check hours" }, request.signal);
+    const finish = startWebLookup();
+    await modelJson(response);
+    finish(outcome, rejected);
+    return Response.json({});
+  });
+  await pending[0]();
+  expect(records[0]).toMatchObject({
+    webOutcome: outcome, webSources: 0,
+    evaluations: expect.arrayContaining([{ check: "sources", pass: false }]),
+  });
+  expect(samples[0].calls[0].response).toContain("web_search_call");
+  expect(JSON.stringify([records, samples])).not.toContain(rejected);
 });
 
 it("captures tool and answer calls on the first signed-out chat while keeping text out of the snapshot", async () => {
