@@ -217,3 +217,41 @@ it("can still verify current facts when an edit depends on them", async () => {
   await chat("Replace the beach with a museum that is open tomorrow.");
   expect(payload(0).tools).toContainEqual({ type: "web_search" });
 });
+
+it("responds to a possible closure with the planned visit and a backup offer, without guessing or editing", async () => {
+  const data = structuredClone(result);
+  data.output[1].content![0].text = "UNVERIFIED";
+  provider.mockResolvedValueOnce(searched(data));
+  const events = await chat("Venice canals seem to be closed on that day", {
+    days: [{ date: "2026-12-29", stops: [
+      { name: "Breakfast", time: "08:30" }, { name: "Venice Canals", time: "10:00" },
+    ] }],
+  });
+  const reply = events.find(e => e.type === "delta")?.text;
+  expect(reply).toContain("Venice Canals");
+  expect(reply).toContain("Tue 29 Dec at 10:00");
+  expect(reply).toMatch(/couldn’t verify|couldn’t confirm/);
+  expect(reply).toMatch(/nearby backup/);
+  expect(reply).not.toMatch(/try again|official site|where did you|UNVERIFIED|Breakfast/i);
+  expect(events.map(e => e.type)).toEqual(["progress", "delta", "done"]);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+it("asks which visit the traveler means when a place appears twice", async () => {
+  provider.mockResolvedValueOnce(searched({ status: "completed", output: [result.output[0]] }));
+  const days = ["2026-12-28", "2026-12-29"].map(date => ({ date, stops: [{ name: "Venice Canals", time: "10:00" }] }));
+  const events = await chat("The Venice Canals might be closed", { days });
+  const reply = events.find(e => e.type === "delta")?.text;
+  expect(reply).toMatch(/which (visit|day)/i);
+  expect(reply).not.toMatch(/28 Dec|29 Dec/);
+});
+
+it("uses the selected visit for an indirect question without inventing a time", async () => {
+  provider.mockResolvedValueOnce(searched({ status: "completed", output: [result.output[0]] }));
+  const events = await chat("I heard this might be closed", { context: { day: 0, stop: 0 } });
+  const reply = events.find(e => e.type === "delta")?.text;
+  expect(reply).toContain("Getty Center");
+  expect(reply).toContain("Tue 6 Apr");
+  expect(reply).not.toMatch(/\d\d:\d\d/);
+});
