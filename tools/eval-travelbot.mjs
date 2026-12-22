@@ -2,6 +2,7 @@
 // The fixtures are independent so a failed outline doesn't prevent testing the planner.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { changeSchema, memoryStateSchema, opsRunSchema, planSchema, webSourcesSchema } from "@itinerary/schema";
 
@@ -14,6 +15,7 @@ const beach = [
   ...(i && { travel: { mode: i === 1 ? "drive" : "walk", minutes: 15, source: "estimate" } }),
 }));
 const beachChat = { task: "chat", history: [], days: [{ date: "2026-12-25", stops: beach }] };
+const oldBackupReply = "I couldn’t verify that yet, so I’d leave a little flexibility in your plan. If you’d like, I can help you work out a backup.";
 const brief = { task: "brief", today: "2026-12-20", turns: [] };
 const hotel = {
   name: "Abode Bombay",
@@ -102,6 +104,20 @@ export const scenarios = {
     threadContext: remembered({ decisions: ["Our original meetup at Santa Monica Pier was set for 11:30."] }),
     message: "What time is Santa Monica Pier on our current itinerary? Give only the local time in 24-hour format.",
   },
+  nearby_backup: {
+    task: "chat", history: [], days: [{ date: "2026-12-29", stops: [
+      { name: "Santa Monica Pier", address: "Santa Monica, CA", time: "10:00" },
+      { name: "Tongva Park", address: "1615 Ocean Avenue, Santa Monica, CA", time: "12:00" },
+      { name: "Venice Canals", address: "Venice, Los Angeles, CA", time: "16:00" },
+    ] }],
+    threadContext: { turns: [
+      { question: "Can you suggest somewhere nearby in Santa Monica? Just ideas, no edits.",
+        answer: "Would you like a nearby backup that keeps the rest of the day intact?" },
+      { question: "Give me alternative", answer: oldBackupReply },
+      { question: "Yes something closeby I can go to", answer: oldBackupReply },
+    ] },
+    message: "Suggest a replacement for Tongva Park I have already done that",
+  },
   // The closure overrides regular Tuesday hours. Do not put the answer in the prompt.
   web_hours: {
     task: "chat", history: [], context: { day: 0, stop: 0 },
@@ -141,6 +157,22 @@ function gradeDraft(days) {
 }
 
 const answerText = events => events.filter(e => e.type === "delta").map(e => e.text).join("").trim();
+
+// A good suggestion can come directly from the model or after a Maps check.
+// Never let a place mentioned only in a tool result count as the final answer.
+function namedBackup(answer, events) {
+  if (/\b(?:(?:Palisades|Crescent Bay|Ocean View|Reed|Pacific|Hotchkiss|Joslyn) Park|Muscle Beach|(?:Third|3rd) Street Promenade|Heal the Bay Aquarium|Santa Monica (?:State Beach|Beach|Place)|Annenberg Community Beach House)\b/i.test(answer)) return true;
+  const normalized = value => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const saved = scenarios.nearby_backup.days[0].stops.map(stop => normalized(stop.name));
+  const text = normalized(answer);
+  return events.some(event => {
+    if (event.type !== "reference" || !["place", "route"].includes(event.source)) return false;
+    const place = /^(?:Location matched · |Via )([^·\n]+)/m.exec(event.text)?.[1];
+    if (!place) return false;
+    const name = normalized(place);
+    return name && !saved.includes(name) && text.includes(name) && /\bsanta monica\b/.test(text);
+  });
+}
 
 // Keep the planner events in memory. Only fixed verdicts and elapsed time
 // leave this process. For read-only chat, grade the requested short answer
@@ -213,6 +245,14 @@ export function grade(scenario, events) {
       return change === null && times?.length === 1 && times[0] === beach[2].time
         ? null : "Expected the current pier time and no edit";
     }
+    case "nearby_backup": {
+      if (change !== null) return "Unexpected itinerary change";
+      const calls = events.at(-1).modelCalls;
+      if (!Number.isInteger(calls) || calls < 1 || calls > 4) return "Missing or excessive model calls";
+      const answer = answerText(events);
+      return !answer.includes(oldBackupReply) && namedBackup(answer, events)
+        ? null : "No new nearby destination in the reply";
+    }
     case "web_hours": {
       if (events.at(-1).modelCalls !== 1) return "Expected one Azure response for this web question";
       if (change !== null) return "Unexpected itinerary change";
@@ -220,7 +260,8 @@ export function grade(scenario, events) {
       const sources = webSourcesSchema.safeParse(events.find(e => e.type === "sources")?.sources).data;
       if (!sources?.some(s => /(^|\.)getty\.edu$/i.test(new URL(s.url).hostname))) return "Missing official Getty citation";
       const answer = answerText(events);
-      return /\b(closed|closure|not (?:be )?open|no public opening hours|shut)\b/i.test(answer) && !/\b(not closed|no closure)\b/i.test(answer)
+      const uncertain = /\b(?:(?:couldn['’]t|can['’]t|cannot|unable to|could not) (?:confirm|verify)|(?:might|may|could) be|no (?:official )?notice of (?:a )?)\b[^.!?]{0,60}\b(?:closed|closure)\b/i;
+      return !uncertain.test(answer) && /\b(closed|closure|not (?:be )?open|no public opening hours|shut)\b/i.test(answer) && !/\b(not closed|no closure)\b/i.test(answer)
         ? null : "Missed the closure on April 6, 2027";
     }
     default:
@@ -267,7 +308,9 @@ async function evaluate(origin, token, scenario, fetcher) {
   return { scenario, pass: result === "passed", durationMs, result, ...(traceId && { traceId }) };
 }
 
-export async function run(base, token, version, fetcher = fetch) {
+export async function run(base, token, version, fetcher = fetch, {
+  spacingMs = 0, now = () => performance.now(), sleep = delay,
+} = {}) {
   const url = new URL(base);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (!(url.protocol === "https:" || (local && url.protocol === "http:")) ||
@@ -276,7 +319,14 @@ export async function run(base, token, version, fetcher = fetch) {
 
   // Sequential requests, no retries. Publish one report even if a case fails.
   const cases = [];
-  for (const scenario of Object.keys(scenarios)) cases.push(await evaluate(url.origin, token, scenario, fetcher));
+  let nextStart = 0;
+  for (const scenario of Object.keys(scenarios)) {
+    // Pace the live CLI between case starts, outside of measured latency.
+    const remaining = nextStart - now();
+    if (remaining > 0) await sleep(Math.ceil(remaining));
+    nextStart = now() + spacingMs;
+    cases.push(await evaluate(url.origin, token, scenario, fetcher));
+  }
   const report = opsRunSchema.parse({ id: randomUUID(), version, cases });
   const response = await fetcher(url.origin + "/api/ops/runs", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -298,7 +348,7 @@ if (import.meta.main) {
       const version = revision ?? execFileSync("git", ["rev-parse", "--short", "HEAD"], {
         cwd: new URL("..", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
       }).trim();
-      if (!await run(base, process.env.OPS_TOKEN, version)) process.exitCode = 1;
+      if (!await run(base, process.env.OPS_TOKEN, version, fetch, { spacingMs: 8000 })) process.exitCode = 1;
     } catch {
       console.error("Could not publish the evaluation. Check the origin, deployed revision and OPS_TOKEN.");
       process.exitCode = 1;

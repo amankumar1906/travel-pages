@@ -1,6 +1,6 @@
 import { synthetic, traceOutput, traceRequest } from "../ops/ops-trace.ts";
 import { z } from "zod";
-import { MAX_DRAFT_DAYS } from "@itinerary/schema";
+import { EVAL_CASE_COUNT, MAX_DRAFT_DAYS } from "@itinerary/schema";
 import { briefInput, draftInput } from "@itinerary/shared/draft";
 import { prepareBrief, streamDraft } from "../planning/draft-service.ts";
 import { streamChat } from "../planning/chat-service.ts";
@@ -36,7 +36,7 @@ function admit(request: Request) {
   }
   // Keep the signed-in operator’s evaluation run separate from user traffic.
   if (synthetic(request)) {
-    if (evaluationCount >= 12 || hourly >= 120) return false;
+    if (evaluationCount >= EVAL_CASE_COUNT || hourly >= 120) return false;
     evaluationCount++;
     hourly++;
     return true;

@@ -217,6 +217,7 @@ it("streams validated days ahead of completion across byte, JSON, and escaped st
   expect(parse((await reader.read()).value!)).toEqual([{ type: "done" }]);
   expect((await reader.read()).done).toBe(true);
   const payload = JSON.parse(mock.mock.calls[0][1]!.body as string);
+  expect(payload.max_output_tokens).toBeGreaterThan(4500);
   expect(JSON.parse(payload.input).requested).toEqual(["2027-04-01", "2027-04-02", "2027-04-03"]);
 });
 

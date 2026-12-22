@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import type { StoredTrip, Thread, TripMemory, Turn } from "@itinerary/schema";
+import { threadSchema, type StoredTrip, type Thread, type TripMemory, type Turn } from "@itinerary/schema";
 import { sameDays, sameTrip } from "@/lib/merge-trip";
 import { ApiError } from "@/lib/api";
 import { findStop, fromTrip, toTrip, type Doc } from "@itinerary/shared/editor";
@@ -26,6 +26,14 @@ type Extras = {
 };
 type Apply = (next: Doc, key?: string) => void;
 
+// PostgreSQL jsonb can return the same fields in a different order. Parse
+// both copies in schema order and fail closed on an unfamiliar thread.
+function sameThread(a: Thread, b: Thread) {
+  const left = threadSchema.safeParse(a);
+  const right = threadSchema.safeParse(b);
+  return left.success && right.success && JSON.stringify(left.data) === JSON.stringify(right.data);
+}
+
 export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: Apply) {
   const [thread, setThread] = useState(() => shared?.initial ?? emptyThread());
   const [panel, setPanel] = useState<Session | null>(null);
@@ -48,22 +56,32 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
 
   const receive = useEffectEvent((latest: StoredTrip) => {
     if (writing.current) return;
-    cancel();
-    setThread(latest.thread ?? emptyThread());
-    setExtras({});
-    setUndo(null);
-    setConflict(false);
-    setError("");
     const current = toTrip(doc);
+    const incoming = latest.thread ?? emptyThread();
+    const daysUnchanged = sameDays(current.days, latest.trip.days);
+    const answering = task === "chat";
+    setUndo(null);
+    // Chat never sends the trip title or cover and only saves the thread.
+    // The shared session already advanced to the incoming revision.
+    if (answering && daysUnchanged && sameThread(thread, incoming)) {
+      if (!sameTrip(current, latest.trip)) apply({ ...latest.trip, days: doc.days });
+      return;
+    }
+    cancel();
+    setThread(incoming);
+    setExtras({});
+    setConflict(false);
+    setError(answering ? "The trip changed while Travelbot was answering. Send your question again." : "");
     if (sameTrip(current, latest.trip)) return;
-    if (sameDays(current.days, latest.trip.days)) {
+    if (daysUnchanged) {
       // Title and photo updates do not invalidate a question about a stop.
       apply({ ...latest.trip, days: doc.days });
       return;
     }
     // A reordered day may now have a different stop at the same position.
     // Detach the old target but keep the traveller’s unsent question.
-    if (panel?.key && draft.trim()) setError("The itinerary changed. Your draft is now about the whole trip.");
+    if (panel?.key && answering) setError("The stops changed. Send your question again or select a stop first.");
+    else if (panel?.key && draft.trim()) setError("The itinerary changed. Your draft is now about the whole trip.");
     setPanel(previous => previous && { mode: previous.mode });
     apply(fromTrip(latest.trip));
   });

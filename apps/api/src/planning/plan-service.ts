@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { threadContextSchema, isIsoDate, LIMITS, overnightSchema, pinSchema, TRAVEL_MODES, travelSchema, type Travel } from "@itinerary/schema";
 import { routeTravel, tripWeather } from "../maps/azure-maps.ts";
@@ -81,16 +82,32 @@ type PlanInput = Exclude<z.infer<typeof planRequest>, { task: "chat" }>;
 export class PlanningError extends Error {}
 export const plannerBusy = "The planner is busy. Try again in a minute.";
 
+// Retry only an explicit, short pre-stream rejection. The caller's original
+// cancellation signal and deadline still cover both attempts and the wait.
+function shortRetry(response: Response) {
+  if (response.status !== 429) return 0;
+  const ms = response.headers.get("retry-after-ms");
+  const wait = ms === null ? Number(response.headers.get("retry-after")) * 1000 : Number(ms);
+  return wait > 0 && wait <= 4000 ? Math.ceil(wait) : 0;
+}
+
 export async function requestAzure(payload: object, signal: AbortSignal, effort: "low" | "medium" = "low") {
   const { AZURE_OPENAI_ENDPOINT: endpoint, AZURE_OPENAI_API_KEY: key, AZURE_OPENAI_DEPLOYMENT: model } = process.env;
   if (!endpoint || !key || !model) throw new PlanningError("AI planning is unavailable right now. You can still edit your trip.");
   const body = { ...payload, model, store: false, reasoning: { effort } };
-  const response = await traceModel(signal, body, () => fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
+  const send = () => traceModel(signal, body, () => fetch(endpoint.replace(/\/+$/, "") + "/openai/v1/responses", {
     method: "POST", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "api-key": key },
     redirect: "error",
     body: JSON.stringify(body),
   }));
+  let response = await send();
+  const wait = shortRetry(response);
+  if (wait) {
+    await response.body?.cancel().catch(() => {});
+    await delay(wait, undefined, { signal });
+    response = await send();
+  }
   if (response.status === 429) throw new PlanningError(plannerBusy);
   if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");
   return response;

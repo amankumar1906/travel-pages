@@ -135,7 +135,7 @@ For a full sightseeing day aim for four varied stops in one area, paced from mor
 
 const scheduling = `Create exactly one day object for each requested date IN ORDER. Copy each date exactly. Only generate the requested dates.
 The complete outline and previous days' stops are context. Respect fixed commitments, exclusions, arrival and departure times, accessibility, budget and pace. Stay in the right city, avoid repeating sights, group nearby places, and leave realistic travel and rest time.
-Use 1–4 activities per day (typically 3), in strictly increasing local HH:MM 24-hour order. Prefer specific real places. For each give a short name (under 90 characters), an address with district and city (under 140 characters, no invented street numbers), and a brief useful note, under 180 characters. Use an empty note if unnecessary. Give one sentence under 220 characters in reason explaining why the stops fit together or how they match the traveler.
+Use 1–4 activities per day (typically 3), in strictly increasing local HH:MM 24-hour order. Prefer specific real places. For each give a short name (under 90 characters), an address with district and city (under 140 characters, no invented street numbers), and a brief note of at most 15 words. Use an empty note if unnecessary. Give one sentence under 220 characters in reason explaining why the stops fit together or how they match the traveler.
 For the first activity of each day travel MUST be null. For each subsequent activity give a rough estimate from the previous stop that day: mode, positive whole travel minutes and km as a positive number or null if unsure. Include the travel time PLUS time to enjoy the previous stop when spacing start times. Estimates are never live directions.`;
 
 const interrupted = "I couldn’t finish these days. Resume to try again from the last saved day.";
@@ -236,7 +236,9 @@ export async function streamDraft({ plan, from, previous }: DraftInput, signal: 
       outline: dates.map((date, i) => ({ date, heading: plan.headings[i] })),
       previous, requested, commitments: plan.commitments?.filter(c => requested.includes(c.date)),
     }),
-    stream: true, text: format("trip_days", z.strictObject({ days: z.array(days) })), max_output_tokens: 4500,
+    stream: true, text: format("trip_days", z.strictObject({ days: z.array(days) })),
+    // Leave room for reasoning and up to four fully specified stops per day.
+    max_output_tokens: 1500 + requested.length * 1700,
   }, active);
   const body = response.body;
   if (!body) throw new PlanningError(interrupted);

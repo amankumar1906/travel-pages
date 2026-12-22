@@ -327,3 +327,34 @@ it("uses the public host for a missing title without weakening URL validation", 
   provider.mockResolvedValueOnce(step("", lookup, message));
   expect(await chat()).toContainEqual({ type: "sources", sources: [{ ...citation, title: "www.getty.edu" }] });
 });
+
+it("does not replace a provider limit with a canned answer to a required web query", async () => {
+  provider.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "60" } }));
+  expect(await chat()).toEqual([{ type: "error", message: expect.stringMatching(/busy/i) }]);
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+it("retries a brief provider limit only once before the first answer starts", async () => {
+  provider.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after-ms": "1" } }))
+    .mockResolvedValueOnce(searched());
+  const events = await chat();
+  expect(events.filter(e => e.type === "delta")).toEqual([{ type: "delta", text: finding }]);
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
+it("does not loop after a repeated rate limit", async () => {
+  provider.mockImplementation(async () => new Response(null, { status: 429, headers: { "retry-after-ms": "1" } }));
+  expect(await chat()).toEqual([{ type: "error", message: expect.stringMatching(/busy/i) }]);
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the cited answer when a secondary Maps step cannot finish", async () => {
+  const lookup = { type: "function_call", status: "completed", name: "locate_place", call_id: "map1",
+    arguments: JSON.stringify({ name: "Getty Center", address: "Los Angeles, CA" }) };
+  provider.mockResolvedValueOnce(step("", ...result.output, lookup))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  const events = await chat();
+  expect(events).toContainEqual({ type: "sources", sources: [citation] });
+  expect(events.find(e => e.type === "delta")?.text).toContain(finding);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+});

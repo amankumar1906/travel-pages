@@ -937,7 +937,8 @@ it.each([
       content: [{ type: "output_text", text: "Just a tool preamble", annotations: [] }] };
     const suggestion = "Try Palisades Park, along Ocean Avenue near Santa Monica Pier.";
     vi.mocked(resolvePlace).mockResolvedValueOnce({ lat: 34.014, lon: -118.498 });
-    mock.mockResolvedValueOnce(step(complete(...(message === "?" ? [preamble] : []), search, action("map-1", "locate_place", nearby))))
+    mock.mockResolvedValueOnce(step(complete(...(message === "?" ? [preamble] : []), search,
+      ...(message.startsWith("Yes") ? [{ type: "message", content: [] }] : []), action("map-1", "locate_place", nearby))))
       .mockResolvedValueOnce(step(delta(suggestion), complete()));
     const response = await streamChat({
       task: "chat", message, days: [{ date: "2026-12-29", stops: [{ name: "Santa Monica Pier" }, { name: "Tongva Park" }] }],

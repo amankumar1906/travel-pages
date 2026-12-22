@@ -48,9 +48,10 @@ export const opsEventSchema = z.strictObject({
 });
 
 const scenarios = z.enum([
-  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour", "hotel_stay", "web_hours",
+  "la_dates", "clarification", "la_draft", "park_swap", "flight", "detour", "hotel_stay", "web_hours", "nearby_backup",
   "memory_recall", "memory_correction", "memory_avoid", "memory_board",
 ]);
+export const EVAL_CASE_COUNT = scenarios.options.length;
 const scenarioResult = z.strictObject({
   scenario: scenarios,
   traceId: z.uuid().optional(),
@@ -62,7 +63,7 @@ const scenarioResult = z.strictObject({
 export const opsRunSchema = z.strictObject({
   id: z.uuid(),
   version: z.string().regex(/^[a-f0-9]{7,12}$/),
-  cases: z.array(scenarioResult).min(1).max(scenarios.options.length)
+  cases: z.array(scenarioResult).min(1).max(EVAL_CASE_COUNT)
     .refine(items => new Set(items.map(item => item.scenario)).size === items.length),
 });
 

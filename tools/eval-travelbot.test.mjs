@@ -50,6 +50,12 @@ const examples = {
   memory_correction: [done({ change: breakfast })],
   memory_avoid: [done({ change: park })],
   memory_board: [delta("The pier is at 13:30."), done({ change: null })],
+  nearby_backup: [
+    { type: "progress", stage: "web" }, { type: "progress", stage: "place" },
+    { type: "reference", source: "place", text: "Location matched · Crescent Bay Park" },
+    delta("For your 12:00 stop, try Crescent Bay "), delta("Park instead of Tongva Park."),
+    done({ change: null, modelCalls: 2 }),
+  ],
   web_hours: [
     { type: "progress", stage: "web" },
     { type: "sources", sources: [{ title: "Plan your visit", url: "https://www.getty.edu/visit/" }] },
@@ -228,4 +234,59 @@ test("recognizes an official closure phrased as no public opening hours", () => 
   const [progress, citation, , end] = examples.web_hours;
   const answer = "No. The Getty Center has no public opening hours on Tuesday, April 6, 2027, so you can’t visit at 14:00.";
   assert.equal(grade("web_hours", [progress, citation, delta(answer), end]), null);
+});
+
+test("a nearby backup must be in the actual reply, even after successful tool calls", () => {
+  const { message, threadContext } = scenarios.nearby_backup;
+  assert.equal(message, "Suggest a replacement for Tongva Park I have already done that");
+  assert.deepEqual(threadContext.turns.slice(-2).map(t => t.question),
+    ["Give me alternative", "Yes something closeby I can go to"]);
+  const evidence = examples.nearby_backup.slice(0, 3);
+  const end = examples.nearby_backup.at(-1);
+  for (const answer of [
+    "", threadContext.turns.at(-1).answer, "Would you like me to work out a backup near Tongva Park?",
+    "Try Tongva Park again, between Santa Monica Pier and Venice Canals.",
+    "Try Golden Gate Park in San Francisco.", "Try a different park near the pier.",
+  ]) assert.ok(grade("nearby_backup", [...evidence, delta(answer), end]), answer);
+  const suggestion = delta("I’d try Palisades Park along Ocean Avenue.");
+  assert.ok(grade("nearby_backup", [suggestion, { ...end, change: park }]));
+  assert.ok(grade("nearby_backup", [suggestion, { ...end, modelCalls: 5 }]));
+});
+
+test("the nearby suggestion can vary and need not take the same tool path", () => {
+  const end = done({ change: null, modelCalls: 1 });
+  assert.equal(grade("nearby_backup", [delta("Take a stroll through Palisades Park."), end]), null);
+  assert.equal(grade("nearby_backup", [delta("Try Original Muscle Beach."), end]), null);
+  for (const reference of [
+    { source: "place", text: "Location matched · Camera Obscura Art Lab" },
+    { source: "route", text: "Santa Monica Pier → Venice Canals\nDirect · 30 min\nVia Camera Obscura Art Lab · 40 min" },
+  ]) {
+    assert.equal(grade("nearby_backup", [{ type: "reference", ...reference },
+      delta("Try Camera Obscura Art Lab in Santa Monica at noon."), { ...end, modelCalls: 2 }]), null);
+  }
+});
+
+test("an uncertain closure does not pass the Getty check", () => {
+  const [progress, citation, , end] = examples.web_hours;
+  for (const text of ["I couldn’t confirm it was closed.", "It might be closed.",
+    "I found no notice of a closure."]) {
+    assert.ok(grade("web_hours", [progress, citation, delta(text), end]));
+  }
+});
+
+test("live pacing spaces case starts, accounts for slow calls and never retries a throttle", async t => {
+  t.mock.method(console, "log", () => {});
+  const starts = [];
+  const waits = [];
+  let now = 0;
+  const passed = await run("https://travel.example", "synthetic-test-secret-key", "abc1234", async url => {
+    if (url.endsWith("/api/ops/runs")) return new Response(null, { status: 204 });
+    starts.push(now);
+    now += starts.length === 2 ? 9500 : 1000;
+    return new Response(null, { status: 429 });
+  }, { spacingMs: 8000, now: () => now, sleep: async ms => { waits.push(ms); now += ms; } });
+  assert.equal(passed, false);
+  assert.equal(starts.length, Object.keys(scenarios).length);
+  assert.deepEqual(starts.slice(0, 4), [0, 8000, 17500, 25500]);
+  assert.deepEqual(waits, Array(starts.length - 2).fill(7000));
 });

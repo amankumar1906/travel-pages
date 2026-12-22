@@ -327,7 +327,8 @@ async function agentStep(request: object, web: "off" | "auto" | "required", sign
     }, beginWeb);
     if (!endWeb && web !== "required") return { ...step, searched: false, readOnly: false };
     const finish = endWeb ?? startWebLookup();
-    const output = step.output.filter(item => !(item.type === "message" && item.phase === "commentary"));
+    const output = step.output.filter(item => item.type !== "message" ||
+      (item.phase !== "commentary" && !(Array.isArray(item.content) && item.content.length === 0)));
     const result = web === "off" ? { outcome: "invalid" as const } : webAnswer(output);
     // Azure can finish the hosted search and request a local lookup in
     // the same response. There's no final text to cite until we answer it.
@@ -351,7 +352,7 @@ async function agentStep(request: object, web: "off" | "auto" | "required", sign
     // Uncited advice is a terminal reply. Never execute a tool from it.
     return { ...step, call: supported ? step.call : undefined, text: result.text, searched: true, readOnly: false };
   } catch (error) {
-    if (signal.aborted || (!endWeb && web !== "required")) {
+    if (signal.aborted || (error instanceof PlanningError && error.message === plannerBusy) || (!endWeb && web !== "required")) {
       endWeb?.("failed");
       throw error;
     }
@@ -367,6 +368,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
   const ids = new Set<string>();
   let completed = 0;
   let evidence = false;
+  let citedAnswer = "";
   let streamed = false;
   let correctingStay = false;
   let searched = false;
@@ -400,6 +402,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
         return;
       }
       const { call, output, text } = resultStep;
+      if (resultStep.searched && text && call) citedAnswer = text;
       searched ||= resultStep.searched;
       readOnly ||= resultStep.readOnly;
       if (!call) {
@@ -463,9 +466,9 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
     if (signal.aborted || streamed || !completed) throw error;
   }
   signal.throwIfAborted();
-  send({ type: "delta", text: evidence
+  send({ type: "delta", text: citedAnswer || (evidence
     ? "I couldn’t finish every check. The verified results are shown here. Your itinerary is unchanged."
-    : "I couldn’t verify enough to recommend a change. Try one stop at a time or check its location." });
+    : "I couldn’t verify enough to recommend a change. Try one stop at a time or check its location.") });
   send({ type: "done", change: null });
 }
 

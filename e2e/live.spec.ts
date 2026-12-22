@@ -364,6 +364,72 @@ test("unsent card question survives a collaborator changing the title", async ({
   await expect(peer.getByRole("dialog", { name: "Travelbot" })).toContainText("Day 1 · Coffee");
 });
 
+async function holdTravelbotReply(peer: Page) {
+  const question = "How long do I have after coffee?";
+  const answer = "Lunch starts three and a half hours after coffee.";
+  const release = await peer.evaluateHandle(text => {
+    const original = window.fetch;
+    let finish!: () => boolean;
+    window.fetch = (input, options) => {
+      if (input !== "/api/plan") return original(input, options);
+      return new Promise<Response>(resolve => {
+        finish = () => {
+          const events = [{ type: "delta", text }, { type: "done", change: null }];
+          resolve(new Response(events.map(event => JSON.stringify(event)).join("\n")));
+          return !!options?.signal?.aborted;
+        };
+      });
+    };
+    return () => finish();
+  }, answer);
+  await peer.getByRole("button", { name: "Travelbot", exact: true }).click();
+  const chat = peer.getByRole("dialog", { name: "Travelbot" });
+  const input = chat.getByRole("textbox", { name: "Ask about your trip" });
+  await input.fill(question);
+  await chat.getByRole("button", { name: "Send message" }).click();
+  await expect(chat.getByRole("button", { name: "Stop reply" })).toBeVisible();
+  return { chat, input, question, answer, finish: () => release.evaluate(send => send()) };
+}
+
+test("a collaborator can rename the trip while Travelbot answers without losing either update", async ({ page, peer }) => {
+  const { chat, question, answer, finish } = await holdTravelbotReply(peer);
+  await andSaved(page, async () => {
+    await titleField(page).fill("Lisbon in May");
+    await titleField(page).blur();
+  });
+  await expect(peer).toHaveTitle(/Lisbon in May/);
+  expect(await finish()).toBe(false);
+  await expect(chat.getByRole("button", { name: "Send message" })).toBeVisible();
+  const latest = await stored(peer);
+  expect(latest.trip.title).toBe("Lisbon in May");
+  expect(latest.thread.turns).toEqual([{ question, answer }]);
+});
+
+test("a collaborator changing a stop interrupts a stale reply and keeps the question", async ({ page, peer }) => {
+  const { chat, input, question, finish } = await holdTravelbotReply(peer);
+  const form = await editStop(coffee(page));
+  await form.getByLabel(/^Time/).fill("09:45");
+  await andSaved(page, () => submit(form));
+  await expect(chat.getByRole("alert")).toContainText("Send your question again");
+  expect(await finish()).toBe(true);
+  await expect(input).toHaveValue(question);
+  expect((await stored(peer)).thread?.turns ?? []).toEqual([]);
+});
+
+test("an incoming Travelbot exchange interrupts a stale reply even when the days are identical", async ({ page, peer }) => {
+  const { chat, input, question, finish } = await holdTravelbotReply(peer);
+  const { id, updatedAt } = await stored(page);
+  const turns = [{ question: "What happens next?", answer: "Lunch in Baixa." }];
+  const saved = await page.request.post("/api/trips/" + id + "/review", { data: {
+    expected: updatedAt, thread: { turns, reviewed: false, dismissed: [], suggestions: [], pending: null },
+  } });
+  expect(saved.ok()).toBe(true);
+  await expect(chat.getByRole("alert")).toContainText("Send your question again");
+  expect(await finish()).toBe(true);
+  await expect(input).toHaveValue(question);
+  expect((await stored(peer)).thread.turns).toEqual(turns);
+});
+
 test("an editing marker never points at the wrong card when an earlier stop moves", async ({ page, peer }) => {
   await editStop(stop(day(peer, 1), "Lunch"));
   await expect(page.locator('[data-peer-editing="stop-0-1"]')).toBeVisible();
