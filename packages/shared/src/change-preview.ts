@@ -55,7 +55,14 @@ function actionFor(doc: Doc, change: Change): CardAction | null {
   if (!target) return null;
   const { key } = target;
   if (kind === "update" || kind === "replace") {
-    if (kind === "replace" && (!patch.name || patch.name === target.name.trim() || patch.address === undefined)) return null;
+    if (kind === "replace") {
+      if (!patch.name || patch.address === undefined) return null;
+      // Two branches can share a name. Require a distinct nonempty address
+      // in that case so a redundant replacement cannot erase a saved pin.
+      const normalize = (value?: string) => value?.trim().toLowerCase().replace(/\s+/g, " ");
+      if (normalize(patch.name) === normalize(target.name) &&
+        (!patch.address || normalize(patch.address) === normalize(target.address))) return null;
+    }
     // Different places can have the same address, e.g. two shops in a market.
     if (kind === "replace") patch.pin = change.pin ?? null;
     return { type: "update", key, patch };

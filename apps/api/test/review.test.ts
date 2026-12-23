@@ -175,6 +175,36 @@ describe("itinerary conversations", () => {
     expect(await load(first.id)).toEqual(cleared.json());
   });
 
+  it.each([
+    { kind: "update", keep: 1, clear: 0 },
+    { kind: "move", keep: 1, clear: 2 },
+    { kind: "move", keep: 3, clear: 0 },
+    { kind: "stay", keep: 2, clear: 1 },
+    { kind: "stay", keep: 3, clear: 0 },
+  ] as const)("keeps a $kind proposal after changing day index $keep but clears it on $clear", async ({ kind, keep, clear }) => {
+    const days = [15, 16, 17, 18].map(day => ({ ...plan.days[0], date: "2027-05-" + day }));
+    const trip = { ...plan, days };
+    const { id, updatedAt } = (await app.inject({ method: "POST", url: "/api/trips", payload: trip })).json();
+    const change = { ...pending.pending!.change, kind, toDay: kind === "update" ? null : 2,
+      to: kind === "move" ? 0 : null, name: kind === "stay" ? "Lisbon Hotel" : null, time: kind === "update" ? "12:00" : null };
+    const proposal = { ...pending.pending!, change };
+    const response = await save(id, "POST", { expected: updatedAt, thread: { ...pending, pending: proposal } });
+    expect(response.statusCode).toBe(200);
+    const version = response.json().updatedAt;
+    const edited = { ...trip, days: days.map((day, i) => i === keep
+      ? { ...day, activities: [{ name: "Lunch", notes: "Ask for a table outside" }] } : day) };
+    const saved = await edit(id, edited, version);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().thread).toEqual({ ...conversation, pending: proposal });
+    const stale = await save(id, "PUT", { expected: version, thread: conversation, trip });
+    expect(stale.statusCode).toBe(409);
+    expect(await load(id)).toEqual(saved.json());
+    const touched = { ...edited, days: edited.days.map((day, i) => i === clear ? { ...day, activities: [] } : day) };
+    const cleared = await edit(id, touched, saved.json().updatedAt);
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().thread).toEqual(conversation);
+  });
+
   it.each(["POST", "PUT"] as const)("rejects malformed %s reviews, unexpected properties and unknown trips", async method => {
     const first = await create();
     const packet = { expected: first.updatedAt, thread: pending, ...(method === "PUT" && { trip: plan }) };

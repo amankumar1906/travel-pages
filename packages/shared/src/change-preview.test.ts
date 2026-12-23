@@ -186,10 +186,26 @@ describe("previewChange", () => {
     expect(toTrip(result.next).days[0].activities).toEqual([day[0], { name: "Museum", time: "14:00" }, day[3]]);
   });
 
+  it("can replace a business with a different branch without overwriting the original during preview", () => {
+    const doc = trip();
+    const original = doc.days[0].stops[1];
+    original.pin = { ...pin, lat: 35.01 };
+    const change = { ...base, kind: "replace" as const, name: "Lunch", address: "New Market", pin };
+    const result = previewChange(doc, change)!;
+    expect(result.next.days[0].stops[1]).toMatchObject({ name: "Lunch", address: "New Market", pin,
+      notes: original.notes, time: original.time });
+    expect(result.clearedLegs).toBe(2);
+    expect(original.address).toBe("Market");
+    expect(original.pin.lat).toBe(35.01);
+    for (const address of [null, "", " ", "Market", " market "]) {
+      expect(previewChange(doc, { ...change, address })).toBeNull();
+    }
+  });
+
   it.each<Partial<Change>>([
     {}, { time: "12:00" }, { name: "" }, { address: "  " }, { notes: "x".repeat(LIMITS.notes + 1) },
     { time: "24:00" }, { day: -1, time: "12:45" }, { stop: 99, time: "12:45" }, { kind: "add" },
-    { kind: "replace", name: "Cafe" }, { kind: "replace", name: "Lunch", address: "New" },
+    { kind: "replace", name: "Cafe" }, { kind: "replace", name: "Lunch", address: "Market" },
     { kind: "move", toDay: 0, to: 4 }, { kind: "move", toDay: 0, to: 1 },
     { kind: "move", toDay: 91, to: 0 }, { kind: "move", toDay: 0, to: 2, time: "12:15" },
     { kind: "remove", notes: "" }, { kind: "remove", to: 1 },

@@ -102,7 +102,8 @@ it("isolates overlapping requests and accounts for a failed Maps lookup followed
 });
 
 it("counts terminal stream errors as failures even when a client cancels after receiving them", async () => {
-  azure.mockResolvedValueOnce(sse(delta("Private malformed outline"), completed()));
+  azure.mockResolvedValueOnce(sse(delta("Private malformed outline"), completed()))
+    .mockResolvedValueOnce(sse(delta("Private malformed retry"), completed()));
   const stream = await post(brief);
   const reader = stream.body!.getReader();
   await reader.read();
@@ -110,7 +111,7 @@ it("counts terminal stream errors as failures even when a client cancels after r
   expect(new TextDecoder().decode(terminal.value)).toContain('"type":"error"');
   await reader.cancel();
   await pending[0]();
-  expect(records[0]).toMatchObject({ status: 200, outcome: "failed", issue: "incomplete" });
+  expect(records[0]).toMatchObject({ status: 200, outcome: "failed", issue: "incomplete", modelCalls: 2, repairs: 1 });
 });
 
 it("preserves cancellation and labels a stopped brief separately from errors", async () => {

@@ -6,11 +6,11 @@ import { findStop, fromTrip, toTrip, type Doc } from "@itinerary/shared/editor";
 import { type Finding, type Review, reviewTrip } from "@/lib/planner";
 import { findMissingPins, MAX_PIN_LOOKUPS } from "@/lib/places";
 import { connections, dismissConnection, type Connection } from "@/lib/connections";
-import { previewChange, proposalTouchesDay } from "@itinerary/shared/change-preview";
+import { previewChange } from "@itinerary/shared/change-preview";
 import type { ChatStage } from "@itinerary/shared/chat";
 import {
   activeFindings, boundedThread, chatInput, chatReply, discardFinding, emptyThread,
-  record, withoutProposals, type Reference,
+  record, afterManualEdit, pendingAfterEdit, type Reference,
 } from "@/lib/conversation";
 import type { SharedPlan } from "./useAutosave";
 
@@ -109,15 +109,19 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     if (panel?.mode === "chat" && panel.key) setDraft("");
   }
 
-  // Any manual board change while the drawer is open cancels an in-flight
-  // proposal. The API also invalidates pending proposals on document saves.
-  function edited(daysChanged: boolean) {
+  function edited(next: Doc) {
     cancel();
     setUndo(null);
-    if (!daysChanged) return;
-    setThread(withoutProposals);
+    if (next.days === doc.days) return;
+    const before = toTrip(doc).days;
+    const after = toTrip(next).days;
+    setThread(current => afterManualEdit(current, before, after));
     setExtras({});
     setPanel(current => current && { mode: current.mode });
+  }
+
+  function remainingProposal(next: Doc) {
+    return thread.pending && pendingAfterEdit(thread.pending, toTrip(doc).days, toTrip(next).days);
   }
 
   function report(error: unknown) {
@@ -252,7 +256,8 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
         added++;
       }
       if (added) {
-        if (!await save(thread, { ...doc, days })) return;
+        const next = { ...doc, days };
+        if (!await save({ ...thread, pending: remainingProposal(next) }, next)) return;
         setUndo({ before: doc, thread, review: added === 1 ? "Added 1 pin" : "Added " + added + " pins" });
       }
       return pins;
@@ -341,9 +346,7 @@ export function useDiscussion(doc: Doc, shared: SharedPlan | undefined, apply: A
     // Review decisions do not create unsolicited messages in Travelbot.
     // A preview on an unrelated day is still valid after a review change.
     const pending = thread.pending;
-    const proposal = pending?.change;
-    const affected = proposal && changes.some((changed, day) => changed && proposalTouchesDay(proposal, day));
-    const updated = issue ? { ...retained, pending: affected ? null : pending }
+    const updated = issue ? { ...retained, pending: remainingProposal(next) }
       : record(retained, {
         ...turn, ...(pending?.booking && { booking: true }),
         ...(pending?.sources && { sources: pending.sources }), outcome: "applied",

@@ -44,9 +44,11 @@ export const progressSchema = z.strictObject({
   headings: headingList,
   commitments: commitments.optional(),
   checks: checkTotals.optional(),
+  freeDays: z.array(z.int().min(0).max(MAX_DRAFT_DAYS - 1)).max(MAX_DRAFT_DAYS - 1).optional(),
   nextDay: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
   reasons: z.array(z.string().trim().min(1).max(300)).max(MAX_DRAFT_DAYS - 1),
-}).refine(p => p.nextDay === p.reasons.length && p.nextDay < p.headings.length);
+}).refine(p => p.nextDay === p.reasons.length && p.nextDay < p.headings.length &&
+  (!p.freeDays || (p.freeDays.every(i => i < p.nextDay) && new Set(p.freeDays).size === p.freeDays.length)));
 export type Progress = z.infer<typeof progressSchema>;
 
 // Never resume into a day with existing user content. The itinerary itself
@@ -56,6 +58,10 @@ export function matchesProgress(trip: Trip, progress: Progress) {
   if (!days.length || days.length !== progress.headings.length || !trip.cover) return false;
   if (countDays(days[0].date, days[days.length - 1].date) !== days.length) return false;
   const dates = eachDate(days[0].date, days[days.length - 1].date);
-  return dates.length === days.length && days.every((day, index) =>
-    day.date === dates[index] && (index < progress.nextDay ? day.activities.length > 0 : !day.activities.length));
+  return dates.length === days.length && days.every((day, index) => {
+    if (day.date !== dates[index]) return false;
+    if (index >= progress.nextDay) return !day.activities.length;
+    if (!progress.freeDays?.includes(index)) return day.activities.length > 0;
+    return !day.activities.length && !progress.commitments?.some(c => c.date === day.date);
+  });
 }

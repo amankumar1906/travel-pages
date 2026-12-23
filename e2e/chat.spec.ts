@@ -537,6 +537,36 @@ test("a time edit can be undone from the drawer, and the next answer sees the re
   expect(writes).toHaveLength(2);
 });
 
+test("a branch replacement survives editing a different day and approves against the latest trip", async ({ page }) => {
+  const pin = { lat: 37.7824, lon: -122.4077, source: "auto" };
+  const coffee = { name: "Blue Bottle Coffee", address: "Ferry Building, San Francisco", time: "09:30", notes: "Meet outside" };
+  const change = { ...base, kind: "replace", stop: 0, name: coffee.name, address: "66 Mint St, San Francisco", pin };
+  const chat = await prepareTrip(page, [{ answer: "Try their Mint Street branch.", change }], [], {
+    ...trip, days: [{ ...trip.days[0], activities: [coffee] }, trip.days[1]],
+  });
+  await chat.open.click();
+  await chat.send("Switch coffee to the branch on Mint Street.");
+  await expect(chat.approve).toBeVisible();
+  await expect(chat.dialog).toContainText(change.address);
+  await chat.close.click();
+  const edit = await editStop(stop(day(page, 2), "Lunch"));
+  await edit.getByLabel(/^Time/).fill("13:30");
+  await andSaved(page, () => edit.getByRole("button", { name: "Save changes" }).click());
+  await chat.open.click();
+  await expect(chat.approve).toBeEnabled();
+  const pending = await storedRecord(page);
+  expect(pending.thread.pending.change).toEqual(change);
+  expect(pending.trip.days[0].activities[0]).toEqual(coffee);
+  await page.reload();
+  await chat.open.click();
+  await saved(page, "PUT", () => chat.approve.click());
+  const updated = await storedRecord(page);
+  expect(updated.trip.days[0].activities[0]).toEqual({ ...coffee, address: change.address, pin });
+  expect(updated.trip.days[1].activities[0].time).toBe("13:30");
+  expect(updated.thread.pending).toBeNull();
+  expect(chat.chats).toHaveLength(1);
+});
+
 test("a pending proposal is scoped to its trip and cannot overwrite a newer manual edit", async ({ page }) => {
   const { close, open, composer, dialog, send, approve, reviews, writes } = await startChat(page, [
     { answer: "Here is a later time.", change: { ...base, time: "12:30" } },

@@ -157,3 +157,26 @@ it("keeps partial work as an editable trip, preserving blank dates and closing t
   expect(() => batchInput(kept)).toThrow(/already complete/);
   expect(() => checkpoint(kept, day(1))).toThrow(/already complete/);
 });
+
+it("checkpoints free days explicitly without accepting an unmarked gap or dropping a booking", async () => {
+  const free = { ...day(0), activities: [], freeDay: true as const, reason: "Free morning and afternoon." };
+  const { batch } = stream(encode(free, day(1), day(2), done));
+  expect((await batch.next()).value).toEqual(free);
+  const initial = emptyDraft();
+  const saved = { ...initial, ...checkpoint(initial, free) };
+  const progress = saved.thread.planning!;
+  expect(threadSchema.safeParse(saved.thread).success).toBe(true);
+  expect(matchesProgress(saved.trip, progress)).toBe(true);
+  expect(matchesProgress(saved.trip, { ...progress, freeDays: undefined })).toBe(false);
+  expect(matchesProgress(saved.trip, { ...progress, commitments: [
+    { date: saved.trip.days[0].date, name: "Lunch", time: "12:00", visitMinutes: null },
+  ] })).toBe(false);
+  expect(batchInput(saved).previous).toEqual([[]]);
+});
+
+it("accepts a complete day with a missing journey, without counting it as a measured route", async () => {
+  const checked = { ...day(0), checks: { adjusted: 0, conflicts: 0, savedMinutes: 0 },
+    activities: [...day(0).activities, { ...day(1).activities[0], time: "11:00" }] };
+  const { batch } = stream(encode(checked, day(1), day(2), done));
+  expect((await batch.next()).value).toEqual(checked);
+});

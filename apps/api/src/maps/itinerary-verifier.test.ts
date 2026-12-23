@@ -76,6 +76,21 @@ describe("server-side map evidence", () => {
     expect(search).toHaveBeenCalledTimes(2);
   });
 
+  it("measures only local gaps in the same modes as Play Trip", async () => {
+    directions.mockImplementation(async (_from, _to, mode) => ({ mode, minutes: 12, source: "route" }));
+    const result = await verifier().verify([
+      stop("A", "08:00", { pin: pin(0) }),
+      stop("B", "09:00", { pin: pin(.01) }),
+      stop("C", "10:00", { pin: pin(.1) }),
+      stop("D", "18:00", { pin: pin(50) }),
+    ]);
+    expect(directions.mock.calls.map(call => call[2])).toEqual(["walk", "drive"]);
+    expect(result.stops[1].travel).toEqual({ mode: "walk", source: "route", minutes: 12 });
+    expect(result.stops[2].travel).toEqual({ mode: "drive", source: "route", minutes: 12 });
+    expect(result.stops[3].travel).toBeUndefined();
+    expect(result.issues).toEqual([{ kind: "route", index: 3 }]);
+  });
+
   it("bounds spending even on repeated attempts and returns cached evidence after the cap", async () => {
     const check = verifier();
     search.mockResolvedValue({ lat: 42, lon: 0 });

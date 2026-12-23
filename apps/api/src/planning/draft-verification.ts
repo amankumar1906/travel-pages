@@ -9,13 +9,34 @@ import { modelJson, traceStep } from "../ops/ops-trace.ts";
 // Keep these constraints server-side. The public day contains only validated
 // itinerary fields, and a pin can only come from the place matcher.
 export const planningFields = { visitMinutes: z.int(), fixed: z.boolean(), required: z.boolean() };
-const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+// Accept only lossless local-time conversions. Leave ambiguous values for
+// the clock schema to reject instead of rolling them into a different day.
+export function normalizeDraftTime(value: string): string {
+  const time = value.trim();
+  const local = /^([01]?\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(time);
+  if (local) return local[1].padStart(2, "0") + ":" + local[2];
+  const twelve = /^(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\.?$/i.exec(time);
+  if (!twelve) return time;
+  const hour = Number(twelve[1]) % 12 + (twelve[3].toLowerCase() === "p" ? 12 : 0);
+  return String(hour).padStart(2, "0") + ":" + (twelve[2] ?? "00");
+}
+
+function shorten(text: string) {
+  if (text.length <= 300) return text;
+  return text.slice(0, 299).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
+}
+
+const clock = z.string().transform(normalizeDraftTime).pipe(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/));
 const candidateDay = z.strictObject({
-  date: z.string(), reason: z.string().trim().min(1).max(300),
+  date: z.string(), reason: z.string().trim().nullish(),
   activities: z.array(z.strictObject({
     name: z.string().trim().min(1).max(120), time: clock, address: z.string().trim().min(1).max(180),
-    notes: z.string().trim().max(300), visitMinutes: z.int().min(1).max(1440), fixed: z.boolean(), required: z.boolean(),
-    travel: z.strictObject({ mode: z.enum(TRAVEL_MODES), minutes: z.int().positive().max(1440), km: z.number().nullable() }).nullable(),
+    notes: z.string().trim().transform(shorten).nullish(), visitMinutes: z.int().min(1).max(1440),
+    fixed: z.boolean(), required: z.boolean(),
+    travel: z.strictObject({
+      mode: z.enum(TRAVEL_MODES), minutes: z.int().nonnegative().max(1440).nullish(), km: z.number().nullish(),
+    }).nullish(),
   })).min(1).max(4),
 });
 
@@ -24,23 +45,33 @@ type Checked = Awaited<ReturnType<Verifier["verify"]>>;
 type Issue = Checked["issues"][number];
 type Send = (event: DraftEvent) => void;
 
+type Visit = { name: string; time: string | null };
+
+// Preserve accents, numbers and branch names. Repeated visits to one venue
+// need a unique time match, in both directions, to identify the booking.
+function matchingVisit<T extends Visit>(visit: Visit, options: T[]) {
+  const key = (name: string) => name.normalize("NFC").toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ");
+  const named = options.filter(item => key(item.name) === key(visit.name));
+  if (named.length <= 1) return named[0];
+  const timed = named.filter(item => item.time === visit.time);
+  return timed.length === 1 ? timed[0] : undefined;
+}
+
 function plannedStops(day: z.infer<typeof candidateDay>, plan: Plan): PlannedStop[] {
   const commitments = plan.commitments?.filter(item => item.date === day.date) ?? [];
   const missing = "A confirmed plan was missing or out of order. Resume to retry this day.";
-  const stops = day.activities.map(({ travel, notes, ...stop }, i): PlannedStop => {
-    if (i && !travel) throw new PlanningError("A journey was missing. Resume to retry this day.");
-    // Restore a confirmed time even if the generator drifted. Prefer an exact
-    // time match for two bookings at the same venue.
-    const matches = commitments.filter(c => c.name === stop.name);
-    const keep = matches.find(c => c.time === stop.time) ?? (matches.length === 1 ? matches[0] : undefined);
-    if (keep) {
+  const stops = day.activities.map((item, i): PlannedStop => {
+    const { travel, notes, ...stop } = item;
+    const keep = matchingVisit(item, commitments);
+    if (keep && matchingVisit(keep, day.activities) === item) {
       commitments.splice(commitments.indexOf(keep), 1);
+      stop.name = keep.name;
       stop.required = true;
       if (keep.time) { stop.fixed = true; stop.time = keep.time; }
       if (keep.visitMinutes) stop.visitMinutes = keep.visitMinutes;
     }
     return { ...stop, ...(notes && { notes }), ...(i && travel && { travel: {
-      mode: travel.mode, minutes: travel.minutes, source: "estimate",
+      mode: travel.mode, ...(travel.minutes && { minutes: travel.minutes }), source: "estimate",
       ...(travel.km && travel.km > 0 && travel.km <= 40000 && { km: travel.km }),
     } }) };
   });
@@ -254,7 +285,8 @@ export async function checkedDay(raw: unknown, index: number, plan: Plan, verifi
       unpinned.length > 1 && "Check " + unpinned.length + " missing map pins in Trip checks.",
     open && "Left time open because I couldn’t locate " + original[open.index].name + ".",
     conflicts.length && "Check timing at " + conflicts.map(c => stops[c.index].time).join(", ") + ".",
-    issues.some(i => i.kind === "route") && "Some travel times are estimates.",
+    stops.some((s, i) => i && !s.travel?.minutes) ? "Check missing travel times in Trip checks." :
+      issues.some(i => i.kind === "route") && "Some travel times are estimates.",
     savedMinutes ? "Reordered visits to save " + savedMinutes + " min." :
       timeChanges.length === 1 && !replacement
         ? "Moved " + stops[shifted].name + " from " + slots[shifted].time + " to " + stops[shifted].time + " to allow for travel and visits."
@@ -263,10 +295,12 @@ export async function checkedDay(raw: unknown, index: number, plan: Plan, verifi
       ? " as a nearby alternative I could locate." : " to fit the available time.") :
       !open && !issues.length && !savedMinutes && !timeChanges.length && day.reason,
   ].filter(Boolean).join(" ");
+  // Keep a mode without a duration internally so Maps can try again after a
+  // pin repair. Only publish legs with a measured or estimated duration.
   const activities = stops.map(({ name, address, pin, notes, travel, time }) =>
-    ({ name, address, time, ...(pin && { pin }), ...(travel && { travel }), ...(notes && { notes }) }));
+    ({ name, address, time, ...(pin && { pin }), ...(travel?.minutes && { travel }), ...(notes && { notes }) }));
   return draftEvent.parse({ type: "day", index, activities,
-    reason: reason.length > 300 ? reason.slice(0, 296).trimEnd() + "…" : reason,
+    reason: shorten(reason || stops.map(s => s.name).join(" → ")),
     checks: { adjusted: Number(changed), conflicts: conflicts.length, savedMinutes },
   });
 }

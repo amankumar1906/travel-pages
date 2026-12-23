@@ -134,7 +134,7 @@ export function traceContext(counts: Pick<OpsEvent, "historyEntries" | "historyT
   if (trace && !trace.closed) Object.assign(trace.event, counts);
 }
 
-export function countChatRepair() {
+export function countModelRepair() {
   const trace = traces.getStore();
   if (trace && !trace.closed) trace.event.repairs++;
 }

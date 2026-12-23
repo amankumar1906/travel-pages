@@ -95,6 +95,13 @@ export function requiresWeb(message: string) {
   ].some(pattern => pattern.test(message));
 }
 
+// Direct forecasts have a dedicated, date-aware source. Leave explicit web
+// requests and combined planning questions to the multi-tool loop.
+export function directForecast(message: string) {
+  if (!/\b(?:weather|forecasts?|temperature|rain(?:ing|y)?|snow(?:ing|y)?|sunny|windy)\b/i.test(message)) return false;
+  return !requiresWeb(message) && !/\b(?:if|unless|instead|backup|alternative|indoor|replace|swap|move|change|reschedule|add|remove|plan|find|recommend|suggest|route|drive|directions|hours|tickets?|open|closed|web|online|sources?|usual|typically|historical)\b/i.test(message);
+}
+
 // A direct edit can use Maps to check the new stop. Giving it web search
 // as well can lead to an uncited search and a route call in the same step.
 // Leave search available when the edit depends on current public information.
@@ -110,11 +117,27 @@ function plannedVisit({ message, days, context }: ChatInput) {
   const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const question = " " + words(message) + " ";
   const visits = days.flatMap(({ date, stops }, day) => stops.map(({ name, time }, stop) =>
-    ({ name, time, date, selected: context?.day === day && context.stop === stop })));
+    ({ name, time, date, day, stop, selected: context?.day === day && context.stop === stop })));
   const named = visits.filter(({ name }) => question.includes(" " + words(name) + " "));
   if (named.length === 1) return named[0];
   const selected = (named.length ? named : visits).find(visit => visit.selected);
   return selected ?? (named.length > 1 ? "ambiguous" : undefined);
+}
+
+// Recover only an unconditional swap that can be bound to a single card from
+// the original request. A search result or earlier suggestion has no say in
+// this decision. A named destination must match again in the clean proposal.
+export function independentSwap(input: ChatInput) {
+  const visit = plannedVisit(input);
+  if (!visit || visit === "ambiguous") return;
+  const message = input.message.toLowerCase().trim().replace(/[.!?]+$/, "");
+  const command = message.replace(/^(?:(?:please|can you|could you|i want (?:you )?to|i(?:['’]d| would) like (?:you )?to)\s+)+/, "");
+  if (!editOnly(command) || !/^(?:replace|swap) /.test(command)) return;
+  const [source, destination, extra] = command.slice(command.indexOf(" ") + 1).split(/\s+(?:with|for)\s+/);
+  if (extra || (source !== visit.name.toLowerCase() && !(visit.selected && /^(?:it|this|this stop)$/.test(source)))) return;
+  if (destination && /\b(?:if|unless|when|provided|only|based|because|depending|after|before)\b/.test(destination)) return;
+  const nearby = !destination || /^(?:something (?:nearby|else)|a nearby (?:place|alternative|stop))$/.test(destination);
+  return { day: visit.day, stop: visit.stop, destination: nearby ? undefined : destination };
 }
 
 export function unverifiedReply(input: ChatInput) {
@@ -131,5 +154,5 @@ export function unverifiedReply(input: ChatInput) {
     const detail = visit ? `the hours for ${visit.name}${when}` : "the opening hours for your visit";
     return `I couldn’t verify ${detail} yet. Would you like me to find a nearby backup in case the timing doesn’t work out?`;
   }
-  return "I couldn’t verify that yet, so I’d leave a little flexibility in your plan. If you’d like, I can help you work out a backup.";
+  return "I couldn’t verify that yet. Please try again, or select a stop and ask for a nearby alternative.";
 }

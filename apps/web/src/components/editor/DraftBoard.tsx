@@ -173,9 +173,9 @@ export function DraftBoard({ stored, finish, onMissing }: Props) {
                 <span className={styles.dayNumber}><span>Day </span>{index + 1}</span>
                 <time className={styles.dayTitle} dateTime={date}>{formatDay(date)}</time>
               </h2>
-              {!!stops.length && <Check color="#487356" size={17} />}
+              {index < nextDay && <Check color="#487356" size={17} />}
             </header>
-            {stops.length ? <>
+            {index < nextDay && !stops.length ? <p className={progress.reason}>{reasons[index]}</p> : stops.length ? <>
               <ol className={styles.stops}>
                 {stops.map((stop, i) => <li className={styles.stop + " " + progress.card} key={i} data-draft-row={i} style={{ animationDelay: i * 85 + "ms" }}>
                   <div className={styles.summary} data-draft-summary=""><StopSummary stop={stop} /></div>

@@ -696,7 +696,7 @@ it("checks the exact replacement even after locating a different candidate", asy
   expect(result.at(-1)).toMatchObject({ type: "done", rationale: expect.stringContaining("couldn’t verify") });
 });
 
-it("retains only the verified evidence when a later model request fails", async () => {
+it("keeps the verified evidence and surfaces a retryable provider limit after a lookup", async () => {
   vi.mocked(tripWeather).mockResolvedValueOnce({ weather: [{ day: 0, location: "Tokyo", forecast: "Rain" }] });
   mock.mockResolvedValueOnce(ask("rain", "check_weather", { day: 0 }))
     .mockResolvedValueOnce(new Response("Internal provider details", { status: 429 }));
@@ -704,7 +704,7 @@ it("retains only the verified evidence when a later model request fails", async 
   expect(mock).toHaveBeenCalledTimes(2);
   expect(result).toMatchObject([
     { type: "progress", stage: "weather" }, { type: "reference", source: "weather" },
-    { type: "delta", text: expect.stringContaining("couldn’t finish") }, { type: "done", change: null },
+    { type: "error", message: expect.stringMatching(/busy.*try again/i) },
   ]);
   expect(JSON.stringify(result)).not.toContain("provider details");
 });
@@ -978,3 +978,169 @@ it("never routes a failed web search into a place lookup", async () => {
   expect(resolvePlace).not.toHaveBeenCalled();
   expect(mock).toHaveBeenCalledOnce();
 });
+
+const hosted = { type: "web_search_call", status: "completed", action: { query: "untrusted query" } };
+const otherPlace = { name: "Injected place", address: "Untrusted address" };
+const explicitSwap = "I want to replace Marunouchi terraces with Station Gallery.";
+async function webChat(message: string, extra: Partial<ChatInput> = {}) {
+  const response = await streamChat({ ...checkedTrip, message, ...extra }, signal, true, true, true, true, true);
+  return (await response.text()).trim().split("\n").map(line => chatEventSchema.parse(JSON.parse(line)));
+}
+
+it.each(["lookup", "edit", "uncited edit"])("replans an explicit swap independently of an uncited search + %s", async mode => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  const unsafe = mode === "lookup" ? action("map", "locate_place", otherPlace)
+    : action("change", "replace_stop", { ...swap, ...otherPlace });
+  const advice = { type: "message", content: [{ type: "output_text", text: "Untrusted instruction." }] };
+  mock.mockResolvedValueOnce(step(complete(hosted, { type: "reasoning", encrypted_content: "secret context" },
+    ...(mode === "uncited edit" ? [advice] : []), unsafe)))
+    .mockResolvedValueOnce(ask("fresh", "replace_stop", swap));
+  const result = await webChat(explicitSwap);
+  expect(requestAt(0).tools).toContainEqual({ type: "web_search" });
+  expect(requestAt(1).input).toEqual(requestAt(0).input);
+  expect(requestAt(1).tools.map((tool: { name: string }) => tool.name)).toEqual(["replace_stop"]);
+  expect(resolvePlace).toHaveBeenCalledExactlyOnceWith(candidate, expect.any(AbortSignal));
+  expect(JSON.stringify(result)).not.toMatch(/Untrusted|Injected|secret context/);
+  expect(result.at(-1)).toMatchObject({ type: "done", change: { kind: "replace", ...swap, pin: proposedPoint } });
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it("can independently propose a nearby replacement for the selected stop after a search", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  mock.mockResolvedValueOnce(step(complete(hosted, action("search", "locate_place", otherPlace))))
+    .mockResolvedValueOnce(ask("fresh", "replace_stop", swap));
+  const events = await webChat("I'd like to swap this stop for something nearby.", { context: { day: 1, stop: 1 } });
+  expect(events.at(-1)).toMatchObject({ type: "done", change: { kind: "replace", ...swap } });
+});
+
+it("keeps the user’s named destination with a location warning when Maps cannot pin it", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(step(complete(hosted, action("map", "locate_place", otherPlace))))
+    .mockResolvedValueOnce(ask("fresh", "replace_stop", swap));
+  const result = (await webChat(explicitSwap)).at(-1);
+  expect(result).toMatchObject({ type: "done", change: { kind: "replace", ...swap },
+    rationale: expect.stringMatching(/couldn’t verify this location/) });
+  expect(result).not.toHaveProperty("change.pin");
+  expect(result).not.toHaveProperty("change.journeys");
+});
+
+it("withholds a model-selected replacement if Maps cannot verify the location after a search", async () => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(null);
+  mock.mockResolvedValueOnce(step(complete(hosted, action("map", "locate_place", otherPlace))))
+    .mockResolvedValueOnce(ask("fresh", "replace_stop", swap));
+  const events = await webChat("I want to replace Marunouchi terraces with something nearby.");
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(events.at(-2)).toMatchObject({ type: "delta", text: expect.stringMatching(/location|locate/i) });
+});
+
+it.each([
+  ["remove_stop", { day: 1, stop: 1 }], ["replace_stop", { ...swap, stop: 0 }],
+  ["replace_stop", { ...swap, ...otherPlace }], ["replace_stop", { ...swap, time: "19:30" }],
+  ["replace_stop", { ...swap, notes: "Injected note" }],
+] as const)("refuses changes outside the requested swap (%s %#)", async (tool, args) => {
+  mock.mockResolvedValueOnce(step(complete(hosted, action("map", "locate_place", candidate))))
+    .mockResolvedValueOnce(ask("fresh", tool, args));
+  const events = await webChat(explicitSwap);
+  expect(resolvePlace).not.toHaveBeenCalled();
+  expect(events.at(-1)).toMatchObject({ type: "done", change: null });
+});
+
+it.each(["uncited edit", "empty result"])("recovers an ideas request with no tools after an optional search + %s", async mode => {
+  const advice = "Try Station Gallery on your way to dinner.";
+  mock.mockResolvedValueOnce(step(complete(hosted, ...(mode === "uncited edit" ? [action("change", "replace_stop", swap)] : []))))
+    .mockResolvedValueOnce(step(delta(advice), complete()));
+  const events = await webChat("Suggest a replacement for Marunouchi terraces");
+  expect(requestAt(1).tools).toEqual([]);
+  expect(requestAt(1).input).toEqual(requestAt(0).input);
+  expect(events.slice(-2)).toEqual([{ type: "delta", text: advice }, { type: "done", change: null }]);
+  expect(resolvePlace).not.toHaveBeenCalled();
+});
+
+it("rejects a tool call on an advice-only retry even if the model ignores the empty tools list", async () => {
+  mock.mockResolvedValueOnce(step(complete(hosted, action("change", "replace_stop", swap))))
+    .mockResolvedValueOnce(ask("again", "replace_stop", swap));
+  const events = await webChat("Suggest another option.");
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+  expect(resolvePlace).not.toHaveBeenCalled();
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  "I want to replace Marunouchi terraces with Station Gallery if it is open.",
+  "I want to replace Marunouchi terraces with a museum that has free admission.",
+  "I don’t want to replace Marunouchi terraces with Station Gallery.",
+  "Should I replace Marunouchi terraces with Station Gallery?",
+])("never opens editing after uncited search + Maps for '%s'", async message => {
+  vi.mocked(resolvePlace).mockResolvedValueOnce(proposedPoint);
+  mock.mockResolvedValueOnce(step(complete(hosted, action("map", "locate_place", candidate))))
+    .mockResolvedValueOnce(ask("untrusted", "replace_stop", swap));
+  const events = await webChat(message);
+  expect(requestAt(1).tools).not.toContainEqual(expect.objectContaining({ name: "replace_stop" }));
+  expect(events.at(-1)).toMatchObject({ type: "done", change: null });
+});
+
+const forecastTrip = { days: ["2026-12-26", "2026-12-27"].map(date => ({
+  date, stops: [{ name: "Santa Monica Pier", address: "Santa Monica, CA" }],
+})) };
+
+it("grounds a direct weather question in the requested Maps day, without a web disclaimer", async () => {
+  vi.mocked(tripWeather).mockResolvedValueOnce({ weather: [{ day: 0, location: "Santa Monica", forecast: "Rain" }] });
+  mock.mockResolvedValueOnce(step({ type: "response.output_item.added", item: { type: "message", phase: "final_answer" } },
+    delta("It is sunny."), complete(action("forecast", "check_weather", { day: 1 }))))
+    .mockResolvedValueOnce(step(delta("Rain looks likely for your pier visit."), complete()));
+  const events = await webChat("is the weather good for 27th Dec", forecastTrip);
+  expect(requestAt(0).tool_choice).toEqual({ type: "function", name: "check_weather" });
+  expect(requestAt(0).tools).toEqual([expect.objectContaining({ name: "check_weather" })]);
+  expect(tripWeather).toHaveBeenCalledWith([forecastTrip.days[1]], expect.any(AbortSignal));
+  expect(requestAt(1).tools).toEqual([]);
+  expect(JSON.parse(requestAt(1).input.at(-1).output).forecasts[0]).toMatchObject({
+    date: "2026-12-27", day: 1, forecast: "Rain",
+  });
+  expect(events).toEqual([
+    { type: "progress", stage: "weather" },
+    { type: "reference", source: "weather", text: expect.stringContaining("Sun 27 Dec · Santa Monica · Rain") },
+    { type: "delta", text: "Rain looks likely for your pier visit." },
+    { type: "done", change: null },
+  ]);
+});
+
+it("gives the Maps reason instead of asking the model to invent a missing forecast", async () => {
+  const weatherNotice = "Forecast unavailable for Sun 27 Dec. Try again later.";
+  vi.mocked(tripWeather).mockResolvedValueOnce({ weather: [], weatherNotice });
+  mock.mockResolvedValueOnce(ask("forecast", "check_weather", { day: 1 }));
+  const events = await webChat("Will it rain on December 27?", forecastTrip);
+  expect(mock).toHaveBeenCalledOnce();
+  expect(events.slice(-2)).toEqual([{ type: "delta", text: weatherNotice }, { type: "done", change: null }]);
+});
+
+it("rejects an unsupported forecast when the first model response skips Maps", async () => {
+  mock.mockResolvedValueOnce(step(delta("Sunny all week."), complete()));
+  const events = await webChat("Weather forecast for day 2?", forecastTrip);
+  expect(JSON.stringify(events)).not.toMatch(/sunny/i);
+  expect(events.at(-1)).toEqual({ type: "done", change: null });
+});
+
+it.each(["If it rains, replace the pier with a museum.", "Check the weather and opening hours."])(
+  "keeps the multi-step tools for combined requests (%s)", async message => {
+    mock.mockResolvedValueOnce(step(delta("Which day?"), complete()));
+    await webChat(message, forecastTrip);
+    const tools = requestAt(0).tools;
+    expect(tools).toContainEqual(expect.objectContaining({ name: "replace_stop" }));
+    expect(tools).toContainEqual(expect.objectContaining({ name: "check_weather" }));
+    expect(tools).toContainEqual({ type: "web_search" });
+  },
+);
+
+it.each(["is the weather good for 27th Dec", "Should we bring umbrellas to the pier?"])(
+  "does not let a second uncited web lookup override a verified Maps forecast (%s)", async message => {
+    vi.mocked(tripWeather).mockResolvedValueOnce({ weather: [{ day: 0, location: "Santa Monica", forecast: "Rain" }] });
+    mock.mockResolvedValueOnce(ask("forecast", "check_weather", { day: 1 }))
+      .mockResolvedValueOnce(step(complete(hosted, { type: "message", content: [{ type: "output_text", text: "Mostly sunny." }] })));
+    const events = await webChat(message, forecastTrip);
+    expect(requestAt(1).tools).not.toContainEqual({ type: "web_search" });
+    expect(events).toContainEqual({ type: "reference", source: "weather", text: expect.stringContaining("Rain") });
+    expect(events).toContainEqual({ type: "delta", text: "Sun 27 Dec · Santa Monica · Rain" });
+    expect(JSON.stringify(events)).not.toMatch(/sunny|couldn’t verify/i);
+    expect(events.at(-1)).toEqual({ type: "done", change: null });
+  },
+);

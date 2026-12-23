@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../routes/plan.ts";
 import { draftEvent, type DraftEvent } from "@itinerary/shared/draft";
-import { checkedDay } from "./draft-verification.ts";
+import { checkedDay, normalizeDraftTime } from "./draft-verification.ts";
 import { createVerifier } from "../maps/itinerary-verifier.ts";
 import { resolvePlace } from "../maps/place-search.ts";
 import { routeTravel } from "../maps/azure-maps.ts";
@@ -25,8 +25,8 @@ const reply = (data: object) => Response.json({ status: "completed",
   output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(data) }] }] });
 const events: DraftEvent[] = [];
 const signal = new AbortController().signal;
-async function check(day = raw, active = signal, remaining = 30000) {
-  const data = await checkedDay(day, 0, plan, createVerifier(active), active, Date.now() + remaining, e => events.push(e));
+async function check(day: unknown = raw, active = signal, remaining = 30000, brief = plan) {
+  const data = await checkedDay(day, 0, brief, createVerifier(active), active, Date.now() + remaining, e => events.push(e));
   if (data.type !== "day") throw new Error("Missing checked day");
   return data;
 }
@@ -47,6 +47,85 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
+
+it.each([
+  [" 9:00 ", "09:00"], ["0:05", "00:05"], ["18:30:00", "18:30"],
+  ["12:05 AM", "00:05"], ["12 pm", "12:00"], ["9:15 p.m.", "21:15"],
+])("normalizes an unambiguous local time %s", (input, expected) => {
+  expect(normalizeDraftTime(input)).toBe(expected);
+});
+
+it.each(["24:00", "09:60", "13 pm", "10:45:30", "9:5", "noon"])(
+  "still rejects an invalid or imprecise clock time %s", async time => {
+    await expect(check({ ...raw, activities: [activity, { ...museum, time }] })).rejects.toThrow();
+    expect(maps).not.toHaveBeenCalled();
+  },
+);
+
+it("accepts missing or long commentary and keeps user-confirmed spelling, time and duration", async () => {
+  const brief = { ...plan, commitments: [{ ...plan.commitments[0], name: "St. Paul's Café", time: "09:00" }] };
+  const visit = { ...activity, name: "ST.  PAUL’S Cafe\u0301", time: "9:15", notes: undefined };
+  const result = await check({ activities: [visit], date }, signal, 30000, brief);
+  expect(result.activities[0]).toMatchObject({ name: "St. Paul's Café", time: "09:00" });
+  expect(result.activities[0]).not.toHaveProperty("notes");
+  expect(result.reason.trim()).toBeTruthy();
+  expect(maps.mock.calls[0][0].name).toBe("St. Paul's Café");
+  const text = "a".repeat(298) + "📍" + "more";
+  const verbose = await check({ date, reason: text, activities: [{ ...activity, notes: text }] });
+  for (const value of [verbose.reason, verbose.activities[0].notes!]) {
+    expect(value.length).toBeLessThanOrEqual(300);
+    expect(value).toMatch(/^a+…$/);
+  }
+  const blank = await check({ date, reason: " ", activities: [{ ...activity, notes: " " }] });
+  expect(blank.reason.trim()).toBeTruthy();
+});
+
+it("does not guess between similar bookings or treat a different venue as a match", async () => {
+  const duplicate = { ...plan, commitments: [...plan.commitments, { ...plan.commitments[0], name: "LUNCH" }] };
+  const visit = { ...activity, name: "lunch", time: "12:30" };
+  await expect(check({ ...raw, activities: [visit, visit] }, signal, 30000, duplicate)).rejects.toThrow(/confirmed plan/);
+  await expect(check({ ...raw, activities: [{ ...activity, name: "Lunch East" }] })).rejects.toThrow(/confirmed plan/);
+  expect(maps).not.toHaveBeenCalled();
+});
+
+it("matches repeat bookings by time and preserves both", async () => {
+  const repeat = { ...plan, commitments: [...plan.commitments, { ...plan.commitments[0], time: "19:00" }] };
+  const day = await check({ ...raw, activities: [
+    { ...activity, name: "Lunch", time: "12:30" },
+    { ...museum, name: "lunch", time: "7 pm" },
+  ] }, signal, 30000, repeat);
+  expect(day.activities.map(s => [s.name, s.time])).toEqual([["Lunch", "12:30"], ["Lunch", "19:00"]]);
+});
+
+it.each([null, undefined, { mode: "walk", minutes: 0 }, { mode: "walk", minutes: null }, { mode: "walk" }])(
+  "measures the journey when the draft omitted its duration (%#)", async travel => {
+    maps.mockResolvedValueOnce({ lon: 1.2, lat: 51.56 }).mockResolvedValueOnce({ lon: 1.21, lat: 51.56 });
+    const day = await check({ ...raw, activities: [activity, { ...museum, travel }] });
+    expect(day.activities[1]).toMatchObject({ time: "14:10", travel: { mode: "walk", minutes: 40, source: "route" } });
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
+
+it.each([null, { mode: "walk", minutes: 0 }, { mode: "train", minutes: null }])(
+  "keeps the visit and flags an unknown travel time without inventing a journey (%#)", async travel => {
+    route.mockResolvedValue(null);
+    const day = await check({ ...raw, activities: [activity, { ...museum, travel }] });
+    expect(day.activities[1]).not.toHaveProperty("travel");
+    expect(day.activities[1].time).toBe("13:15");
+    expect(day.reason).toMatch(/missing travel time/i);
+    expect(day.reason).not.toMatch(/estimate/i);
+    expect(route).toHaveBeenCalledTimes(travel?.mode === "train" ? 0 : 1);
+    expect(day.checks?.conflicts).toBe(1);
+  },
+);
+
+it.each([{ mode: "walk", minutes: -1 }, { mode: "walk", minutes: 1441 }, { mode: "magic", minutes: 15 }])(
+  "rejects impossible journey data (%#)", async travel => {
+    await expect(check({ ...raw, activities: [activity, { ...museum, travel }] })).rejects.toThrow();
+    expect(maps).not.toHaveBeenCalled();
+  },
+);
 
 it("streams real progress before one corrected day, preserving the confirmed time and visit duration", async () => {
   const sse = (event: object) => "data: " + JSON.stringify(event) + "\n\n";

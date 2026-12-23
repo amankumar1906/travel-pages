@@ -13,7 +13,7 @@ const spans = { model: "Azure AI", web: "Web search", maps: "Azure Maps", weathe
 const webOutcomes: Record<NonNullable<OpsEvent["webOutcome"]>, string> = {
   cited: "Web search completed with valid citations",
   uncited: "Search completed. Some or all of the reply lacked citations.",
-  continued: "Search completed. Travelbot requested a Maps lookup before answering.",
+  continued: "Search completed. Travelbot continued with another step before answering.",
   failed: "Web search failed",
   skipped: "The model skipped a required web search",
   empty: "Search completed without a usable answer",

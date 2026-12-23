@@ -87,3 +87,36 @@ it("cancelling the brief aborts Azure immediately", async () => {
   expect(signal.aborted).toBe(true);
   feed.close();
 });
+
+it("normalizes cosmetic brief issues before returning the plan", async () => {
+  const { feed, response } = await openStream();
+  const commitments = [{ name: "Breakfast", time: "9:00", date: plan.start, visitMinutes: 30 }];
+  feed.enqueue(encode(delta(JSON.stringify({ plan: { ...plan, preferences: " ", commitments }, answer: "" }))));
+  feed.enqueue(encode(complete));
+  const last = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+  expect(last).toMatchObject({ type: "done", result: { plan: { preferences: plan.title, commitments: [{ time: "09:00" }] } } });
+  expect(last.result.answer.trim()).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("retries one invalid outline using the original inputs, never the broken answer", async () => {
+  const { feed, response } = await openStream();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(new Blob([encode(delta(JSON.stringify(result))), encode(complete)])));
+  feed.enqueue(encode(delta(JSON.stringify({ ...result, plan: { ...plan, headings: ["BROKEN"] } }))));
+  feed.enqueue(encode(complete));
+  const last = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+  expect(last).toEqual({ type: "done", result });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const second = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
+  expect(JSON.parse(second.input).message).toBe(message);
+  expect(second.input).not.toContain("BROKEN");
+});
+
+it("recovers from a temporary server error while streaming the brief", async () => {
+  const { feed, response } = await openStream();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(new Blob([encode(delta(JSON.stringify(result))), encode(complete)])));
+  feed.enqueue(encode({ type: "response.failed", response: { error: { code: "server_error" } } }));
+  const output = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+  expect(output.at(-1)).toEqual({ type: "done", result });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

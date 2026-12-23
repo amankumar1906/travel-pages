@@ -188,6 +188,6 @@ test("a completed search with missing citations is distinct from a failed web to
   await entries.nth(2).click();
   await expect(page.getByText("Web search · Failed")).toBeVisible();
   await entries.nth(3).click();
-  await expect(page.getByText(/requested a Maps lookup before answering/)).toBeVisible();
+  await expect(page.getByText(/continued with another step before answering/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

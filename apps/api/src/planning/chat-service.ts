@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { MemoryState } from "@itinerary/schema";
+import { formatDay, type MemoryState } from "@itinerary/schema";
 import { countHistoryTokens, planContext } from "./context-budget.ts";
 import { summarizeTrip } from "./trip-memory.ts";
 import { compareDetour, routeTravel } from "../maps/azure-maps.ts";
@@ -8,8 +8,8 @@ import { checkWeather, createLookups, detourText, distance, lookups } from "./ch
 import { modelContext, plannerBusy, PlanningError, requestAzure } from "./plan-service.ts";
 import { partialStayRequest, stayInstructions, stayProposal, stayTool } from "./stay-tool.ts";
 import { webSafeContext } from "./web-privacy.ts";
-import { editOnly, maxWebActions, offlineRequest, requiresWeb, searchInstructions, unverifiedReply, webAnswer, webTool } from "./web-search.ts";
-import { countChatRepair, countLookup, finishModel, modelDelta, startWebLookup, traceCancellation, traceContext, traceOutput, traceStep } from "../ops/ops-trace.ts";
+import { directForecast, editOnly, independentSwap, maxWebActions, offlineRequest, requiresWeb, searchInstructions, unverifiedReply, webAnswer, webTool } from "./web-search.ts";
+import { countModelRepair, countLookup, finishModel, modelDelta, startWebLookup, traceCancellation, traceContext, traceOutput, traceStep } from "../ops/ops-trace.ts";
 
 const index = z.int().nonnegative();
 const target = { day: index, stop: index };
@@ -299,6 +299,9 @@ const agentCall = toolCall.extend({
 });
 
 const afterSearchLookup = `You are checking a candidate after a search. No cited web answer was returned. Use the trip and the Maps results to give a concrete recommendation, or explain what you could not check. Never claim current opening hours, availability or closures. A location match confirms the place only. Do not propose an edit or repeat the same lookup.`;
+const retryAdvice = "Use the original request and trip only. Web search is unavailable for this final reply. Give one concrete nearby alternative if relevant. Never assert current hours, closures, prices or availability.";
+const swapInstructions = "Only if the traveler explicitly requested an unconditional swap, use replace_stop with time and notes null. Maps will check the new place. If the swap depends on a fact you cannot check, explain that instead.";
+const swapMismatch = "I couldn’t match that swap to your request. Please select the stop and name the place you want instead.";
 
 const maxSteps = 4;
 const maxContextBytes = 96_000;
@@ -306,7 +309,7 @@ const stepTokens = 2048; // Up to 8192 generated tokens in the chat loop, exclud
 
 // Native search events and the cited answer arrive on the same Azure stream.
 // Hold web text until its final annotations and action statuses are available.
-async function agentStep(request: object, web: "off" | "auto" | "required", signal: AbortSignal,
+async function agentStep(request: object, web: "off" | "auto" | "required", canSwap: boolean, signal: AbortSignal,
   send: Send, onText: (text: string) => void) {
   let endWeb: ReturnType<typeof startWebLookup> | undefined;
   function beginWeb() {
@@ -330,17 +333,24 @@ async function agentStep(request: object, web: "off" | "auto" | "required", sign
     const output = step.output.filter(item => item.type !== "message" ||
       (item.phase !== "commentary" && !(Array.isArray(item.content) && item.content.length === 0)));
     const result = web === "off" ? { outcome: "invalid" as const } : webAnswer(output);
+    // An optional search may end with a function instead of an answer. Never
+    // use uncited web output to propose an edit. Start over without that output.
+    const call = step.call ? agentCall.safeParse(step.call).data : undefined;
+    const lookup = call && Object.hasOwn(lookups, call.name);
+    const retrySwap = canSwap && (lookup || call?.name === "replace_stop");
+    const missingReply = result.outcome === "empty" && (!step.call || call?.name === "replace_stop");
+    if (web === "auto" && (missingReply || (retrySwap && (result.outcome === "empty" || result.outcome === "uncited")))) {
+      finish("continued");
+      return "replan" as const;
+    }
     // Azure can finish the hosted search and request a local lookup in
     // the same response. There's no final text to cite until we answer it.
-    if (result.outcome === "empty" && step.call && !output.some(item => item.type === "message")) {
-      const call = agentCall.safeParse(step.call);
-      if (call.success && Object.hasOwn(lookups, call.data.name)) {
-        finish("continued");
-        // Preserve the function call and opaque reasoning for Azure's next
-        // request. Search queries and page metadata are not evidence.
-        const replay = output.filter(item => item.type !== "web_search_call");
-        return { ...step, output: replay, text: "", searched: true, readOnly: true };
-      }
+    if (result.outcome === "empty" && lookup && !output.some(item => item.type === "message")) {
+      finish("continued");
+      // Preserve the function call and opaque reasoning for Azure's next
+      // request. Search queries and page metadata are not evidence.
+      const replay = output.filter(item => item.type !== "web_search_call");
+      return { ...step, output: replay, text: "", searched: true, readOnly: true };
     }
     if (!("text" in result)) {
       finish(result.outcome);
@@ -361,7 +371,9 @@ async function agentStep(request: object, web: "off" | "auto" | "required", sign
   }
 }
 
-async function checkedReply(input: ChatInput, messages: object[], instructions: string, send: Send, signal: AbortSignal, journeys: boolean, stays: boolean, web: boolean) {
+async function checkedReply(input: ChatInput, messages: object[], instructions: string, send: Send, signal: AbortSignal, journeys: boolean, stays: boolean, mode: "weather" | "web" | "local") {
+  const web = mode === "web";
+  const weather = mode === "weather";
   // Leave time to finish the UI stream inside /api/plan’s 40-second budget.
   const active = AbortSignal.any([signal, AbortSignal.timeout(37_000)]);
   const checks = createLookups(input, active, send, journeys);
@@ -369,39 +381,66 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
   let completed = 0;
   let evidence = false;
   let citedAnswer = "";
+  let forecastReply = "";
   let streamed = false;
   let correctingStay = false;
   let searched = false;
   let readOnly = false;
+  let replanning = false;
+  const swap = web ? independentSwap(input) : undefined;
+  const original = messages.slice();
   try {
     for (let step = 0; step < maxSteps; step++) {
       active.throwIfAborted();
       const last = step === maxSteps - 1;
       const requireSearch = web && step === 0 && requiresWeb(input.message);
       if (Buffer.byteLength(JSON.stringify(messages)) > maxContextBytes) break;
-      const available = last ? [] : [...lookupFunctions];
-      if (!readOnly) {
+      const requireForecast = weather && step === 0;
+      const available = last || replanning || weather ? [] : [...lookupFunctions];
+      if (weather) {
+        if (requireForecast) available.push(...lookupFunctions.filter(tool => tool.name === "check_weather"));
+      } else if (replanning) {
+        if (swap) available.push(...editFunctions.filter(tool => tool.name === "replace_stop"));
+      } else if (!readOnly) {
         available.push(...editFunctions);
         if (stays) available.push(...stayFunctions);
       }
-      const canSearch = web && !last && !searched;
+      const canSearch = web && !last && !searched && !forecastReply;
       const resultStep = await agentStep({
         stream: true, parallel_tool_calls: false, include: ["reasoning.encrypted_content"],
+        ...(requireForecast && { tool_choice: { type: "function", name: "check_weather" } }),
         tools: canSearch ? [...available, webTool] : available, max_output_tokens: stepTokens,
-        instructions: [instructions, readOnly && afterSearchLookup,
+        instructions: [instructions, readOnly && afterSearchLookup, replanning && retryAdvice,
+          (weather || forecastReply) && "Match the date to the itinerary. Use only check_weather results for the requested date and place. If no matching forecast exists, say so. Never infer hourly conditions or invent a forecast.",
+          replanning && (swap ? swapInstructions : "Answer in words only. Do not propose changes."),
           last && "Finish now with the available evidence. No further lookups."].filter(Boolean).join("\n"),
         input: messages,
-      }, requireSearch ? "required" : canSearch ? "auto" : "off", active, send, delta => {
+      }, requireSearch ? "required" : canSearch ? "auto" : "off", !!swap, active, send, delta => {
+        if (requireForecast) return;
         streamed = true;
         send({ type: "delta", text: delta });
       });
       active.throwIfAborted();
+      if (resultStep === "replan") {
+        if (streamed) throw new PlanningError(incomplete);
+        countModelRepair();
+        searched = true;
+        replanning = true;
+        messages = original;
+        continue;
+      }
+      if (requireForecast && agentCall.safeParse(resultStep?.call).data?.name !== "check_weather") {
+        send({ type: "delta", text: "I couldn’t match a forecast. Which day of the trip should I check?" });
+        send({ type: "done", change: null });
+        return;
+      }
       if (!resultStep) {
-        send({ type: "delta", text: unverifiedReply(input) });
+        send({ type: "delta", text: citedAnswer || forecastReply || unverifiedReply(input) });
         send({ type: "done", change: null });
         return;
       }
       const { call, output, text } = resultStep;
+      if (weather && !requireForecast && call) break;
       if (resultStep.searched && text && call) citedAnswer = text;
       searched ||= resultStep.searched;
       readOnly ||= resultStep.readOnly;
@@ -414,6 +453,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
         throw new PlanningError(incomplete);
       }
       const { call_id, name, arguments: raw } = agentCall.parse(call);
+      if (replanning && (!swap || name !== "replace_stop")) break;
       if (ids.has(call_id) || (readOnly && !Object.hasOwn(lookups, name))) break;
       ids.add(call_id);
       const args: unknown = JSON.parse(raw);
@@ -426,6 +466,9 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
           send({ type: "done", change: null });
           return;
         }
+        if (replanning && swap && (change.day !== swap.day || change.stop !== swap.stop ||
+            change.time !== null || change.notes !== null ||
+            (swap.destination && change.name?.trim().toLowerCase() !== swap.destination))) break;
         const partial = stays && partialStayRequest(input, change);
         const missingArea = change.kind === "stay" && !change.address;
         if (partial || missingArea) {
@@ -433,7 +476,7 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
             ? "Which neighborhood and city is the hotel in?"
             : "I couldn’t match the full stay. Please specify the hotel and checkout date.");
           correctingStay = true;
-          countChatRepair();
+          countModelRepair();
           messages.push(...output, { type: "function_call_output", call_id, output: JSON.stringify({
             status: "rejected", reason: partial
               ? "The request spans the whole trip. For lodging use set_stay with both dates null. Otherwise clarify."
@@ -442,6 +485,13 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
           continue;
         }
         const checked = await traceStep("proposal", () => checks.checkProposal(change));
+        // Maps missing a name the traveler supplied is a warning. If the
+        // model chose the alternative, require an independent place match.
+        if (replanning && !swap?.destination && !change.pin) {
+          send({ type: "delta", text: "I couldn’t verify a nearby location. Is there a particular place you’d like to try?" });
+          send({ type: "done", change: null });
+          return;
+        }
         // Only a cited finding from the same response may accompany an edit.
         // Always keep Maps warnings, even if the explanation is too long.
         const reason = resultStep.searched ? [text, checked].filter(Boolean).join("\n\n") : checked;
@@ -457,16 +507,33 @@ async function checkedReply(input: ChatInput, messages: object[], instructions: 
       if (!result) break;
       countLookup();
       completed++;
+      // Weather can also be chosen during a broader planning request. Once
+      // Maps answers, keep route and edit tools but don't reopen web search.
+      if (name === "check_weather") {
+        const forecasts = "forecasts" in result ? result.forecasts : undefined;
+        forecastReply = forecasts?.length === 1
+          ? [formatDay(forecasts[0].date), forecasts[0].location, forecasts[0].forecast].join(" · ")
+          : "I checked the available daily forecasts for your trip.";
+        if (result.status === "unavailable" || result.status === "partial") {
+          forecastReply = result.reason ?? "Forecast unavailable. Please try again later.";
+          if (weather) {
+            send({ type: "delta", text: forecastReply });
+            send({ type: "done", change: null });
+            return;
+          }
+        }
+      }
       evidence ||= result.status === "measured" || result.status === "available" || result.status === "partial" || result.status === "located";
       // Azure store:false requires replaying the original output items, including
       // opaque reasoning, before the matching tool result. Never persist them.
       messages.push(...output, { type: "function_call_output", call_id, output: JSON.stringify(result) });
     }
   } catch (error) {
-    if (signal.aborted || streamed || !completed) throw error;
+    if (signal.aborted || streamed || !completed ||
+        (!citedAnswer && error instanceof PlanningError && error.message === plannerBusy)) throw error;
   }
   signal.throwIfAborted();
-  send({ type: "delta", text: citedAnswer || (evidence
+  send({ type: "delta", text: citedAnswer || (replanning && swap ? swapMismatch : evidence
     ? "I couldn’t finish every check. The verified results are shown here. Your itinerary is unchanged."
     : "I couldn’t verify enough to recommend a change. Try one stop at a time or check its location.") });
   send({ type: "done", change: null });
@@ -503,7 +570,8 @@ export async function streamChat(input: ChatInput, signal: AbortSignal, progress
   const context = input.threadContext ? await prepareContext(input, active, checked) : undefined;
   const trip = modelContext({ days: input.days,
     memory: context?.memory, history: context?.history ?? input.history, context: input.context });
-  const web = checked && allowWeb && !offlineRequest(input.message) &&
+  const forecast = checked && directForecast(input.message);
+  const web = checked && !forecast && allowWeb && !offlineRequest(input.message) &&
     !editOnly(input.message) && webSafeContext(input.message, trip);
   const prompt = [instructions, input.threadContext && memoryInstructions, checked ? checking : singlePass,
     web ? searchInstructions : "Web search is unavailable for this turn. Do not rely on memory for current public facts.",
@@ -528,7 +596,7 @@ export async function streamChat(input: ChatInput, signal: AbortSignal, progress
         if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(traceOutput(event)) + "\n"));
       };
       try {
-        if (checked) await checkedReply(input, messages, prompt, send, active, journeys, stays, web);
+        if (checked) await checkedReply(input, messages, prompt, send, active, journeys, stays, forecast ? "weather" : web ? "web" : "local");
         else if (response?.body) await reply(response.body, input, send, active);
         else throw new PlanningError(incomplete);
       } catch (error) {

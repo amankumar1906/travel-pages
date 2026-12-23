@@ -1,4 +1,6 @@
-import { threadSchema, type MemoryState, type Thread, type Turn } from "@itinerary/schema";
+import { threadSchema, type MemoryState, type Thread, type Trip, type Turn } from "@itinerary/schema";
+import { proposalTouchesDay } from "@itinerary/shared/change-preview";
+import { sameDay, sameDays } from "./merge-trip";
 import { chatEventSchema, type Change, type ChatEvent, type ChatInput, type ChatStage, type HistoryLine } from "@itinerary/shared/chat";
 import { findStop, type Doc } from "@itinerary/shared/editor";
 import { previewMove, timingChecks, type Finding } from "./planner";
@@ -8,8 +10,21 @@ export function emptyThread(): Thread {
   return { reviewed: false, turns: [], pending: null, suggestions: [], dismissed: [] };
 }
 
-export function withoutProposals(thread: Thread): Thread {
-  return { ...emptyThread(), turns: thread.turns, memory: thread.memory, reviewed: thread.reviewed, preferences: thread.preferences };
+// Match the versioned manual write in PostgresTripStore. A review is
+// trip-wide, but only the days referenced by a proposal can invalidate it.
+export function pendingAfterEdit(pending: Thread["pending"], before: Trip["days"], after: Trip["days"]) {
+  if (!pending || before.length !== after.length) return null;
+  const { change } = pending;
+  const stale = before.some((day, i) =>
+    (proposalTouchesDay(change, i) && !sameDay(day, after[i])) ||
+    (change.kind === "stay" && i === change.toDay && day.date !== after[i].date));
+  return stale ? null : pending;
+}
+
+export function afterManualEdit(thread: Thread, before: Trip["days"], after: Trip["days"]): Thread {
+  if (sameDays(before, after)) return thread;
+  return { ...emptyThread(), turns: thread.turns, memory: thread.memory, reviewed: thread.reviewed,
+    preferences: thread.preferences, pending: pendingAfterEdit(thread.pending, before, after) };
 }
 
 const timingId = (issue: Finding) => [issue.day, issue.stop, issue.title].join(".");

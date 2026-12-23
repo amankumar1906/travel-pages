@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { chatInput, chatReply, discardFinding, activeFindings, emptyThread, boundedThread } from "./conversation";
+import { chatInput, chatReply, discardFinding, activeFindings, emptyThread, boundedThread, afterManualEdit } from "./conversation";
 import { fromTrip } from "@itinerary/shared/editor";
 
 const doc = fromTrip({ title: "private title", cover: "plain", days: [
@@ -19,6 +19,28 @@ function respond(...events: object[]) {
   return request;
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps a pending edit only when its target days are unchanged", () => {
+  const before = [1, 2, 3, 4].map(i => ({ date: "2027-03-0" + i, activities: [{ name: "Lunch" }] }));
+  const edits = (index: number) => before.map((day, i) =>
+    i === index ? { ...day, activities: [{ name: "Lunch", notes: "New note" }] } : day);
+  const move = { ...change, kind: "move" as const, time: null, toDay: 2, to: 0 };
+  const stay = { ...change, kind: "stay" as const, time: null, name: "Hotel", toDay: 2 };
+  for (const [proposal, affected] of [[change, [0]], [move, [0, 2]], [stay, [0, 1]]] as const) {
+    const pending = { question: "Could we change this?", answer: "Yes", change: proposal };
+    const original = { ...emptyThread(), pending };
+    for (let i = 0; i < before.length; i++) {
+      expect(afterManualEdit(original, before, edits(i)).pending).toEqual(affected.some(day => day === i) ? null : pending);
+    }
+    expect(afterManualEdit(original, before, structuredClone(before))).toBe(original);
+    if (proposal.kind === "stay") {
+      expect(afterManualEdit(original, before, before.slice(0, 2)).pending).toBeNull();
+      const rescheduled = structuredClone(before);
+      rescheduled[2].date = "2027-03-05";
+      expect(afterManualEdit(original, before, rescheduled).pending).toBeNull();
+    }
+  }
+});
 
 describe("per-trip review", () => {
   it("discards a local finding without removing the stops or creating a new chat", () => {
@@ -231,11 +253,12 @@ describe("per-trip review", () => {
 });
 
 it("preserves per-trip memory across manual edits and counts covered turns after both retention limits", async () => {
-  const { record, withoutProposals } = await import("./conversation");
+  const { record } = await import("./conversation");
   const summary = { preferences: ["Vegan"], constraints: [], decisions: [], avoid: [] };
   const turns = Array.from({ length: 40 }, (_, i) => ({ question: "Question " + i, answer: "OK" }));
   const first = { ...emptyThread(), memory: { covered: 30, summary }, turns };
-  const latest = withoutProposals(record(first, { question: "Latest", answer: "Thanks" }));
+  const latest = afterManualEdit(record(first, { question: "Latest", answer: "Thanks" }),
+    [{ date: "2027-03-03", activities: [] }], [{ date: "2027-03-03", activities: [{ name: "Lunch" }] }]);
   expect(latest.memory).toEqual({ covered: 29, summary });
   expect(first.memory.covered).toBe(30);
   const resized = boundedThread({ ...latest, turns: latest.turns.map(t => ({ ...t, answer: "夜".repeat(1800) })) });

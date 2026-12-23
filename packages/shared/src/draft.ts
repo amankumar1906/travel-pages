@@ -31,7 +31,7 @@ export const draftInput = z.strictObject({
   task: z.literal("draft"),
   plan: planSchema,
   from: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
-  previous: z.array(z.array(z.string().trim().min(1).max(120)).min(1).max(4)).max(MAX_DRAFT_DAYS - 1),
+  previous: z.array(z.array(z.string().trim().min(1).max(120)).max(4)).max(MAX_DRAFT_DAYS - 1),
 }).refine(d => d.from === d.previous.length && d.from < d.plan.headings.length);
 
 const activity = z.strictObject({
@@ -51,11 +51,12 @@ export const draftEvent = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("day"), index: z.int().min(0).max(MAX_DRAFT_DAYS - 1),
-    activities: z.array(activity).min(1).max(4).refine(stops =>
-      stops.every((s, i) => i ? !!s.travel && s.time > stops[i - 1].time : !s.travel)),
+    freeDay: z.literal(true).optional(),
+    activities: z.array(activity).max(4).refine(stops =>
+      stops.every((s, i) => i ? s.time > stops[i - 1].time : !s.travel)),
     reason: z.string().trim().min(1).max(300),
     checks: checkTotals.extend({ adjusted: z.int().min(0).max(1), conflicts: z.int().min(0).max(4) }).optional(),
-  }),
+  }).refine(day => !!day.freeDay === (day.activities.length === 0)),
   z.strictObject({ type: z.literal("done") }),
   z.strictObject({ type: z.literal("error"), message: z.string().min(1).max(500) }),
 ]);

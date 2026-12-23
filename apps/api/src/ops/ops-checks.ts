@@ -42,7 +42,7 @@ export function observeOutput(event: OpsEvent, input: unknown, output: unknown) 
       event.conflicts += checks?.conflicts ?? 0;
       event.adjusted += checks?.adjusted ?? 0;
       event.savedMinutes += checks?.savedMinutes ?? 0;
-      grade(event, "coverage", activities.length > 0 && activities.every(s => !!s.pin));
+      if (!item.freeDay) grade(event, "coverage", activities.length > 0 && activities.every(s => !!s.pin));
       grade(event, "order", legs.every((s, i) => s.time > activities[i].time) && !checks?.conflicts);
       if (legs.length) grade(event, "connections", legs.every(s => !!s.travel?.minutes));
       return;

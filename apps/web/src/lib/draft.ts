@@ -139,6 +139,7 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
   if (day) {
     const target = days[day.index];
     if (day.index !== progress.nextDay || !target || target.activities.length) throw new Error(incomplete);
+    if (day.freeDay && progress.commitments?.some(c => c.date === target.date)) throw new Error(incomplete);
     days[day.index] = { ...target, activities: day.activities };
     reasons.push(day.reason);
   }
@@ -149,7 +150,8 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
     savedMinutes: (progress.checks?.savedMinutes ?? 0) + day.checks.savedMinutes,
   };
   if (day && reasons.length < days.length) {
-    updated.planning = { ...progress, nextDay: reasons.length, reasons, ...(checks && { checks }) };
+    updated.planning = { ...progress, nextDay: reasons.length, reasons, ...(checks && { checks }),
+      ...(day.freeDay && { freeDays: [...(progress.freeDays ?? []), day.index] }) };
   } else {
     delete updated.planning;
     const explanation = reasons.map((reason, i) => "Day " + (i + 1) + " · " + reason).join("\n\n");
@@ -157,7 +159,8 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
       "I kept the saved stops and left the remaining days open.";
     if (checks) {
       const stops = days.flatMap(d => d.activities);
-      const legs = stops.filter(s => s.travel);
+      const legs = days.flatMap(d => d.activities.slice(1));
+      const missing = legs.filter(s => !s.travel?.minutes).length;
       const routes = legs.filter(s => s.travel?.source === "route").length;
       summary = [
         "Trip checked · " + stops.filter(s => s.pin).length + " of " + stops.length + " places mapped",
@@ -165,7 +168,9 @@ export function checkpoint({ trip, thread }: StoredTrip, day?: DraftDay) {
         checks.adjusted && checks.adjusted + (checks.adjusted === 1 ? " day adjusted" : " days adjusted"),
         checks.savedMinutes && checks.savedMinutes + " min saved",
         checks.conflicts && checks.conflicts + (checks.conflicts === 1 ? " timing conflict" : " timing conflicts"),
-      ].filter(Boolean).join(" · ") + "." + (routes < legs.length ? " Other travel times are estimates." : "");
+      ].filter(Boolean).join(" · ") + "." +
+        (routes + missing < legs.length ? " Other travel times are estimates." : "") +
+        (missing ? " Open Trip checks for missing travel times." : "");
     }
     const gaps = days.reduce((n, item) => n + item.activities.filter(stop => !stop.pin).length, 0);
     const locations = gaps ? gaps + (gaps === 1 ? " stop needs" : " stops need") +

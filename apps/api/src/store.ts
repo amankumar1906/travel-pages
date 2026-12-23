@@ -59,7 +59,9 @@ export class PostgresTripStore implements TripStore {
   async save(id: string, { expected, trip, thread }: Save): Promise<SaveResult> {
     // Compare at JavaScript Date precision and advance at least one full tick.
     // PostgreSQL rechecks the predicate if a competing writer wins the row lock.
-    // A manual edit to any day invalidates proposals tied to old stop positions.
+    // Keep the pending proposal only if the indexed days it relies on still
+    // match. A stay covers the nights before checkout, plus the checkout date.
+    // Compare inside the same versioned UPDATE to avoid a read/write race.
     const rows = await this.#query<Row>(
       `UPDATE trips
           SET doc = COALESCE($2::jsonb, doc),
@@ -67,7 +69,22 @@ export class PostgresTripStore implements TripStore {
                 WHEN $3::jsonb IS NOT NULL THEN $3::jsonb
                 WHEN thread IS NOT NULL AND (doc->'days') IS DISTINCT FROM ($2::jsonb->'days')
                   THEN (thread - 'planning') || jsonb_build_object(
-                    'pending', null, 'suggestions', '[]'::jsonb, 'dismissed', '[]'::jsonb)
+                    'suggestions', '[]'::jsonb, 'dismissed', '[]'::jsonb,
+                    'pending', CASE WHEN thread #> '{pending,change}' IS NOT NULL
+                      AND jsonb_array_length(doc->'days') = jsonb_array_length($2::jsonb->'days')
+                      AND NOT EXISTS (
+                        SELECT 1
+                        FROM jsonb_to_record(thread #> '{pending,change}') AS p(kind text, day bigint, "toDay" bigint),
+                             generate_series(0, jsonb_array_length(doc->'days') - 1) AS days(i)
+                        WHERE CASE
+                          WHEN p.kind = 'stay' AND i = p."toDay"
+                            THEN (doc->'days'->i->'date') IS DISTINCT FROM ($2::jsonb->'days'->i->'date')
+                          WHEN i = p.day OR (p.kind = 'move' AND i = p."toDay")
+                            OR (p.kind = 'stay' AND i BETWEEN p.day AND p."toDay" - 1)
+                            THEN (doc->'days'->i) IS DISTINCT FROM ($2::jsonb->'days'->i)
+                          ELSE false
+                        END
+                      ) THEN thread->'pending' END)
                 ELSE thread
               END,
               updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')

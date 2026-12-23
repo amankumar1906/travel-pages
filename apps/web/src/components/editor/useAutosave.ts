@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StoredTrip, Thread, Trip } from "@itinerary/schema";
-import { withoutProposals } from "@/lib/conversation";
-import { mergeTrip, sameDays, sameTrip } from "@/lib/merge-trip";
+import { afterManualEdit } from "@/lib/conversation";
+import { mergeTrip, sameTrip } from "@/lib/merge-trip";
 import { ApiError, loadTrip, saveReview, saveTrip } from "@/lib/api";
 import { Autosaver } from "@/lib/autosave";
 
@@ -78,8 +78,7 @@ export function useAutosave(stored: StoredTrip, revision: string, blocked: boole
         const selected = mine ? c.mine : c.theirs;
         // Mirror the API's proposal invalidation for the chosen days. The
         // previous thread may describe a different card at this position.
-        const thread = base.thread && !sameDays(base.trip.days, selected.days)
-          ? withoutProposals(base.thread) : base.thread;
+        const thread = base.thread && afterManualEdit(base.thread, base.trip.days, selected.days);
         listener?.({ ...base, trip: selected, thread });
         setDisplayedVersion(base.updatedAt);
         if (!sameTrip(selected, base.trip)) {

@@ -71,8 +71,9 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
   const previewRoute = useMissingRoutes(doc, !!shared?.initial?.turns.some(turn => turn.outcome === "applied"));
   const [highlight, setHighlight] = useState<string>();
   function dispatch(action: Action) {
-    discussion.edited(action.type !== "title" && action.type !== "cover");
-    setDoc(current => reduce(current, action));
+    const next = reduce(doc, action);
+    discussion.edited(next);
+    setDoc(current => current === doc ? next : reduce(current, action));
   }
   const [playback, setPlayback] = useState<{ doc: Doc; bounds: DOMRect }>();
   const [picking, setPicking] = useState(false);
@@ -198,7 +199,7 @@ export function TripEditor({ initialTrip, savedTrip, remoteTitle, onChange, stat
   function undoChange() {
     if (!undo) return;
     const { day, stop } = undo;
-    discussion.edited(true);
+    discussion.edited(undo.before);
     setDoc(undo.before);
     setUndo(null);
     setFocus({ kind: "stop", key: stop.key, target: "toggle" });

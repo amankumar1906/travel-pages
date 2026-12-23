@@ -19,10 +19,13 @@ function sameList(a: Activity[], b: Activity[], equal = sameStop) {
 
 const sameOrder = (a: Activity[], b: Activity[]) => sameList(a, b, (left, right) => left.name === right.name);
 
+export function sameDay(a: Trip["days"][number], b: Trip["days"][number]) {
+  return a.date === b.date && a.cover === b.cover && sameOvernight(a.overnight, b.overnight) &&
+    sameList(a.activities, b.activities);
+}
+
 export function sameDays(a: Trip["days"], b: Trip["days"]) {
-  return a.length === b.length && a.every((day, i) => day.date === b[i].date &&
-    day.cover === b[i].cover && sameOvernight(day.overnight, b[i].overnight) &&
-    sameList(day.activities, b[i].activities));
+  return a.length === b.length && a.every((day, i) => sameDay(day, b[i]));
 }
 
 export function sameTrip(a: Trip, b: Trip) {

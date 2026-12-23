@@ -80,6 +80,7 @@ Use to=0 except on moves. Use empty name and address except for places. Keep tit
 
 type PlanInput = Exclude<z.infer<typeof planRequest>, { task: "chat" }>;
 export class PlanningError extends Error {}
+export class TemporaryPlannerError extends PlanningError {}
 export const plannerBusy = "The planner is busy. Try again in a minute.";
 
 // Retry only an explicit, short pre-stream rejection. The caller's original
@@ -109,7 +110,10 @@ export async function requestAzure(payload: object, signal: AbortSignal, effort:
     response = await send();
   }
   if (response.status === 429) throw new PlanningError(plannerBusy);
-  if (!response.ok) throw new PlanningError("The planner couldn’t finish. Please try again.");
+  if (!response.ok) {
+    const Failure = [500, 502, 503, 504].includes(response.status) ? TemporaryPlannerError : PlanningError;
+    throw new Failure("The planner couldn’t finish. Please try again.");
+  }
   return response;
 }
 

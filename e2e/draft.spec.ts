@@ -430,3 +430,24 @@ test("pause and keep allow manual edits without a late response filling the last
   expect(saved.trip.days[3].activities).toEqual([]);
   expect(drafts).toHaveLength(2);
 });
+
+test("a free day and an unknown journey survive checkpoints and a second batch", async ({ page }) => {
+  const checks = { adjusted: 0, conflicts: 0, savedMinutes: 0 };
+  const free = { type: "day", index: 1, activities: [], freeDay: true, reason: "Leave this day open.", checks };
+  const first = { ...days[0], checks, activities: days[0].activities.map(a => ({ ...a, travel: undefined })) };
+  const events = [first, free, { ...days[2], checks }, { ...days[3], checks }];
+  const { drafts } = await start(page, (route, from) => stream(route, ...events.slice(from, from + 3), done), {
+    prompt: "Four days in Lisbon. Keep Day 2 completely free.",
+  });
+  await expect(page.getByRole("button", { name: "Travelbot", exact: true })).toBeEnabled();
+  expect(drafts.map(batch => batch.from)).toEqual([0, 3]);
+  expect(drafts[1].previous).toEqual([names[0], [], names[2]]);
+  await page.reload();
+  await expect(stop(day(page, 1), "Fado Museum")).toBeVisible();
+  await expect(stop(day(page, 4), "Estrela Garden")).toBeVisible();
+  const saved = await stored(page);
+  expect(saved.trip.days[1].activities).toEqual([]);
+  expect(saved.trip.days[0].activities[1]).not.toHaveProperty("travel");
+  expect(saved.thread.turns.at(-1).answer).toContain("missing travel times");
+  expect(saved.thread.planning).toBeUndefined();
+});

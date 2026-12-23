@@ -98,7 +98,8 @@ it("keeps a verified prefix when a later day failed first, and cancels the tail"
     third = signal;
     return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
   });
-  // A missing commitment still blocks the day and cancels following work.
+  // A missing commitment still blocks the day if the retry also omits it.
+  mock.mockResolvedValueOnce(batchResponse(generatedDay(2)));
   const commitments = [{ date: "2027-04-02", time: "11:30", name: "Reserved tour", visitMinutes: 60 }];
   const response = await streamDraft({ ...draft, plan: { ...plan, commitments } }, new AbortController().signal, true, true, true);
   const output = response.text();
@@ -112,6 +113,7 @@ it("keeps a verified prefix when a later day failed first, and cancels the tail"
     { type: "day", index: 0 }, { type: "error", message: expect.stringContaining("confirmed plan was missing") },
   ]);
   expect(third!.aborted).toBe(true);
+  expect(mock).toHaveBeenCalledTimes(2);
 });
 
 it("cancels pending map lookups when a user pauses a batch", async () => {
@@ -278,4 +280,103 @@ it.each([false, true])("continues past the unpinned Ferry Building with partial 
   expect(events[0].activities[0]).not.toHaveProperty("pin");
   expect("checks" in events[0]).toBe(modern);
   expect(mock).toHaveBeenCalledTimes(2);
+});
+
+function generatedDay(n: number) {
+  const base = day(n);
+  return { ...base, activities: base.activities.map(a => ({ ...a, visitMinutes: 45, fixed: false, required: false })) };
+}
+function batchResponse(...days: unknown[]) {
+  return new Response(new Blob([chunk(JSON.stringify({ days })), complete]));
+}
+function verifiedStream() {
+  vi.mocked(resolvePlace).mockResolvedValue({ lat: 35, lon: 135 });
+  return streamDraft(draft, new AbortController().signal, true, true, true);
+}
+
+it("retries only a malformed day once and publishes the other days in order", async () => {
+  const broken = generatedDay(2);
+  broken.activities[0].time = "25:00";
+  mock.mockResolvedValueOnce(batchResponse(generatedDay(1), broken, generatedDay(3)))
+    .mockResolvedValueOnce(batchResponse(generatedDay(2)));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.filter(e => e.type !== "progress")).toMatchObject([
+    { type: "day", index: 0 }, { type: "day", index: 1 }, { type: "day", index: 2 }, { type: "done" },
+  ]);
+  expect(mock).toHaveBeenCalledTimes(2);
+  const retry = JSON.parse(JSON.parse(String(mock.mock.calls[1][1]?.body)).input);
+  expect(retry.requested).toEqual(["2027-04-02"]);
+  expect(retry.previous).toEqual([["Garden", "Tea"]]);
+  expect(events).toContainEqual({ type: "progress", index: 1, stage: "repairing" });
+});
+
+it("recovers the unfinished suffix of a truncated response without rewriting the saved day", async () => {
+  const partial = '{"days":[' + JSON.stringify(generatedDay(1)) + ',{"date":';
+  const truncated = encode({ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } });
+  mock.mockResolvedValueOnce(new Response(new Blob([chunk(partial), truncated])))
+    .mockResolvedValueOnce(batchResponse(generatedDay(2), generatedDay(3)));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.filter(e => e.type === "day").map(e => e.index)).toEqual([0, 1, 2]);
+  expect(events.at(-1)).toEqual({ type: "done" });
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(JSON.parse(String(mock.mock.calls[1][1]?.body)).input).requested)
+    .toEqual(["2027-04-02", "2027-04-03"]);
+});
+
+it("preserves completed days and stops after one bad retry", async () => {
+  const wrong = { ...generatedDay(2), date: "2027-04-08" };
+  mock.mockResolvedValueOnce(batchResponse(generatedDay(1), wrong, generatedDay(3))).mockResolvedValueOnce(batchResponse(wrong));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.filter(e => e.type !== "progress")).toMatchObject([{ type: "day", index: 0 }, { type: "error" }]);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a deliberate free day and rejects an empty day that would lose a booking", async () => {
+  const free = { date: plan.end, activities: [], reason: "Leave the day free." };
+  const input = { ...draft, from: 3, previous: [["Garden"], [], ["Tea"]] };
+  mock.mockResolvedValueOnce(batchResponse(free));
+  const response = await streamDraft(input, new AbortController().signal, true, true);
+  expect(parse(await response.text())).toMatchObject([{ type: "day", index: 3, activities: [], freeDay: true }, { type: "done" }]);
+  const commitments = [{ name: "Lunch", time: "12:00", visitMinutes: null, date: plan.end }];
+  mock.mockResolvedValueOnce(batchResponse(free)).mockResolvedValueOnce(batchResponse(free));
+  const protectedDay = await streamDraft({ ...input, plan: { ...plan, commitments } }, new AbortController().signal, true, true);
+  expect(parse(await protectedDay.text()).filter(e => e.type !== "progress")).toMatchObject([{ type: "error" }]);
+  expect(mock).toHaveBeenCalledTimes(3);
+});
+
+it("never retries a refused generation", async () => {
+  mock.mockResolvedValueOnce(new Response(new Blob([encode({ type: "response.refusal.delta", delta: "No" })])));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.at(-1)).toMatchObject({ type: "error" });
+  expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it("recovers after a dropped Azure connection without repeating the published day", async () => {
+  let sent = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent) return controller.error(new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } }));
+      sent = true;
+      controller.enqueue(chunk('{"days":[' + JSON.stringify(generatedDay(1)) + ','));
+    },
+  });
+  mock.mockResolvedValueOnce(new Response(stream)).mockResolvedValueOnce(batchResponse(generatedDay(2), generatedDay(3)));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.filter(e => e.type === "day").map(e => e.index)).toEqual([0, 1, 2]);
+  expect(events.at(-1)).toEqual({ type: "done" });
+  expect(JSON.parse(JSON.parse(String(mock.mock.calls[1][1]?.body)).input).requested).toEqual(["2027-04-02", "2027-04-03"]);
+});
+
+it("shares one recovery attempt between a temporary outage and a malformed response", async () => {
+  mock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(batchResponse(generatedDay(1), { ...generatedDay(2), date: "2027-04-09" }, generatedDay(3)));
+  const events = parse(await (await verifiedStream()).text());
+  expect(events.filter(e => e.type !== "progress")).toMatchObject([{ type: "day", index: 0 }, { type: "error" }]);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it.each([401, 403, 429])("does not regenerate after an HTTP %i rejection", async status => {
+  mock.mockResolvedValueOnce(new Response(null, { status }));
+  await expect(verifiedStream()).rejects.toThrow();
+  expect(mock).toHaveBeenCalledTimes(1);
 });

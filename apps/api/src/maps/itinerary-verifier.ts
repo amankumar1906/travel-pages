@@ -1,6 +1,6 @@
 import type { Pin, Travel } from "@itinerary/schema";
 import { routeTravel } from "./azure-maps.ts";
-import { km, pinPoint } from "@itinerary/shared/play-trip";
+import { km, pinPoint, roadMode } from "@itinerary/shared/play-trip";
 import { resolvePlace } from "./place-search.ts";
 
 type Place = { name: string; address?: string; pin?: Pin };
@@ -46,9 +46,9 @@ function schedule(stops: PlannedStop[], issues: Issue[]) {
       return before ? [{ cost: before.cost + Math.abs(t - target[i]), times: [...before.times, t] }] : [];
     }).sort((a, b) => a.cost - b.cost);
   }
-  if (!paths.length) {
-    // No solution respecting the bookings. Return the original slots with
-    // their conflicting legs so a repair can address the right stops.
+  if (!paths.length || stops.some((s, i) => i && !s.travel?.minutes)) {
+    // With incomplete journeys, the offsets are only lower bounds. Flag
+    // definite conflicts, but never move visits assuming a zero-minute leg.
     target.forEach((t, i) => {
       if (t < (target[i - 1] ?? 0) || (i === stops.length - 1 && t > latest)) {
         issues.push({ kind: "timing", index: i });
@@ -139,9 +139,14 @@ export function createVerifier(signal: AbortSignal) {
 
   async function measure(stops: PlannedStop[], issues: Issue[]): Promise<PlannedStop[]> {
     const legs = await Promise.all(stops.map((stop, i) => {
-      const mode = stop.travel?.mode;
-      if (!i || (mode !== "walk" && mode !== "drive")) return null;
-      return route(stops[i - 1], stop, mode);
+      if (!i) return null;
+      const from = stops[i - 1];
+      if (!from.pin || !stop.pin) return null;
+      // Use the same local fallback as Play Trip only for an unspecified
+      // mode. A train or ferry must never be routed as a drive.
+      const mode = stop.travel?.mode ?? roadMode(km(pinPoint(from.pin), pinPoint(stop.pin)));
+      if (mode !== "walk" && mode !== "drive") return null;
+      return route(from, stop, mode);
     }));
     return stops.map((stop, i) => {
       const { travel, ...visit } = stop;
