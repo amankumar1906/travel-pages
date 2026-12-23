@@ -106,7 +106,12 @@ it.each([
 ])("discards a failed or out-of-scope repair without a retry loop (%#)", async patch => {
   maps.mockResolvedValue(null);
   fetchMock.mockResolvedValueOnce(reply({ changes: [{ ...patch, backup: null }] }));
-  await expect(check()).rejects.toThrow(/Day 1 paused.*Lunch/);
+  const day = await check();
+  expect(day.activities).toMatchObject([
+    { name: "Lunch", address: activity.address, time: "12:30" }, { name: "Museum", address: museum.address },
+  ]);
+  expect(day.activities.every(a => !a.pin)).toBe(true);
+  expect(day.reason).toContain("Trip checks");
   expect(events.every(e => e.type === "progress")).toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
@@ -132,11 +137,14 @@ it("surfaces an impossible booking without moving it, and refuses to drop a comm
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("pauses before emitting an unpinned day when Azure is down or the repair budget runs out", async () => {
+it("keeps addresses and estimated times when Azure is down or the repair budget runs out", async () => {
   maps.mockResolvedValue(null);
   fetchMock.mockRejectedValueOnce(new Error("service down"));
   for (const remaining of [30000, 500]) {
-    await expect(check(raw, signal, remaining)).rejects.toThrow(/confirm the map pin/);
+    const day = await check(raw, signal, remaining);
+    expect(day.activities.every(stop => !stop.pin)).toBe(true);
+    expect(day.activities[1].travel).toMatchObject({ source: "estimate", minutes: 10 });
+    expect(day.reason).toContain("Trip checks");
     expect(events.every(event => event.type === "progress")).toBe(true);
   }
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -167,13 +175,17 @@ it.each([
   { fixed: false, required: false, lon: -118.3 },
 ])("rejects a backup for a protected visit or a duplicate or distant pin (%#)", async ({ fixed, required, lon }) => {
   withMiss(lon);
-  await expect(check({ ...raw, activities: [activity, { ...museum, fixed, required }] })).rejects.toThrow(/Museum/);
+  const day = await check({ ...raw, activities: [activity, { ...museum, fixed, required }] });
+  expect(day.activities[1]).toMatchObject({ name: "Museum", address: museum.address });
+  expect(day.activities[1].pin).toBeUndefined();
 });
 
 it("never uses the old stop’s travel time to approve an unmeasurable replacement", async () => {
   withMiss(1.26);
   route.mockResolvedValue(null);
-  await expect(check()).rejects.toThrow(/Museum/);
+  const day = await check();
+  expect(day.activities[1]).toMatchObject({ name: "Museum", travel: { source: "estimate" } });
+  expect(day.activities[1].pin).toBeUndefined();
 });
 
 const walkDay = { ...raw, activities: [activity, museum, { ...museum, name: "Garden", time: "16:00" }] };
@@ -195,11 +207,14 @@ it("leaves an unresolved optional stop open only after checking the new direct w
 
 it("keeps confirmed destinations and refuses to create new unmeasured connections", async () => {
   optionalMiss();
-  await expect(check({ ...raw, activities: [activity, { ...museum, required: true }, walkDay.activities[2]] }))
-    .rejects.toThrow(/Museum/);
+  const required = await check({ ...raw, activities: [activity, { ...museum, required: true }, walkDay.activities[2]] });
+  expect(required.activities[1].name).toBe("Museum");
+  expect(required.activities[1].pin).toBeUndefined();
   optionalMiss();
   route.mockResolvedValue(null);
-  await expect(check(walkDay)).rejects.toThrow(/Museum/);
+  const original = await check(walkDay);
+  expect(original.activities.map(a => a.name)).toEqual(["Lunch", "Museum", "Garden"]);
+  expect(original.activities.slice(1).every(a => a.travel?.source === "estimate")).toBe(true);
 });
 
 it("never finishes a day cancelled inside a repair", async () => {
@@ -229,14 +244,30 @@ it("requests concrete backups when two optional stops miss and keeps one verifie
 it("only keeps a partial repair when the remaining stops still have measured journeys", async () => {
   withMiss(1.26);
   route.mockResolvedValue(null);
-  await expect(check(walkDay)).rejects.toThrow(/confirm the map pin/);
+  const original = await check(walkDay);
+  expect(original.activities.map(a => a.name)).toEqual(["Lunch", "Museum", "Garden"]);
+  expect(original.activities.slice(1).every(a => !a.pin && a.travel?.source === "estimate")).toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it("does not drop the remaining stop if it was a must-see", async () => {
   withMiss(1.26);
-  await expect(check({ ...raw, activities: [activity, museum, { ...walkDay.activities[2], required: true }] }))
-    .rejects.toThrow(/confirm the map pin/);
+  const day = await check({ ...raw, activities: [activity, museum, { ...walkDay.activities[2], required: true }] });
+  expect(day.activities.map(a => a.name)).toEqual(["Lunch", "Museum", "Garden"]);
+  expect(day.activities[2].pin).toBeUndefined();
   const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
   expect(request.text.format.schema.properties.changes.items.properties.backup.anyOf).toContainEqual({ type: "null" });
+});
+
+it("keeps the original address for an unresolved change when a separate correction succeeds", async () => {
+  maps.mockImplementation(async p => p.address === "10 Soho Square, London" ? { lat: 51.51, lon: -0.13 } : null);
+  fetchMock.mockResolvedValueOnce(reply({ changes: [
+    { index: 0, address: "10 Soho Square, London", replacement: null, backup: null },
+    { index: 1, address: "Unconfirmed correction", replacement: null, backup: null },
+  ] }));
+  const day = await check();
+  expect(day.activities[0].pin).toMatchObject({ source: "auto" });
+  expect(day.activities[1].address).toBe(museum.address);
+  expect(day.activities[1].pin).toBeUndefined();
+  expect(day.reason).toContain("Museum");
 });

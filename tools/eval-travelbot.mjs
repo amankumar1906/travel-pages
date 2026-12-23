@@ -279,7 +279,7 @@ async function evaluate(origin, token, scenario, fetcher) {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(50_000),
       headers: {
         Origin: origin, "Content-Type": "application/json", Accept: "application/x-ndjson",
-        "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel",
+        "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel", "X-Draft-Partial-Pins": "1",
         "X-Travelbot-Agent": "1", "X-Travelbot-Progress": "1", "X-Travelbot-Stays": "1", "X-Travelbot-Journeys": "1",
         ...(scenarios[scenario].task === "chat" && scenario !== "flight" && { "X-Travelbot-Web": "1" }),
         "X-Ops-Synthetic": token,

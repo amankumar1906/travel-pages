@@ -59,8 +59,8 @@ type ChatRequest = { message: string; history: { role: string; text: string }[] 
 // Only the model endpoint is intercepted. Creation, each checkpoint, reload and
 // the follow-up conversation all use the real Fastify server and database.
 async function start(page: Page, respond: (route: Route, from: number) => Promise<void>, {
-  clarify = false, brief = plan, beforeBuild,
-}: { clarify?: boolean; brief?: typeof plan; beforeBuild?: (dialog: Locator) => Promise<void> } = {}) {
+  clarify = false, brief = plan, beforeBuild, prompt = request, intro = ready,
+}: { clarify?: boolean; brief?: typeof plan; beforeBuild?: (dialog: Locator) => Promise<void>; prompt?: string; intro?: string } = {}) {
   const briefs: BriefRequest[] = [];
   const drafts: DraftRequest[] = [];
   const chats: ChatRequest[] = [];
@@ -74,7 +74,7 @@ async function start(page: Page, respond: (route: Route, from: number) => Promis
       briefs.push(body);
       return route.fulfill({ json: clarify && briefs.length === 1
         ? { answer: followUp, plan: null }
-        : { answer: ready, plan: brief } });
+        : { answer: intro, plan: brief } });
     }
     if (body.task === "draft") {
       drafts.push(body);
@@ -99,12 +99,12 @@ async function start(page: Page, respond: (route: Route, from: number) => Promis
     await dialog.getByRole("button", { name: "Send message" }).click();
   };
   if (clarify) {
-    await send(request);
+    await send(prompt);
     await expect(dialog.getByText(followUp, { exact: true })).toBeVisible();
     await expect(build).toBeHidden();
     await send(dates);
   } else {
-    await send(request + " " + dates);
+    await send(prompt + " " + dates);
   }
   await expect(build).toBeEnabled();
   await expect(dialog).toContainText(brief.title);
@@ -192,6 +192,50 @@ test("confirms a multi-turn brief, saves days in order and continues in Travelbo
   expect(drafts).toHaveLength(2);
 });
 
+test("an unpinned Ferry Building stays editable while Travelbot finishes the remaining days", async ({ page }) => {
+  const brief = {
+    ...plan, title: "San Francisco by the bay", preferences: "One highlight each day in San Francisco.",
+    headings: ["Embarcadero", "Presidio", "Golden Gate Park", "Mission District"],
+  };
+  const ferry = { name: "Ferry Building", time: "10:00", address: "1 Ferry Building, San Francisco, CA 94111" };
+  const stops = [
+    ferry,
+    { name: "Presidio Tunnel Tops", time: "10:30", address: "210 Lincoln Blvd, San Francisco, CA",
+      pin: { lat: 37.8023, lon: -122.4559, source: "auto" } },
+    { name: "de Young Museum", time: "11:00", address: "50 Hagiwara Tea Garden Dr, San Francisco, CA",
+      pin: { lat: 37.7715, lon: -122.4687, source: "auto" } },
+    { name: "Mission Dolores Park", time: "14:00", address: "Dolores St & 19th St, San Francisco, CA",
+      pin: { lat: 37.7596, lon: -122.4269, source: "auto" } },
+  ];
+  const events = stops.map((activity, index) => ({
+    type: "day", index, activities: [activity], reason: "Explore " + brief.headings[index] + " at your own pace.",
+    checks: { adjusted: 0, conflicts: 0, savedMinutes: 0 },
+  }));
+  const { drafts } = await start(page, (route, from) => {
+    expect(route.request().headers()["x-draft-partial-pins"]).toBe("1");
+    return stream(route, ...events.slice(from, from + 3), done);
+  }, {
+    brief, prompt: "Plan four days in San Francisco starting at the Ferry Building.",
+    intro: "Start on the waterfront and explore a different neighborhood each day.",
+  });
+  await expect(stop(day(page, 4), "Mission Dolores Park")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume planning" })).toHaveCount(0);
+  expect(drafts.map(batch => batch.from)).toEqual([0, 3]);
+  expect(drafts[1].previous[0]).toEqual([ferry.name]);
+  const saved = await stored(page);
+  expect(saved.trip.days.map((item: { activities: object[] }) => item.activities)).toEqual(stops.map(stop => [stop]));
+  expect(saved.thread.planning).toBeUndefined();
+  expect(saved.thread.turns.at(-1).answer).toContain("3 of 4 places mapped");
+  expect(saved.thread.turns.at(-1).answer).toContain("1 stop needs a map pin");
+  await page.reload();
+  await expect(stop(day(page, 1), ferry.name)).toBeVisible();
+  await page.getByRole("button", { name: "Trip checks", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Trip checks" });
+  await review.locator("summary").filter({ hasText: "Check locations" }).click();
+  await expect(review.getByRole("checkbox", { name: "Find pin for Day 1 Ferry Building" })).toBeChecked();
+  await expect(review.getByRole("button", { name: "Find and add pins (1)" })).toBeEnabled();
+});
+
 test("verified drafts keep commitments and measured routes through a restart and reveal day checks on demand", async ({ page }) => {
   const commitments = [{ date: plan.start, name: "Fado Museum", time: "11:30", visitMinutes: 60 }];
   const brief = { ...plan, commitments };
@@ -216,8 +260,11 @@ test("verified drafts keep commitments and measured routes through a restart and
   const { drafts, creates } = await start(page, (route, from) => {
     expect(route.request().headers()["x-verify-draft"]).toBe("1");
     expect(route.request().headers()["x-draft-progress"]).toBe("parallel");
-    // The second day claims verification but has no pin. Don't persist it.
-    return from === 0 ? stream(route, ...progress, ...overlapping, first, { ...days[1], checks }, done) : stream(route, ...rest, done);
+    // An absent pin is allowed. An invalid coordinate is still rejected.
+    const invalid = { ...days[1], checks, activities: [
+      { ...days[1].activities[0], pin: { lat: 120, lon: -9.14, source: "auto" } },
+    ] };
+    return from === 0 ? stream(route, ...progress, ...overlapping, first, invalid, done) : stream(route, ...rest, done);
   }, {
     brief,
     beforeBuild: async dialog => {
@@ -262,7 +309,7 @@ test("verified drafts keep commitments and measured routes through a restart and
   await page.evaluate(() => { window.dispatchEvent(new Event("continue-check")); });
   const resume = page.getByRole("button", { name: "Resume planning" });
   await expect(resume).toBeEnabled();
-  await expect(page.getByText(/Day 2 is missing a map pin/)).toBeVisible();
+  await expect(page.getByText(/Planning stopped before the next day was ready/)).toBeVisible();
   const paused = await stored(page);
   expect(paused.trip.days[1].activities).toEqual([]);
   expect(paused.thread.planning).toMatchObject({ nextDay: 1, commitments, checks });

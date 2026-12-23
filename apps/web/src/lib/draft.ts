@@ -13,7 +13,8 @@ async function postPlan(input: BriefInput | DraftInput, signal: AbortSignal) {
   const response = await fetch("/api/plan", {
     method: "POST", headers: {
       "Content-Type": "application/json", "X-Trip-Pins": "1", "X-Verify-Draft": "1",
-      ...(input.task === "brief" ? { Accept: "application/x-ndjson" } : { "X-Draft-Progress": "parallel" }),
+      ...(input.task === "brief" ? { Accept: "application/x-ndjson" }
+        : { "X-Draft-Progress": "parallel", "X-Draft-Partial-Pins": "1" }),
     }, body, signal,
   });
   if (!response.ok) {
@@ -123,11 +124,8 @@ export async function* draftBatch(input: DraftInput, signal: AbortSignal,
       continue;
     }
     if (event.index !== next) throw new Error(incomplete);
-    // Never checkpoint a partial verified day, even across a rolling
-    // server upgrade. Pre-verification drafts have no checks field.
-    if (event.checks && event.activities.some(stop => !stop.pin)) {
-      throw new Error("Day " + (next + 1) + " is missing a map pin. Resume to retry this day.");
-    }
+    // A completed Maps check can still leave an ambiguous place unpinned.
+    // Keep its address and surface it in Trip checks after the build.
     next++;
     yield event;
   }

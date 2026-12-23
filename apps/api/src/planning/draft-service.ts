@@ -221,7 +221,7 @@ async function readBatch(body: ReadableStream<Uint8Array>, size: number, signal:
 }
 
 export async function streamDraft({ plan, from, previous }: DraftInput, signal: AbortSignal,
-  withPins = true, verify = false, parallel = false) {
+  withPins = true, verify = false, parallel = false, partialPins = true) {
   const dates = eachDate(plan.start, plan.end);
   const requested = dates.slice(from, from + DRAFT_BATCH_SIZE);
   const cancel = new AbortController();
@@ -247,7 +247,12 @@ export async function streamDraft({ plan, from, previous }: DraftInput, signal: 
   return new Response(new ReadableStream<Uint8Array>({
     async start(controller) {
       const send: Send = event => {
-        if (!cancel.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(traceOutput(event)) + "\n"));
+        if (cancel.signal.aborted) return;
+        const output = traceOutput(event);
+        // Tabs opened before partial pin support reject any day that has
+        // both check totals and an unpinned stop. Keep the day and its reason.
+        const legacy = !partialPins && output.type === "day" && output.checks && output.activities.some(s => !s.pin);
+        controller.enqueue(encoder.encode(JSON.stringify(legacy ? { ...output, checks: undefined } : output) + "\n"));
       };
       async function prepare(raw: unknown, date: string, index: number) {
         if (verify) {

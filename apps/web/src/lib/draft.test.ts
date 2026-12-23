@@ -71,6 +71,31 @@ it("checkpoints each complete day and resumes from the first missing date after 
   expect(() => batchInput(current)).toThrow(/already complete/);
 });
 
+it("saves checked days with missing pins and counts only real pins across batches", async () => {
+  const checks = { adjusted: 0, conflicts: 0, savedMinutes: 0 };
+  const pin = { lat: 35.01, lon: 135.76, source: "auto" };
+  const mapped = (index: number) => ({ ...day(index), checks, activities: [{ ...day(index).activities[0], pin }] });
+  const mixed = mapped(1);
+  const first = stream(encode({ ...day(0), checks }, { ...mixed, activities: [
+    ...mixed.activities, { name: "Lunch", address: "Kyoto", time: "12:00",
+      travel: { mode: "walk", minutes: 10, source: "estimate" } },
+  ] }, mapped(2), done));
+  let saved = emptyDraft();
+  for await (const event of first.batch) saved = { ...saved, ...checkpoint(saved, event) };
+  expect(first.fetch.mock.calls[0][1]?.headers).toMatchObject({ "X-Draft-Partial-Pins": "1" });
+  expect(matchesProgress(saved.trip, saved.thread!.planning!)).toBe(true);
+  expect(saved.thread!.planning!.nextDay).toBe(3);
+  const last = stream(encode(mapped(3), done), saved);
+  for await (const event of last.batch) saved = { ...saved, ...checkpoint(saved, event) };
+  const thread = threadSchema.parse(saved.thread);
+  expect(thread.planning).toBeUndefined();
+  expect(thread.turns.at(-1)?.answer).toContain("3 of 5 places mapped");
+  expect(thread.turns.at(-1)?.answer).toContain("2 stops need a map pin");
+  expect(saved.trip.days[0].activities[0].pin).toBeUndefined();
+  expect(saved.trip.days[1].activities[0].pin).toEqual(pin);
+  expect(saved.trip.days[1].activities[1].pin).toBeUndefined();
+});
+
 it.each([
   ["skipped day", encode(day(2), done)],
   ["duplicate day", encode(day(0), done)],

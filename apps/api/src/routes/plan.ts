@@ -122,7 +122,7 @@ export async function POST(request: Request) {
       if (data.data.task === "brief") return await prepareBrief(data.data, signal, verify,
         request.headers.get("Accept") === "application/x-ndjson");
       if (data.data.task === "draft") return await streamDraft(data.data, signal, request.headers.get("X-Trip-Pins") === "1", verify,
-        request.headers.get("X-Draft-Progress") === "parallel");
+        request.headers.get("X-Draft-Progress") === "parallel", request.headers.get("X-Draft-Partial-Pins") === "1");
       // Older tabs only understand text, references and completed changes.
       if (data.data.task === "chat") return await streamChat(data.data, signal,
         request.headers.get("X-Travelbot-Progress") === "1", request.headers.get("X-Travelbot-Agent") === "1",

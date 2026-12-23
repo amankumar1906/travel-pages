@@ -127,7 +127,9 @@ async function resolveRepairs({ proposed, backups }: NonNullable<Awaited<ReturnT
   const pinned = await Promise.all(proposed.map(async (stop, i) => {
     const base = { ...stop, time: original[i].time };
     const pin = await verifier.locate(stop);
-    return pin ? { ...base, pin } : base;
+    // A different correction may succeed on the same day. Keep the
+    // original address wherever Maps could not verify the new one.
+    return pin ? { ...base, pin } : { ...base, address: original[i].address };
   }));
   // Only use a backup when the original still cannot be found. Never swap
   // a different day's landmark into this one, or repeat an existing visit.
@@ -243,13 +245,13 @@ export async function checkedDay(raw: unknown, index: number, plan: Plan, verifi
   });
   console.info("draft.verify", { day: index + 1, repair, before: metrics(original), after: metrics(stops),
     adjusted: changed, timeChanges, savedMinutes, conflicts: conflicts.length, unresolved: issues.map(i => i.kind) });
-  const unverified = stops.find(s => !s.pin);
-  if (unverified) {
-    throw new PlanningError("Day " + (index + 1) + " paused. I couldn’t confirm the map pin for " +
-      unverified.name + ". Resume to retry this day, or keep the saved days and finish by hand.");
-  }
+  // A map gap affects directions, not the validity of an otherwise
+  // complete schedule. Omit the pin and keep the stop editable.
+  const unpinned = stops.filter(s => !s.pin);
   const shifted = timeChanges[0];
   const reason = [
+    unpinned.length === 1 ? "Check the map pin for " + unpinned[0].name + " in Trip checks." :
+      unpinned.length > 1 && "Check " + unpinned.length + " missing map pins in Trip checks.",
     open && "Left time open because I couldn’t locate " + original[open.index].name + ".",
     conflicts.length && "Check timing at " + conflicts.map(c => stops[c.index].time).join(", ") + ".",
     issues.some(i => i.kind === "route") && "Some travel times are estimates.",

@@ -95,11 +95,12 @@ it("keeps a verified prefix when a later day failed first, and cancels the tail"
   let third: AbortSignal | undefined;
   vi.mocked(resolvePlace).mockImplementation(async (p, signal) => {
     if (p.name === "Garden 1") return slow;
-    if (p.name === "Garden 2") return null;
     third = signal;
     return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
   });
-  const response = await streamDraft(draft, new AbortController().signal, true, true, true);
+  // A missing commitment still blocks the day and cancels following work.
+  const commitments = [{ date: "2027-04-02", time: "11:30", name: "Reserved tour", visitMinutes: 60 }];
+  const response = await streamDraft({ ...draft, plan: { ...plan, commitments } }, new AbortController().signal, true, true, true);
   const output = response.text();
   try {
     await vi.waitFor(() => expect(third).toBeDefined(), { timeout: 500 });
@@ -108,7 +109,7 @@ it("keeps a verified prefix when a later day failed first, and cancels the tail"
     release();
   }
   expect(parse(await output).filter(e => e.type !== "progress")).toMatchObject([
-    { type: "day", index: 0 }, { type: "error", message: expect.stringContaining("Day 2 paused") },
+    { type: "day", index: 0 }, { type: "error", message: expect.stringContaining("confirmed plan was missing") },
   ]);
   expect(third!.aborted).toBe(true);
 });
@@ -244,4 +245,37 @@ it("keeps earlier days on interruption and refuses malformed dates, impossible t
     const response = await streamDraft(draft, new AbortController().signal);
     expect(parse(await response.text()).map(e => e.type)).toEqual(types);
   }
+});
+
+it.each([false, true])("continues past the unpinned Ferry Building with partial pin support %s", async modern => {
+  const dates = ["2026-12-27", "2026-12-28", "2026-12-29"];
+  const headings = ["Ferry Building Marketplace", "Golden Gate Bridge", "Chinatown"];
+  const days = headings.map((name, i) => ({
+    date: dates[i], reason: "A short walk.", activities: [{
+      name, time: "11:00", address: i ? "San Francisco, CA" : "1 Ferry Building, San Francisco, CA 94111",
+      travel: null, notes: "", visitMinutes: 45, fixed: false, required: false,
+    }],
+  }));
+  mock.mockResolvedValueOnce(new Response(new Blob([chunk(JSON.stringify({ days })), complete])))
+    .mockResolvedValueOnce(Response.json({ status: "completed", output: [{ type: "message",
+      content: [{ type: "output_text", text: '{"changes":[]}' }] }] }));
+  vi.mocked(resolvePlace).mockImplementation(async p => p.name === headings[0] ? null : { lat: 37.8, lon: -122.4 });
+  const response = await POST(new Request("https://test.invalid/api/plan", {
+    method: "POST", headers: {
+      "Content-Type": "application/json", "X-Verify-Draft": "1", "X-Trip-Pins": "1", "X-Draft-Progress": "parallel",
+      ...(modern && { "X-Draft-Partial-Pins": "1" }),
+    }, body: JSON.stringify({ ...draft, plan: { ...plan, title: "San Francisco", start: dates[0], end: dates[2], headings } }),
+  }));
+  const events = parse(await response.text()).filter(e => e.type !== "progress");
+  expect(events).toMatchObject([
+    { type: "day", index: 0, activities: [{ name: headings[0], address: days[0].activities[0].address }],
+      reason: expect.stringContaining("Ferry Building Marketplace") },
+    { type: "day", index: 1, checks: { conflicts: 0 }, activities: [{ pin: { source: "auto" } }] },
+    { type: "day", index: 2, activities: [{ pin: { source: "auto" } }] },
+    { type: "done" },
+  ]);
+  if (events[0].type !== "day") throw new Error("Missing arrival day");
+  expect(events[0].activities[0]).not.toHaveProperty("pin");
+  expect("checks" in events[0]).toBe(modern);
+  expect(mock).toHaveBeenCalledTimes(2);
 });
